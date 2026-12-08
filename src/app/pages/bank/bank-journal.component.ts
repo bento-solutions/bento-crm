@@ -1,18 +1,26 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
+import { ActivatedRoute } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import {
   BankAccount, BankApi, BankJournalLine, BankJournalSummary, JournalStatus, ValidateResult,
 } from '../../services/domains/bank.service';
 import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
-import { amountClass, formatMoney, maskAccountNumber, shortDate } from '../../shared/bank.util';
-import { categoryLabel, errorDetail } from './bank-labels';
+import { formatMoney, maskAccountNumber, shortDate } from '../../shared/bank.util';
+import { IconComponent } from '../../kit/icon.component';
+import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { PaginatorComponent } from '../../kit/paginator.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { integer } from '../../kit/money';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { normalize } from '../../voice/voice-parser';
+import { CHIP_TONE, amountTone, categoryLabel, errorDetail } from './bank-labels';
 
 const PAGE_SIZE = 100;
 const SUSPENSE = '4497';
@@ -25,136 +33,123 @@ function isoDate(d: Date): string {
  * Bank → Bank journal: the statement lines waiting for validation, with the account each one will
  * hit (red when it is 4497 suspense), its match and partner. Validating posts them; a validated line
  * can be unvalidated (its postings are reversed). Also the statement balance against the ledger.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-bank-journal',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, TranslatePipe, IconComponent, SegmentedComponent, PaginatorComponent, EmptyStateComponent],
   template: `
-    <div class="space-y-4">
-      @if (onImport()) {
-        <div class="alert alert-info text-sm"><mat-icon>info</mat-icon><span>{{ 'bank.journal.onImportMode' | translate }}</span></div>
-      }
+    @if (onImport()) {
+      <p class="tile flex items-start gap-2 px-4 py-3 text-[13px]" role="status"><app-icon name="info" [size]="18" /><span>{{ 'bank.journal.onImportMode' | translate }}</span></p>
+    }
 
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="block"><span class="field-label">{{ 'bank.tx.account' | translate }}</span>
-          <select class="input-field" [ngModel]="accountId()" (ngModelChange)="setAccount($event)">
+    @if (summary(); as s) {
+      <div class="grid grid-cols-2 gap-2 min-[1024px]:grid-cols-4">
+        <div class="card px-5 py-3.5"><div class="num text-kpi font-medium">{{ count(s.toValidate) }}</div><div class="text-[12px] text-secondary">{{ 'bank.journal.toValidate' | translate }}</div></div>
+        <div class="card px-5 py-3.5"><div class="num truncate text-kpi font-medium">{{ money(s.statementBalance) }}</div><div class="text-[12px] text-secondary">{{ 'bank.journal.statementBalance' | translate }}</div></div>
+        <div class="card px-5 py-3.5"><div class="num truncate text-kpi font-medium">{{ money(s.ledgerBalance) }}</div><div class="text-[12px] text-secondary">{{ 'bank.journal.ledgerBalance' | translate }}</div></div>
+        <div class="card px-5 py-3.5"><div class="num truncate text-kpi font-medium" [class]="isZero(s.difference) ? '' : 'text-danger'">{{ money(s.difference) }}</div><div class="text-[12px] text-secondary">{{ 'bank.journal.difference' | translate }}</div></div>
+      </div>
+    }
+
+    <section class="card px-3 pb-4 pt-4">
+      <div class="grid grid-cols-2 items-end gap-2 px-2 pb-3 min-[1024px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <label class="col-span-2 min-w-0 min-[1024px]:col-span-1"><span class="field-label">{{ 'bank.tx.account' | translate }}</span>
+          <select class="field" [ngModel]="accountId()" (ngModelChange)="setAccount($event)">
             @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} · {{ mask(a.accountNumber) }}</option> }
           </select></label>
-        <div class="segmented" role="group" [attr.aria-label]="'bank.tx.status' | translate">
-          @for (s of statuses; track s) {
-            <button type="button" class="segmented__item" [class.is-active]="status() === s" [attr.aria-pressed]="status() === s" (click)="setStatus(s)">
-              {{ ('bank.journal.status.' + s) | translate }}
-            </button>
-          }
+        <div class="col-span-2 min-w-0 min-[1024px]:col-span-1">
+          <span class="field-label">{{ 'bank.tx.status' | translate }}</span>
+          <app-segmented [options]="statusOptions()" [value]="status()" (valueChange)="pickStatus($event)" />
         </div>
-        <label class="block"><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="from()" (ngModelChange)="from.set($event); reload()" /></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="to()" (ngModelChange)="to.set($event); reload()" /></label>
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="from()" (ngModelChange)="from.set($event); reload()" /></label>
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="to()" (ngModelChange)="to.set($event); reload()" /></label>
       </div>
 
-      @if (summary(); as s) {
-        <div class="card">
-          <div class="card-body grid gap-4 sm:grid-cols-4 text-sm">
-            <div><div class="text-ink-3 text-xs">{{ 'bank.journal.toValidate' | translate }}</div><div class="text-lg num text-ink">{{ s.toValidate }}</div></div>
-            <div><div class="text-ink-3 text-xs">{{ 'bank.journal.statementBalance' | translate }}</div><div class="text-lg num text-ink">{{ money(s.statementBalance) }}</div></div>
-            <div><div class="text-ink-3 text-xs">{{ 'bank.journal.ledgerBalance' | translate }}</div><div class="text-lg num text-ink">{{ money(s.ledgerBalance) }}</div></div>
-            <div><div class="text-ink-3 text-xs">{{ 'bank.journal.difference' | translate }}</div>
-              <div class="text-lg num" [class.text-danger-ink]="!isZero(s.difference)" [class.text-ink]="isZero(s.difference)">{{ money(s.difference) }}</div></div>
-          </div>
-        </div>
-      }
-
       @if (status() === 'TO_VALIDATE' && canWrite()) {
-        <div class="flex flex-wrap items-end gap-3">
-          <button class="btn-primary" [disabled]="busy() || !selected().size" (click)="validateSelected()">
-            <mat-icon>task_alt</mat-icon>{{ 'bank.journal.validateSelected' | translate: { n: selected().size } }}</button>
-          <label class="block"><span class="field-label">{{ 'bank.journal.upTo' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="upTo()" (ngModelChange)="upTo.set($event)" /></label>
-          <button class="btn-secondary" [disabled]="busy() || !upTo() || !accountId()" (click)="validateUpTo()">
-            <mat-icon>done_all</mat-icon>{{ 'bank.journal.validateUpTo' | translate }}</button>
+        <div class="flex flex-wrap items-end gap-2 px-2 pb-3">
+          <button type="button" class="btn btn-black" [disabled]="busy() || !selected().size" (click)="validateSelected()">
+            <app-icon name="task_alt" [size]="18" />{{ 'bank.journal.validateSelected' | translate: { n: selected().size } }}</button>
+          <label class="ms-auto"><span class="field-label">{{ 'bank.journal.upTo' | translate }}</span>
+            <input type="date" class="field num" [ngModel]="upTo()" (ngModelChange)="upTo.set($event)" /></label>
+          <button type="button" class="btn btn-white" [disabled]="busy() || !upTo() || !accountId()" (click)="validateUpTo()">
+            <app-icon name="done_all" [size]="18" />{{ 'bank.journal.validateUpTo' | translate }}</button>
         </div>
       }
 
       @if (result(); as r) {
-        <div class="alert text-sm" [class.alert-success]="!r.warnings?.length" [class.alert-warning]="!!r.warnings?.length">
-          <div>
-            <div>{{ 'bank.journal.validatedN' | translate: { validated: r.validated, posted: r.posted } }}</div>
-            @for (w of r.warnings ?? []; track w.transactionId) {
-              <div class="text-xs mt-1">{{ lineLabel(w.transactionId) }} — {{ w.message }}</div>
-            }
-          </div>
+        <div class="mx-2 mb-3 rounded-[12px] px-4 py-3 text-[13px]" [class]="r.warnings?.length ? 'bg-tile text-conf-mid' : 'bg-primary-wash'" role="status">
+          <div class="text-black">{{ 'bank.journal.validatedN' | translate: { validated: r.validated, posted: r.posted } }}</div>
+          @for (w of r.warnings ?? []; track w.transactionId) {
+            <div class="mt-1 text-[12px]">{{ lineLabel(w.transactionId) }} — {{ w.message }}</div>
+          }
         </div>
       }
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              @if (status() === 'TO_VALIDATE' && canWrite()) {
-                <th class="w-8"><input type="checkbox" [checked]="allSelected()" (change)="toggleAll()" [attr.aria-label]="'bank.journal.selectAll' | translate" /></th>
-              }
-              <th>{{ 'bank.tx.date' | translate }}</th>
-              <th>{{ 'bank.tx.label' | translate }}</th>
-              <th class="col-num">{{ 'bank.tx.amount' | translate }}</th>
-              <th>{{ 'bank.journal.account' | translate }}</th>
-              <th>{{ 'bank.tx.matchedTo' | translate }}</th>
-              <th>{{ 'bank.journal.partner' | translate }}</th>
-              @if (status() === 'VALIDATED') { <th class="col-actions"></th> }
-            </tr></thead>
-            <tbody>
-              @for (l of lines(); track l.id) {
-                <tr>
-                  @if (status() === 'TO_VALIDATE' && canWrite()) {
-                    <td><input type="checkbox" [checked]="selected().has(l.id)" (change)="toggle(l.id)" [attr.aria-label]="l.description || l.id" /></td>
-                  }
-                  <td class="cell-muted whitespace-nowrap">
-                    @if (l.validatedAt) { <mat-icon class="icon-sm text-success-ink align-middle" [title]="'bank.journal.validatedOn' | translate: { date: date(l.validatedAt) }">check_circle</mat-icon> }
-                    {{ date(l.date) }}</td>
-                  <td class="max-w-80"><div class="cell-title truncate">{{ l.description || '—' }}</div>
-                    @if (l.category) { <div class="cell-sub">{{ category(l.category) }}</div> }</td>
-                  <td class="col-num num whitespace-nowrap font-medium" [class]="amountClass(l.amount)">{{ money(l.amount) }}</td>
-                  <td class="whitespace-nowrap">
-                    @if (l.proposedAccountCode) {
-                      <span class="num" [class.text-danger-ink]="isSuspense(l)" [class.text-ink]="!isSuspense(l)">{{ l.proposedAccountCode }}</span>
-                      <div class="cell-sub truncate max-w-48" [class.text-danger-ink]="isSuspense(l)">{{ l.proposedAccountName || '' }}</div>
-                    } @else { <span class="cell-muted">—</span> }
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            @if (status() === 'TO_VALIDATE' && canWrite()) {
+              <th class="w-8"><input type="checkbox" class="accent-black" [checked]="allSelected()" (change)="toggleAll()" [attr.aria-label]="'bank.journal.selectAll' | translate" /></th>
+            }
+            <th>{{ 'bank.tx.date' | translate }}</th>
+            <th>{{ 'bank.tx.label' | translate }}</th>
+            <th class="text-end">{{ 'bank.tx.amount' | translate }}</th>
+            <th>{{ 'bank.journal.account' | translate }}</th>
+            <th>{{ 'bank.tx.matchedTo' | translate }}</th>
+            <th>{{ 'bank.journal.partner' | translate }}</th>
+            @if (status() === 'VALIDATED') { <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th> }
+          </tr></thead>
+          <tbody>
+            @for (l of lines(); track l.id) {
+              <tr>
+                @if (status() === 'TO_VALIDATE' && canWrite()) {
+                  <td><input type="checkbox" class="accent-black" [checked]="selected().has(l.id)" (change)="toggle(l.id)" [attr.aria-label]="l.description || l.id" /></td>
+                }
+                <td class="t-muted num whitespace-nowrap">
+                  @if (l.validatedAt) { <app-icon name="check_circle" [size]="16" class="align-middle text-conf-high" [title]="'bank.journal.validatedOn' | translate: { date: date(l.validatedAt) }" [label]="'bank.journal.validatedOn' | translate: { date: date(l.validatedAt) }" /> }
+                  {{ date(l.date) }}</td>
+                <td class="max-w-48 min-[640px]:max-w-80"><div class="truncate font-medium">{{ l.description || '—' }}</div>
+                  @if (l.category) { <div class="truncate text-[12px] text-secondary">{{ category(l.category) }}</div> }</td>
+                <td class="t-num whitespace-nowrap" [class]="tone(l.amount)">{{ money(l.amount) }}</td>
+                <td class="whitespace-nowrap">
+                  @if (l.proposedAccountCode) {
+                    <span class="num" [class]="isSuspense(l) ? 'text-danger' : ''">{{ l.proposedAccountCode }}</span>
+                    <div class="max-w-48 truncate text-[12px]" [class]="isSuspense(l) ? 'text-danger' : 'text-secondary'">{{ l.proposedAccountName || '' }}</div>
+                  } @else { <span class="t-muted">—</span> }
+                </td>
+                <td class="hidden max-w-56 min-[768px]:table-cell">
+                  @if (l.advance) { <span class="chip chip-axis">{{ 'bank.journal.advance' | translate }}</span> }
+                  @if (l.invoiceNumber) { <div class="truncate">{{ l.invoiceNumber }}</div> }
+                  @else if (l.expenseId) { <div>{{ 'bank.candidate.EXPENSE' | translate }}</div> }
+                  @else if (l.paymentId) { <div>{{ 'bank.candidate.PAYMENT' | translate }}</div> }
+                  @else if (!l.advance) { <span class="chip" [class]="matchBadge(l)">{{ ('bank.tx.statusName.' + l.status) | translate }}</span> }
+                </td>
+                <td class="hidden max-w-40 truncate min-[1024px]:table-cell">{{ l.partnerName || '—' }}</td>
+                @if (status() === 'VALIDATED') {
+                  <td class="text-end">
+                    @if (canWrite()) {
+                      <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="unvalidate(l)"><app-icon name="undo" [size]="16" />{{ 'bank.journal.unvalidate' | translate }}</button>
+                    }
                   </td>
-                  <td class="max-w-56">
-                    @if (l.advance) { <span class="badge badge-info">{{ 'bank.journal.advance' | translate }}</span> }
-                    @if (l.invoiceNumber) { <div class="text-sm text-ink truncate">{{ l.invoiceNumber }}</div> }
-                    @else if (l.expenseId) { <div class="text-sm text-ink">{{ 'bank.candidate.EXPENSE' | translate }}</div> }
-                    @else if (l.paymentId) { <div class="text-sm text-ink">{{ 'bank.candidate.PAYMENT' | translate }}</div> }
-                    @else if (!l.advance) { <span class="badge" [class]="l.status === 'MATCHED' ? 'badge-success' : 'badge-warning'">{{ ('bank.tx.statusName.' + l.status) | translate }}</span> }
-                  </td>
-                  <td class="text-sm text-ink truncate max-w-40">{{ l.partnerName || '—' }}</td>
-                  @if (status() === 'VALIDATED') {
-                    <td class="col-actions">
-                      @if (canWrite()) {
-                        <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="unvalidate(l)"><mat-icon>undo</mat-icon>{{ 'bank.journal.unvalidate' | translate }}</button>
-                      }
-                    </td>
-                  }
-                </tr>
-              } @empty {
-                <tr><td colspan="8" class="row-empty">
-                  <app-empty-state icon="fact_check" [title]="(status() === 'TO_VALIDATE' ? 'bank.journal.emptyTitle' : 'bank.journal.emptyValidated') | translate"
-                                   [text]="status() === 'TO_VALIDATE' ? ('bank.journal.emptyText' | translate) : ''" />
-                </td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
-        @if (totalPages() > 1) {
-          <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
-            <span class="text-xs text-ink-3 me-auto">{{ 'bank.tx.count' | translate: { n: total() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() === 0" (click)="goPage(page() - 1)" [attr.aria-label]="'drive.previous' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_left</mat-icon></button>
-            <span class="text-xs text-ink-2 num">{{ 'drive.pageOf' | translate: { page: page() + 1, pages: totalPages() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() + 1 >= totalPages()" (click)="goPage(page() + 1)" [attr.aria-label]="'drive.next' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_right</mat-icon></button>
-          </div>
-        }
+                }
+              </tr>
+            } @empty {
+              <tr><td colspan="8">
+                <app-empty-state icon="fact_check" [title]="(status() === 'TO_VALIDATE' ? 'bank.journal.emptyTitle' : 'bank.journal.emptyValidated') | translate"
+                                 [text]="status() === 'TO_VALIDATE' ? ('bank.journal.emptyText' | translate) : ''" />
+              </td></tr>
+            }
+          </tbody>
+        </table>
       </div>
-    </div>
+      @if (totalPages() > 1) {
+        <app-paginator [total]="total()" [size]="pageSize" [page]="page()" (pageChange)="goPage($event)" />
+      }
+    </section>
   `,
 })
 export class BankJournalComponent implements OnInit {
@@ -309,7 +304,6 @@ export class BankJournalComponent implements OnInit {
   isSuspense(l: BankJournalLine): boolean { return (l.proposedAccountCode ?? '').startsWith(SUSPENSE); }
   isZero(v: number | null | undefined): boolean { return Math.abs(Number(v) || 0) < 0.005; }
   money(v: number | null | undefined): string { return formatMoney(v); }
-  amountClass(v: number | null | undefined): string { return amountClass(v); }
   mask(n: string | null | undefined): string { return maskAccountNumber(n); }
   date(iso: string | null | undefined): string { return shortDate(iso); }
   category(c: string | null | undefined): string { return categoryLabel(this.i18n, c); }
@@ -318,4 +312,57 @@ export class BankJournalComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('bank.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  readonly pageSize = PAGE_SIZE;
+  statusOptions = computed<SegOption[]>(() => this.statuses.map(s => ({ value: s, label: this.i18n.t('bank.journal.status.' + s) })));
+  pickStatus(value: string): void { if (value !== this.status()) this.setStatus(value as JournalStatus); }
+  matchBadge(l: BankJournalLine): string { return l.status === 'MATCHED' ? CHIP_TONE.success : CHIP_TONE.warning; }
+  tone(v: number | null | undefined): string { return amountTone(v); }
+  count(n: number): string { return integer(n); }
+
+  /** "Show the bank journal for last month" (voice navigation) opens the tab with ?from= and ?to=. */
+  private periodFromUrl = inject(ActivatedRoute).queryParamMap.pipe(takeUntilDestroyed()).subscribe(params => {
+    const day = (v: string | null): string => {
+      if (!v) return '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? '' : isoDate(d);
+    };
+    const from = day(params.get('from')), to = day(params.get('to'));
+    if (!from && !to) return;
+    this.from.set(from);
+    this.to.set(to);
+    if (this.accountId()) this.reload();
+  });
+
+  // Voice commands of this tab (voice/commands/bank.commands.ts) act through these.
+  private async loaded(list: () => unknown[]): Promise<void> {
+    for (let waited = 0; !list().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'bank.journal.status': s => this.pickStatus(String(s)),
+    'bank.journal.account': async name => {
+      await this.loaded(this.accounts);
+      const wanted = normalize(String(name));
+      const hit = this.accounts().find(a => normalize(a.name) === wanted) ?? this.accounts().find(a => normalize(a.name).includes(wanted));
+      if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(name) });
+      this.setAccount(hit.id);
+    },
+    'bank.journal.selectAll': async () => {
+      await this.loaded(this.lines);
+      if (this.status() !== 'TO_VALIDATE' || !this.lines().length) throw new VoiceError('nx.tbk.voice.nothingToValidate');
+      if (!this.allSelected()) this.toggleAll();
+    },
+    'bank.journal.validateSelected': () => {
+      if (this.status() !== 'TO_VALIDATE' || !this.selected().size) throw new VoiceError('nx.tbk.voice.nothingSelected');
+      this.validateSelected();
+    },
+    'bank.journal.validateUpTo': async () => {
+      await this.loaded(this.accounts);
+      if (!this.accountId()) throw new VoiceError('nx.tbk.voice.noAccount');
+      if (this.status() !== 'TO_VALIDATE') this.setStatus('TO_VALIDATE');
+      await this.validateUpTo();
+    },
+  }));
 }

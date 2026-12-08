@@ -1,53 +1,54 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs/operators';
-import { MatIconModule } from '@angular/material/icon';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { CrmStateService } from '../services/crm-state.service';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { integer } from '../kit/money';
 import { NAV_SECTIONS, NavItem } from '../nav';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
-/** A module's own page (/m/<key>): every page of the module, as cards that open it. */
+/** A module's own page (/m/<key>): every page of the module, as cards that open it. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-module-hub',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, MatIconModule, PageHeaderComponent, EmptyStateComponent],
+  imports: [RouterLink, TranslatePipe, PageComponent, IconComponent, EmptyStateComponent],
   template: `
-    <div class="page">
+    <app-page [label]="hero().label" [figure]="hero().figure" [trailing]="hero().trailing">
       @if (section(); as s) {
-        <app-page-header [title]="s.label" [subtitle]="s.module?.subtitle ?? ''" />
+        @if (s.module?.subtitle) { <p class="mb-2 text-[13px] text-secondary">{{ subtitle() }}</p> }
         @if (items().length) {
-          <div class="module-grid">
+          <div class="grid grid-cols-1 gap-2 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-3 min-[1440px]:grid-cols-4">
             @for (item of items(); track item.label) {
-              <a class="card card-interactive module-card" [routerLink]="item.route"
-                 [queryParams]="item.tab && !item.defaultTab ? { tab: item.tab } : null">
-                <mat-icon class="module-card__icon">{{ item.icon }}</mat-icon>
-                <span class="module-card__text">
-                  <span class="module-card__title">{{ item.label }}</span>
-                  @if (item.hint) { <span class="module-card__hint">{{ item.hint }}</span> }
+              <a class="card flex min-w-0 items-center gap-3 px-5 py-4 text-black no-underline" [routerLink]="item.route"
+                [queryParams]="item.tab && !item.defaultTab ? { tab: item.tab } : null">
+                <span class="grid size-10 flex-none place-items-center rounded-[12px] bg-white"><app-icon [name]="item.icon" /></span>
+                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span class="truncate text-[14px] font-medium">{{ label(item) }}</span>
+                  @if (item.hint) { <span class="text-[12px] leading-snug text-secondary">{{ hint(item) }}</span> }
                 </span>
-                <mat-icon class="module-card__go icon-sm">chevron_right</mat-icon>
+                <app-icon name="chevron_right" [size]="18" class="flex-none text-faint rtl:-scale-x-100" />
               </a>
             }
           </div>
         } @else {
-          <app-empty-state icon="lock" title="Nothing here for your role" text="Ask an admin for access to this module." />
+          <section class="card px-5 py-4">
+            <app-empty-state icon="lock" [title]="'nx.msc.hub.noAccess.title' | translate" [text]="'nx.msc.hub.noAccess.text' | translate" />
+          </section>
         }
       } @else {
-        <app-empty-state icon="search_off" title="Module not found" text="Pick a module in the sidebar." />
+        <section class="card px-5 py-4">
+          <app-empty-state icon="search_off" [title]="'nx.msc.hub.notFound.title' | translate" [text]="'nx.msc.hub.notFound.text' | translate" />
+        </section>
       }
-    </div>
+    </app-page>
   `,
-  styles: [`
-    .module-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-    .module-card { display: flex; align-items: center; gap: 12px; padding: 16px; text-decoration: none; color: inherit; min-width: 0; }
-    .module-card__icon { flex-shrink: 0; color: var(--color-text-secondary); }
-    .module-card__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-    .module-card__title { font-size: 14px; font-weight: 500; color: var(--color-text-heading); }
-    .module-card__hint { font-size: 13px; color: var(--color-text-secondary); }
-    .module-card__go { flex-shrink: 0; color: var(--color-text-tertiary); }
-  `],
 })
 export class ModuleHubComponent {
   private route = inject(ActivatedRoute);
@@ -64,4 +65,42 @@ export class ModuleHubComponent {
     const needed = Array.isArray(item.authority) ? item.authority : [item.authority];
     return needed.some(a => this.state.hasAuthority(a));
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private i18n = inject(TranslationService);
+  private router = inject(Router);
+
+  /** nav.ts holds English labels; each has a translation under a key built from the label. */
+  private tr(prefix: string, text: string): string {
+    this.i18n.currentLang();
+    const key = `nx.msc.${prefix}.${text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
+    const out = this.i18n.t(key);
+    return out === key ? text : out;
+  }
+  protected label(item: NavItem): string { return this.tr('nav', item.label); }
+  protected hint(item: NavItem): string { return this.tr('navHint', item.label); }
+  protected subtitle = computed(() => {
+    const m = this.section()?.module;
+    if (!m) return '';
+    const out = this.tr('navSub', m.key);
+    return out === m.key ? m.subtitle ?? '' : out;
+  });
+
+  protected hero = computed(() => {
+    this.i18n.currentLang();
+    const s = this.section();
+    if (!s) return { label: this.i18n.t('nx.msc.hub.label'), figure: this.i18n.t('nx.msc.hub.notFound.title'), trailing: '' };
+    const n = this.items().length;
+    return { label: this.tr('navSection', s.label), figure: integer(n), trailing: ' ' + this.i18n.t(n === 1 ? 'nx.msc.hub.page' : 'nx.msc.hub.pages') };
+  });
+
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'hub.open': name => {
+      const wanted = normalize(String(name ?? ''));
+      const names = (i: NavItem) => [normalize(i.label), normalize(this.label(i))];
+      const item = this.items().find(i => names(i).includes(wanted)) ?? this.items().find(i => names(i).some(n => n.includes(wanted)));
+      if (!wanted || !item) throw new VoiceError('nx.voice.notFound', { name: String(name ?? '') });
+      void this.router.navigate([item.route], { queryParams: item.tab && !item.defaultTab ? { tab: item.tab } : {} });
+    },
+  }));
 }

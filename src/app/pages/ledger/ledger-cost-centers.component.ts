@@ -1,15 +1,20 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { CostCenter, LedgerApi } from '../../services/domains/ledger.service';
 import { MissionApi, MissionSummary } from '../../services/domains/mission.service';
 import { errorDetail } from './ledger-labels';
+import { DialogComponent } from '../../kit/dialog.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
+import { ToggleComponent } from '../../kit/toggle.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { normalize } from '../../voice/voice-parser';
 
 interface CostCenterForm {
   id?: string;
@@ -18,90 +23,87 @@ interface CostCenterForm {
   missionId: string | null;
 }
 
-/** General Ledger → Cost centers: analytic codes put on entry lines, by function or person (a legacy mission link is kept as data). */
+/**
+ * General Ledger → Cost centers: analytic codes put on entry lines, by function or person (a legacy mission link is kept as data).
+ * Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-ledger-cost-centers',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, ToggleComponent],
   template: `
-    <div class="space-y-4">
-      <p class="text-sm text-ink-2 flex items-start gap-2">
-        <mat-icon class="icon-sm text-ink-3 shrink-0">info</mat-icon>{{ 'ledger.cc.help' | translate }}
+    <section class="card px-3 pb-4 pt-4">
+      <p class="flex items-start gap-2 px-2 pb-3 text-[13px] text-secondary">
+        <app-icon name="info" [size]="18" class="flex-none" />{{ 'ledger.cc.help' | translate }}
       </p>
-      <div class="flex flex-wrap items-center gap-3">
-        <label class="choice-row">
-          <input type="checkbox" [ngModel]="showInactive()" (ngModelChange)="showInactive.set($event)" />
-          <span class="text-sm text-ink">{{ 'ledger.showInactive' | translate }}</span>
-        </label>
+      <div class="flex flex-wrap items-center gap-3 px-2 pb-3">
+        <div class="flex items-center gap-2 text-[13px]">
+          <app-toggle [checked]="showInactive()" (checkedChange)="showInactive.set($event)" [label]="'ledger.showInactive' | translate" />
+          <span aria-hidden="true">{{ 'ledger.showInactive' | translate }}</span>
+        </div>
         @if (canWrite()) {
-          <button class="btn-primary ms-auto" (click)="openForm()"><mat-icon>add</mat-icon>{{ 'ledger.cc.add' | translate }}</button>
+          <button type="button" class="btn btn-black ms-auto" (click)="openForm()"><app-icon name="add" [size]="18" />{{ 'ledger.cc.add' | translate }}</button>
         }
       </div>
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th>{{ 'ledger.code' | translate }}</th>
-              <th>{{ 'ledger.cc.name' | translate }}</th>
-              <th>{{ 'ledger.cc.mission' | translate }}</th>
-              <th>{{ 'ledger.status' | translate }}</th>
-              <th class="col-actions"></th>
-            </tr></thead>
-            <tbody>
-              @for (c of shown(); track c.id) {
-                <tr>
-                  <td class="num cell-title whitespace-nowrap">{{ c.code }}</td>
-                  <td class="min-w-40 text-ink">{{ c.name }}</td>
-                  <td class="cell-muted">{{ c.missionName || '—' }}</td>
-                  <td>
-                    @if (c.active) { <span class="badge badge-success">{{ 'ledger.active' | translate }}</span> }
-                    @else { <span class="badge badge-neutral">{{ 'ledger.inactive' | translate }}</span> }
-                  </td>
-                  <td class="col-actions">
-                    @if (canWrite()) {
-                      <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="openForm(c)">{{ 'ledger.edit' | translate }}</button>
-                      <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="toggleActive(c)">{{ (c.active ? 'ledger.deactivate' : 'ledger.reactivate') | translate }}</button>
-                      <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="remove(c)">{{ 'ledger.delete' | translate }}</button>
-                    }
-                  </td>
-                </tr>
-              } @empty {
-                <tr><td colspan="5" class="row-empty">
-                  <app-empty-state icon="hub" [title]="(loading() ? 'ledger.loading' : 'ledger.cc.emptyTitle') | translate"
-                                   [text]="loading() ? '' : ('ledger.cc.emptyText' | translate)" />
-                </td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            <th>{{ 'ledger.code' | translate }}</th>
+            <th>{{ 'ledger.cc.name' | translate }}</th>
+            <th>{{ 'ledger.cc.mission' | translate }}</th>
+            <th>{{ 'ledger.status' | translate }}</th>
+            <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+          </tr></thead>
+          <tbody>
+            @for (c of shown(); track c.id) {
+              <tr>
+                <td class="num whitespace-nowrap font-medium">{{ c.code }}</td>
+                <td class="min-w-40">{{ c.name }}</td>
+                <td class="t-muted">{{ c.missionName || '—' }}</td>
+                <td>
+                  @if (c.active) { <span class="chip chip-pos">{{ 'ledger.active' | translate }}</span> }
+                  @else { <span class="chip chip-neutral">{{ 'ledger.inactive' | translate }}</span> }
+                </td>
+                <td class="whitespace-nowrap text-end">
+                  @if (canWrite()) {
+                    <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="openForm(c)">{{ 'ledger.edit' | translate }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="toggleActive(c)">{{ (c.active ? 'ledger.deactivate' : 'ledger.reactivate') | translate }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm text-danger" [disabled]="busy()" (click)="remove(c)">{{ 'ledger.delete' | translate }}</button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="5">
+                <app-empty-state icon="hub" [title]="(loading() ? 'ledger.loading' : 'ledger.cc.emptyTitle') | translate"
+                                 [text]="loading() ? '' : ('ledger.cc.emptyText' | translate)" />
+              </td></tr>
+            }
+          </tbody>
+        </table>
       </div>
-    </div>
+    </section>
 
     @if (form(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="ledger-cc-title">
-          <div class="modal-header">
-            <h3 id="ledger-cc-title" class="modal-title">{{ (f.id ? 'ledger.cc.editTitle' : 'ledger.cc.add') | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="form.set(null)" [attr.aria-label]="'ledger.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-          <fieldset class="space-y-3" [disabled]="busy()">
-            <label class="block"><span class="field-label">{{ 'ledger.code' | translate }}</span>
-              <input class="input-field" maxlength="20" [disabled]="!!f.id" [(ngModel)]="f.code" /></label>
-            <label class="block"><span class="field-label">{{ 'ledger.cc.name' | translate }}</span>
-              <input class="input-field" maxlength="200" [(ngModel)]="f.name" /></label>
-            <label class="block"><span class="field-label">{{ 'ledger.cc.mission' | translate }}</span>
-              <select class="input-field" [(ngModel)]="f.missionId">
-                <option [ngValue]="null">{{ 'ledger.cc.noMission' | translate }}</option>
-                @for (m of missions(); track m.id) { <option [ngValue]="m.id">{{ m.name }}@if (m.partnerName) { · {{ m.partnerName }} }</option> }
-              </select>
-              <span class="field-hint">{{ 'ledger.cc.missionHint' | translate }}</span></label>
-          </fieldset>
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="form.set(null)">{{ 'ledger.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !f.name.trim() || !f.code.trim()" (click)="save(f)">{{ 'ledger.save' | translate }}</button>
-          </div>
+      <app-dialog [open]="true" [title]="(f.id ? 'ledger.cc.editTitle' : 'ledger.cc.add') | translate"
+        [closeLabel]="'ledger.cancel' | translate" (closed)="form.set(null)">
+        <fieldset class="card m-0 grid min-w-0 gap-3 border-0 p-4" [disabled]="busy()">
+          <label class="block"><span class="field-label">{{ 'ledger.code' | translate }}</span>
+            <input class="field" name="ledger-cc-code" maxlength="20" [disabled]="!!f.id" [(ngModel)]="f.code" /></label>
+          <label class="block"><span class="field-label">{{ 'ledger.cc.name' | translate }}</span>
+            <input class="field" name="ledger-cc-name" maxlength="200" [(ngModel)]="f.name" /></label>
+          <label class="block"><span class="field-label">{{ 'ledger.cc.mission' | translate }}</span>
+            <select class="field" name="ledger-cc-mission" [(ngModel)]="f.missionId">
+              <option [ngValue]="null">{{ 'ledger.cc.noMission' | translate }}</option>
+              @for (m of missions(); track m.id) { <option [ngValue]="m.id">{{ m.name }}@if (m.partnerName) { · {{ m.partnerName }} }</option> }
+            </select>
+            <span class="mt-1.5 block text-[12px] text-secondary">{{ 'ledger.cc.missionHint' | translate }}</span></label>
+        </fieldset>
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'ledger.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !f.name.trim() || !f.code.trim()" (click)="save(f)">{{ 'ledger.save' | translate }}</button>
         </div>
-      </div>
+      </app-dialog>
     }
   `,
 })
@@ -198,4 +200,43 @@ export class LedgerCostCentersComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('ledger.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  // Voice commands of this tab (voice/commands/ledger.commands.ts) act through these.
+  private async find(spoken: unknown): Promise<CostCenter> {
+    for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const wanted = normalize(String(spoken));
+    const list = this.centers();
+    const hit = list.find(c => normalize(c.code) === wanted) ?? list.find(c => normalize(c.name) === wanted) ?? list.find(c => normalize(c.name).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private mayWrite(): void {
+    if (!this.canWrite()) throw new VoiceError('nx.tgl.voice.readOnly');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'ledger.cc.inactive': on => this.showInactive.set(on !== false),
+    'ledger.cc.form': () => { this.mayWrite(); this.openForm(); },
+    /** "Create cost center ADM called Administration": saved as the form's own button would. */
+    'ledger.cc.create': (code, name) => {
+      this.mayWrite();
+      this.openForm();
+      const f: CostCenterForm = { code: String(code ?? '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 20), name: String(name ?? '').trim().slice(0, 200), missionId: null };
+      this.form.set(f);
+      if (f.code && f.name) this.save(f);
+    },
+    'ledger.cc.edit': async center => { this.mayWrite(); this.openForm(await this.find(center)); },
+    'ledger.cc.rename': async (center, name) => {
+      this.mayWrite();
+      const c = await this.find(center);
+      this.save({ id: c.id, code: c.code, name: String(name).trim().slice(0, 200), missionId: c.missionId ?? null });
+    },
+    'ledger.cc.active': async (center, active) => {
+      this.mayWrite();
+      this.showInactive.set(true);
+      const c = await this.find(center);
+      if (c.active !== (active !== false)) this.toggleActive(c);
+    },
+    'ledger.cc.delete': async center => { this.mayWrite(); await this.remove(await this.find(center)); },
+  }));
 }

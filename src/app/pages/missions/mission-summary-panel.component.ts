@@ -1,9 +1,9 @@
 import { Component, effect, inject, input, signal, untracked } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { MissionApi, MissionDocumentType, MissionFinancials } from '../../services/domains/mission.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
+import { IconComponent } from '../../kit/icon.component';
 
 /** Where each document of the timeline opens. */
 export function missionDocumentLink(type: MissionDocumentType, id: string, dealId?: string | null): { path: string; query: Record<string, string> } | null {
@@ -26,78 +26,79 @@ const DOC_ICONS: Record<MissionDocumentType, string> = {
 
 /**
  * "Mission summary": quoted, invoiced, costs by account and margin, and the timeline of the
- * documents behind them (GET /missions/{id}/summary).
+ * documents behind them (GET /missions/{id}/summary). Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-mission-summary-panel',
-  imports: [MatIconModule, RouterLink, TranslatePipe],
+  imports: [RouterLink, TranslatePipe, IconComponent],
+  host: { class: 'block' },
   template: `
-    <section class="space-y-3">
-      <h3 class="text-sm font-semibold text-ink">{{ 'missions.summary.title' | translate }}</h3>
+    <section class="tile-white grid gap-3 px-4 py-4">
+      <h3 class="card-title">{{ 'missions.summary.title' | translate }}</h3>
       @if (summary(); as s) {
-        <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-          <dt class="text-ink-3">{{ 'missions.summary.quoted' | translate }}</dt><dd class="text-ink num text-end">{{ money(s.quoted) }}</dd>
-          <dt class="text-ink-3">{{ 'missions.summary.invoiced' | translate }}</dt><dd class="text-ink num text-end">{{ money(s.invoiced) }}</dd>
+        <dl class="m-0 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[13px]">
+          <dt class="text-secondary">{{ 'missions.summary.quoted' | translate }}</dt><dd class="num m-0 text-end">{{ money(s.quoted) }}</dd>
+          <dt class="text-secondary">{{ 'missions.summary.invoiced' | translate }}</dt><dd class="num m-0 text-end">{{ money(s.invoiced) }}</dd>
           @if (s.advances) {
-            <dt class="text-ink-3">{{ 'missions.summary.advances' | translate }}</dt><dd class="text-ink-2 num text-end">{{ money(s.advances) }}</dd>
+            <dt class="text-secondary">{{ 'missions.summary.advances' | translate }}</dt><dd class="num m-0 text-end text-secondary">{{ money(s.advances) }}</dd>
           }
-          <dt class="text-ink-3">{{ 'missions.summary.costs' | translate }}</dt><dd class="text-ink num text-end">{{ money(s.costsTotal) }}</dd>
-          <dt class="font-semibold text-ink border-t border-line pt-1">{{ 'missions.summary.margin' | translate }}</dt>
-          <dd class="num font-semibold text-end border-t border-line pt-1" [class.text-danger-ink]="(s.margin ?? 0) < 0" [class.text-success-ink]="(s.margin ?? 0) > 0">{{ money(s.margin) }}</dd>
+          <dt class="text-secondary">{{ 'missions.summary.costs' | translate }}</dt><dd class="num m-0 text-end">{{ money(s.costsTotal) }}</dd>
+          <dt class="border-t border-line pt-1.5 font-semibold">{{ 'missions.summary.margin' | translate }}</dt>
+          <dd class="num m-0 border-t border-line pt-1.5 text-end font-semibold" [class.text-danger]="(s.margin ?? 0) < 0" [class.text-conf-high]="(s.margin ?? 0) > 0">{{ money(s.margin) }}</dd>
         </dl>
 
         @if (s.costs?.length) {
-          <div class="space-y-1">
-            <div class="text-xs font-semibold text-ink-2">{{ 'missions.summary.costsByAccount' | translate }}</div>
+          <div class="grid gap-1">
+            <div class="text-[12px] font-semibold text-secondary">{{ 'missions.summary.costsByAccount' | translate }}</div>
             @for (c of s.costs; track c.accountCode) {
-              <div class="flex justify-between gap-2 text-xs">
-                <span class="text-ink-2 truncate"><span class="num">{{ c.accountCode }}</span> · {{ c.accountName || '' }}</span>
-                <span class="num text-ink shrink-0">{{ money(c.amount) }}</span>
+              <div class="flex justify-between gap-2 text-[12px]">
+                <span class="truncate text-secondary"><span class="num">{{ c.accountCode }}</span> · {{ c.accountName || '' }}</span>
+                <span class="num shrink-0">{{ money(c.amount) }}</span>
               </div>
             }
           </div>
         }
         @if (s.costsByCostCenter.length) {
-          <div class="space-y-1">
-            <div class="text-xs font-semibold text-ink-2">{{ 'missions.summary.costsByCostCenter' | translate }}</div>
+          <div class="grid gap-1">
+            <div class="text-[12px] font-semibold text-secondary">{{ 'missions.summary.costsByCostCenter' | translate }}</div>
             @for (c of s.costsByCostCenter; track c.costCenterId ?? $index) {
-              <div class="flex justify-between gap-2 text-xs">
-                <span class="text-ink-2 truncate">@if (c.code || c.name) { @if (c.code) { <span class="num">{{ c.code }}</span> · }{{ c.name || '' }} } @else { {{ 'ledger.groups.noCostCenter' | translate }} }</span>
-                <span class="num text-ink shrink-0">{{ money(c.amount) }}</span>
+              <div class="flex justify-between gap-2 text-[12px]">
+                <span class="truncate text-secondary">@if (c.code || c.name) { @if (c.code) { <span class="num">{{ c.code }}</span> · }{{ c.name || '' }} } @else { {{ 'ledger.groups.noCostCenter' | translate }} }</span>
+                <span class="num shrink-0">{{ money(c.amount) }}</span>
               </div>
             }
           </div>
         }
         @if (!s.costs?.length && !s.costsByCostCenter.length) {
-          <p class="text-xs text-ink-3">{{ 'missions.summary.noCosts' | translate }}</p>
+          <p class="text-[12px] text-secondary">{{ 'missions.summary.noCosts' | translate }}</p>
         }
 
-        <div class="space-y-1">
-          <div class="text-xs font-semibold text-ink-2">{{ 'missions.summary.timeline' | translate }}</div>
-          <ol class="space-y-1">
+        <div class="grid gap-1">
+          <div class="text-[12px] font-semibold text-secondary">{{ 'missions.summary.timeline' | translate }}</div>
+          <ol class="m-0 grid list-none gap-1 p-0">
             @for (d of s.documents ?? []; track d.type + d.id) {
-              <li class="flex items-center gap-2 text-sm">
-                <mat-icon class="icon-sm text-ink-3 shrink-0">{{ icon(d.type) }}</mat-icon>
-                <span class="text-xs text-ink-3 w-20 shrink-0">{{ date(d.date) }}</span>
+              <li class="flex items-center gap-2 text-[13px]">
+                <app-icon [name]="icon(d.type)" [size]="16" class="shrink-0 text-secondary" />
+                <span class="num w-20 shrink-0 text-[12px] text-secondary">{{ date(d.date) }}</span>
                 <span class="min-w-0 flex-1 truncate">
                   @if (link(d.type, d.id, s.dealId); as r) {
-                    <a class="text-accent-ink hover:underline" [routerLink]="r.path" [queryParams]="r.query">{{ ('missions.summary.doc.' + d.type) | translate }} {{ d.number || '' }}</a>
+                    <a class="font-medium text-black underline" [routerLink]="r.path" [queryParams]="r.query">{{ ('missions.summary.doc.' + d.type) | translate }} {{ d.number || '' }}</a>
                   } @else {
                     {{ ('missions.summary.doc.' + d.type) | translate }} {{ d.number || '' }}
                   }
-                  @if (d.status) { <span class="text-xs text-ink-3"> · {{ d.status }}</span> }
+                  @if (d.status) { <span class="text-[12px] text-secondary"> · {{ d.status }}</span> }
                 </span>
-                @if (d.amount !== null && d.amount !== undefined) { <span class="num text-xs text-ink shrink-0">{{ money(d.amount) }}</span> }
+                @if (d.amount !== null && d.amount !== undefined) { <span class="num shrink-0 text-[12px]">{{ money(d.amount) }}</span> }
               </li>
             } @empty {
-              <li class="text-xs text-ink-3">{{ 'missions.summary.noDocuments' | translate }}</li>
+              <li class="text-[12px] text-secondary">{{ 'missions.summary.noDocuments' | translate }}</li>
             }
           </ol>
         </div>
       } @else if (failed()) {
-        <p class="text-xs text-ink-3">{{ 'missions.summary.unavailable' | translate }}</p>
+        <p class="text-[12px] text-secondary">{{ 'missions.summary.unavailable' | translate }}</p>
       } @else {
-        <p class="text-xs text-ink-3">{{ 'missions.summary.loading' | translate }}</p>
+        <p class="text-[12px] text-secondary">{{ 'missions.summary.loading' | translate }}</p>
       }
     </section>
   `,

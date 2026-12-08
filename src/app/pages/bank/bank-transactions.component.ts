@@ -1,17 +1,23 @@
-import { Component, OnInit, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import {
   BankAccount, BankApi, BankTransaction, BankTxStatus, MatchCandidate, TransactionFilter,
 } from '../../services/domains/bank.service';
-import { amountClass, formatMoney, maskAccountNumber, shortDate } from '../../shared/bank.util';
-import { categoryLabel, errorDetail } from './bank-labels';
+import { isoDay } from '../../services/domains/closing.service';
+import { formatMoney, maskAccountNumber, shortDate } from '../../shared/bank.util';
+import { IconComponent } from '../../kit/icon.component';
+import { DrawerComponent } from '../../kit/drawer.component';
+import { PaginatorComponent } from '../../kit/paginator.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { VoicePeriod, normalize } from '../../voice/voice-parser';
+import { CHIP_TONE, amountTone, categoryLabel, errorDetail } from './bank-labels';
 import { LedgerEntryLinkComponent } from '../ledger/ledger-entry-link.component';
 
 const PAGE_SIZE = 50;
@@ -25,266 +31,255 @@ interface CategoryForm {
 /**
  * Bank → Transactions: the statement lines, filtered, and their reconciliation. A selected line
  * opens a side panel to match it to an invoice, payment or expense, ignore it, or set its category.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-bank-transactions',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent, LedgerEntryLinkComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, TranslatePipe, IconComponent, DrawerComponent, PaginatorComponent, EmptyStateComponent, LedgerEntryLinkComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="block"><span class="field-label">{{ 'bank.tx.account' | translate }}</span>
-          <select class="input-field" [ngModel]="filter().accountId ?? ''" (ngModelChange)="setFilter({ accountId: $event || null })">
+    <section class="card px-3 pb-4 pt-4">
+      <div class="grid grid-cols-2 gap-2 px-2 pb-3 min-[768px]:grid-cols-4 min-[1280px]:grid-cols-7">
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.account' | translate }}</span>
+          <select class="field" [ngModel]="filter().accountId ?? ''" (ngModelChange)="setFilter({ accountId: $event || null })">
             <option value="">{{ 'bank.tx.allAccounts' | translate }}</option>
             @for (a of accounts(); track a.id) { <option [value]="a.id">{{ a.name }} · {{ mask(a.accountNumber) }}</option> }
           </select></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.status' | translate }}</span>
-          <select class="input-field" [ngModel]="filter().status ?? ''" (ngModelChange)="setFilter({ status: $event || null })">
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.status' | translate }}</span>
+          <select class="field" [ngModel]="filter().status ?? ''" (ngModelChange)="setFilter({ status: $event || null })">
             <option value="">{{ 'bank.tx.allStatuses' | translate }}</option>
             @for (s of statuses; track s) { <option [value]="s">{{ ('bank.tx.statusName.' + s) | translate }}</option> }
           </select></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.category' | translate }}</span>
-          <select class="input-field" [ngModel]="filter().category ?? ''" (ngModelChange)="setFilter({ category: $event || null })">
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.category' | translate }}</span>
+          <select class="field" [ngModel]="filter().category ?? ''" (ngModelChange)="setFilter({ category: $event || null })">
             <option value="">{{ 'bank.tx.allCategories' | translate }}</option>
             <option value="NONE">{{ category('NONE') }}</option>
             @for (c of categories(); track c) { <option [value]="c">{{ category(c) }}</option> }
           </select></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.direction' | translate }}</span>
-          <select class="input-field" [ngModel]="filter().direction ?? ''" (ngModelChange)="setFilter({ direction: $event || null })">
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.direction' | translate }}</span>
+          <select class="field" [ngModel]="filter().direction ?? ''" (ngModelChange)="setFilter({ direction: $event || null })">
             <option value="">{{ 'bank.tx.bothDirections' | translate }}</option>
             <option value="IN">{{ 'bank.dir.IN' | translate }}</option>
             <option value="OUT">{{ 'bank.dir.OUT' | translate }}</option>
           </select></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.search' | translate }}</span>
-          <input class="input-field w-56" [placeholder]="'bank.tx.searchHint' | translate" [ngModel]="q()" (ngModelChange)="q.set($event)"
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
+        <label class="min-w-0"><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
+        <label class="col-span-2 min-w-0 min-[768px]:col-span-1"><span class="field-label">{{ 'bank.tx.search' | translate }}</span>
+          <input class="field" [placeholder]="'bank.tx.searchHint' | translate" [ngModel]="q()" (ngModelChange)="q.set($event)"
                  (keyup.enter)="applySearch()" (blur)="applySearch()" /></label>
-        <div class="flex gap-2 ms-auto">
+      </div>
+      @if (hasFilter() || canWrite()) {
+        <div class="flex flex-wrap justify-end gap-1 px-2 pb-3">
           @if (hasFilter()) {
-            <button class="btn-ghost" (click)="clearFilter()">{{ 'bank.tx.clear' | translate }}</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="clearFilter()">{{ 'bank.tx.clear' | translate }}</button>
           }
           @if (canWrite()) {
-            <button class="btn-secondary" [disabled]="busy()" (click)="categorizeAll()"><mat-icon>category</mat-icon>{{ 'bank.tx.categorizeAll' | translate }}</button>
+            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="categorizeAll()"><app-icon name="category" [size]="16" />{{ 'bank.tx.categorizeAll' | translate }}</button>
           }
         </div>
-      </div>
+      }
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th>{{ 'bank.tx.date' | translate }}</th>
-              <th>{{ 'bank.tx.label' | translate }}</th>
-              <th>{{ 'bank.tx.reference' | translate }}</th>
-              <th class="col-num">{{ 'bank.tx.amount' | translate }}</th>
-              <th>{{ 'bank.tx.category' | translate }}</th>
-              <th>{{ 'bank.tx.status' | translate }}</th>
-              <th>{{ 'bank.tx.matchedTo' | translate }}</th>
-            </tr></thead>
-            <tbody>
-              @for (t of lines(); track t.id) {
-                <tr [class.bg-subtle]="selected()?.id === t.id">
-                  <td class="cell-muted whitespace-nowrap">{{ date(t.bookingDate) }}</td>
-                  <td class="max-w-80">
-                    <button type="button" class="text-start block w-full min-w-0" (click)="select(t)">
-                      <span class="cell-title block truncate hover:underline">{{ t.description || '—' }}</span>
-                    </button>
-                    <div class="cell-sub truncate">{{ accountName(t.bankAccountId) }}</div>
-                  </td>
-                  <td class="cell-muted max-w-40 truncate">{{ t.reference || '—' }}</td>
-                  <td class="col-num num whitespace-nowrap font-medium" [class]="amountClass(t.amount)">{{ money(t.amount) }}</td>
-                  <td class="whitespace-nowrap">
-                    <span class="chip">{{ category(t.category) }}</span>
-                    @if (t.category && t.categorySource) { <div class="text-meta text-ink-3 mt-0.5">{{ ('bank.source.' + t.categorySource) | translate }}</div> }
-                  </td>
-                  <td class="whitespace-nowrap"><span class="badge" [class]="statusBadge(t.status)">{{ ('bank.tx.statusName.' + t.status) | translate }}</span>
-                    @if (t.validatedAt) { <mat-icon class="icon-sm text-success-ink align-middle ms-1" [title]="'bank.journal.validatedOn' | translate: { date: date(t.validatedAt) }">check_circle</mat-icon> }</td>
-                  <td class="max-w-56">
-                    @if (t.status === 'MATCHED') {
-                      <div class="text-sm text-ink truncate">{{ t.invoiceNumber || t.matchLabel || '—' }}</div>
-                      @if (t.invoiceNumber && t.matchLabel) { <div class="cell-sub truncate">{{ t.matchLabel }}</div> }
-                    } @else { <span class="cell-muted">—</span> }
-                  </td>
-                </tr>
-              } @empty {
-                <tr><td colspan="7" class="row-empty">
-                  <app-empty-state icon="receipt_long" [title]="'bank.tx.emptyTitle' | translate" [text]="'bank.tx.emptyText' | translate" />
-                </td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
-        @if (totalPages() > 1) {
-          <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
-            <span class="text-xs text-ink-3 me-auto">{{ 'bank.tx.count' | translate: { n: total() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() === 0" (click)="goPage(page() - 1)" [attr.aria-label]="'drive.previous' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_left</mat-icon></button>
-            <span class="text-xs text-ink-2 num">{{ 'drive.pageOf' | translate: { page: page() + 1, pages: totalPages() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() + 1 >= totalPages()" (click)="goPage(page() + 1)" [attr.aria-label]="'drive.next' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_right</mat-icon></button>
-          </div>
-        }
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            <th>{{ 'bank.tx.date' | translate }}</th>
+            <th>{{ 'bank.tx.label' | translate }}</th>
+            <th class="hidden min-[1024px]:table-cell">{{ 'bank.tx.reference' | translate }}</th>
+            <th class="text-end">{{ 'bank.tx.amount' | translate }}</th>
+            <th class="hidden min-[768px]:table-cell">{{ 'bank.tx.category' | translate }}</th>
+            <th>{{ 'bank.tx.status' | translate }}</th>
+            <th class="hidden min-[1024px]:table-cell">{{ 'bank.tx.matchedTo' | translate }}</th>
+          </tr></thead>
+          <tbody>
+            @for (t of lines(); track t.id) {
+              <tr [class]="selected()?.id === t.id ? 'bg-white' : ''">
+                <td class="t-muted num whitespace-nowrap">{{ date(t.bookingDate) }}</td>
+                <td class="max-w-48 min-[640px]:max-w-80">
+                  <button type="button" class="block w-full min-w-0 truncate border-0 bg-transparent p-0 text-start font-medium hover:underline" (click)="select(t)">{{ t.description || '—' }}</button>
+                  <div class="truncate text-[12px] text-secondary">{{ accountName(t.bankAccountId) }}</div>
+                </td>
+                <td class="t-muted hidden max-w-40 truncate min-[1024px]:table-cell">{{ t.reference || '—' }}</td>
+                <td class="t-num whitespace-nowrap" [class]="tone(t.amount)">{{ money(t.amount) }}</td>
+                <td class="hidden whitespace-nowrap min-[768px]:table-cell">
+                  <span class="chip chip-white">{{ category(t.category) }}</span>
+                  @if (t.category && t.categorySource) { <div class="mt-1 text-[11px] text-faint">{{ ('bank.source.' + t.categorySource) | translate }}</div> }
+                </td>
+                <td class="whitespace-nowrap"><span class="chip" [class]="statusBadge(t.status)">{{ ('bank.tx.statusName.' + t.status) | translate }}</span>
+                  @if (t.validatedAt) { <app-icon name="check_circle" [size]="16" class="ms-1 align-middle text-conf-high" [title]="'bank.journal.validatedOn' | translate: { date: date(t.validatedAt) }" [label]="'bank.journal.validatedOn' | translate: { date: date(t.validatedAt) }" /> }</td>
+                <td class="hidden max-w-56 min-[1024px]:table-cell">
+                  @if (t.status === 'MATCHED') {
+                    <div class="truncate">{{ t.invoiceNumber || t.matchLabel || '—' }}</div>
+                    @if (t.invoiceNumber && t.matchLabel) { <div class="truncate text-[12px] text-secondary">{{ t.matchLabel }}</div> }
+                  } @else { <span class="t-muted">—</span> }
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7"><app-empty-state icon="receipt_long" [title]="'bank.tx.emptyTitle' | translate" [text]="'bank.tx.emptyText' | translate" /></td></tr>
+            }
+          </tbody>
+        </table>
       </div>
-    </div>
+      @if (totalPages() > 1) {
+        <app-paginator [total]="total()" [size]="pageSize" [page]="page()" (pageChange)="goPage($event)" />
+      }
+    </section>
 
     @if (selected(); as t) {
-      <aside class="drawer-panel" role="dialog" aria-modal="false" aria-labelledby="bank-line-title">
-        <header class="flex items-start justify-between gap-2 px-5 py-4 border-b border-line shrink-0">
-          <div class="min-w-0">
-            <h2 id="bank-line-title" class="section-title break-words">{{ t.description || '—' }}</h2>
-            <p class="text-xs text-ink-3">{{ date(t.bookingDate) }} · {{ accountName(t.bankAccountId) }}</p>
-          </div>
-          <button class="btn-icon btn-sm shrink-0" (click)="close()" [attr.aria-label]="'bank.close' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-        </header>
+      <app-drawer [open]="true" [title]="t.description || ('bank.tx.label' | translate)" [closeLabel]="'bank.close' | translate" (closed)="close()">
+        <ng-container head>
+          <h2 class="card-title break-words">{{ t.description || '—' }}</h2>
+          <p class="card-desc"><span class="num">{{ date(t.bookingDate) }}</span> · {{ accountName(t.bankAccountId) }}</p>
+        </ng-container>
 
-        <div class="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-2xl font-semibold num" [class]="amountClass(t.amount)">{{ money(t.amount) }}</span>
-            <span class="badge" [class]="statusBadge(t.status)">{{ ('bank.tx.statusName.' + t.status) | translate }}</span>
-          </div>
-          <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-            <dt class="text-ink-3">{{ 'bank.tx.reference' | translate }}</dt><dd class="text-ink break-words">{{ t.reference || '—' }}</dd>
-            <dt class="text-ink-3">{{ 'bank.tx.valueDate' | translate }}</dt><dd class="text-ink">{{ date(t.valueDate) }}</dd>
-            @if (t.balanceAfter !== null && t.balanceAfter !== undefined) {
-              <dt class="text-ink-3">{{ 'bank.tx.balanceAfter' | translate }}</dt><dd class="text-ink num">{{ money(t.balanceAfter) }}</dd>
-            }
-          </dl>
-
-          <!-- Journal entries the line (categorized) or its payment (matched) posted -->
-          <div class="flex flex-wrap gap-2">
-            <app-ledger-entry-link sourceType="BANK_LINE" [sourceId]="t.id" />
-            @if (t.paymentId) { <app-ledger-entry-link sourceType="PAYMENT" [sourceId]="t.paymentId" /> }
-          </div>
+        <div class="grid gap-2">
+          <section class="tile-white grid gap-3 px-4 py-4">
+            <div class="flex items-center justify-between gap-2">
+              <span class="num text-[26px] font-medium" [class]="tone(t.amount)">{{ money(t.amount) }}</span>
+              <span class="chip" [class]="statusBadge(t.status)">{{ ('bank.tx.statusName.' + t.status) | translate }}</span>
+            </div>
+            <dl class="m-0 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
+              <dt class="text-secondary">{{ 'bank.tx.reference' | translate }}</dt><dd class="m-0 break-words">{{ t.reference || '—' }}</dd>
+              <dt class="text-secondary">{{ 'bank.tx.valueDate' | translate }}</dt><dd class="num m-0">{{ date(t.valueDate) }}</dd>
+              @if (t.balanceAfter !== null && t.balanceAfter !== undefined) {
+                <dt class="text-secondary">{{ 'bank.tx.balanceAfter' | translate }}</dt><dd class="num m-0">{{ money(t.balanceAfter) }}</dd>
+              }
+            </dl>
+            <!-- Journal entries the line (categorized) or its payment (matched) posted -->
+            <div class="flex flex-wrap gap-2 empty:hidden">
+              <app-ledger-entry-link sourceType="BANK_LINE" [sourceId]="t.id" />
+              @if (t.paymentId) { <app-ledger-entry-link sourceType="PAYMENT" [sourceId]="t.paymentId" /> }
+            </div>
+          </section>
 
           <!-- Reconciliation -->
           @if (t.status === 'UNMATCHED') {
-            <section class="space-y-2">
-              <h3 class="text-sm font-semibold text-ink">{{ 'bank.tx.candidates' | translate }}</h3>
+            <section class="tile-white grid gap-2 px-4 py-4">
+              <h3 class="text-[14px] font-medium">{{ 'bank.tx.candidates' | translate }}</h3>
               @if (candidatesLoading()) {
-                <p class="text-sm text-ink-3">{{ 'bank.loading' | translate }}</p>
+                <p class="text-[13px] text-secondary">{{ 'bank.loading' | translate }}</p>
               } @else {
                 @for (c of candidates(); track c.kind + c.id) {
-                  <div class="card p-3 space-y-1">
+                  <div class="tile grid gap-1 p-3">
                     <div class="flex items-start justify-between gap-2">
                       <div class="min-w-0">
-                        <span class="badge badge-neutral">{{ ('bank.candidate.' + c.kind) | translate }}</span>
-                        <div class="text-sm font-medium text-ink mt-1 break-words">{{ c.label || '—' }}</div>
-                        <div class="text-xs text-ink-3">{{ c.partnerName || '—' }} · {{ date(c.date) }}</div>
+                        <span class="chip chip-white">{{ ('bank.candidate.' + c.kind) | translate }}</span>
+                        <div class="mt-1 break-words text-[13px] font-medium">{{ c.label || '—' }}</div>
+                        <div class="text-[12px] text-secondary">{{ c.partnerName || '—' }} · <span class="num">{{ date(c.date) }}</span></div>
                       </div>
-                      <div class="text-end shrink-0">
-                        <div class="num text-sm text-ink">{{ money(c.amount) }}</div>
+                      <div class="flex-none text-end">
+                        <div class="num text-[13px]">{{ money(c.amount) }}</div>
                         @if (c.outstanding !== null && c.outstanding !== undefined && c.outstanding !== c.amount) {
-                          <div class="text-meta text-ink-3">{{ 'bank.tx.outstanding' | translate: { amount: money(c.outstanding) } }}</div>
+                          <div class="num text-[11px] text-secondary">{{ 'bank.tx.outstanding' | translate: { amount: money(c.outstanding) } }}</div>
                         }
                       </div>
                     </div>
-                    @if (c.reason) { <p class="text-xs text-ink-2">{{ c.reason }}</p> }
+                    @if (c.reason) { <p class="text-[12px] text-secondary">{{ c.reason }}</p> }
                     @if (canWrite()) {
-                      <div class="flex justify-end"><button class="btn-primary btn-sm" [disabled]="busy()" (click)="match(t, c)">{{ 'bank.tx.match' | translate }}</button></div>
+                      <div class="flex justify-end"><button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="match(t, c)">{{ 'bank.tx.match' | translate }}</button></div>
                     }
                   </div>
                 } @empty {
-                  <p class="text-sm text-ink-3">{{ 'bank.tx.noCandidates' | translate }}</p>
+                  <p class="text-[13px] text-secondary">{{ 'bank.tx.noCandidates' | translate }}</p>
                 }
               }
               @if (canWrite()) {
                 <!-- Match by hand when the right invoice is not suggested. -->
                 <form class="flex gap-2 pt-1" (submit)="$event.preventDefault(); searchInvoices(t)">
-                  <input class="input-field flex-1 min-w-0" type="search" name="invoiceQuery" [ngModel]="invoiceQuery()"
+                  <input class="field min-w-0 flex-1 bg-surface" type="search" name="invoiceQuery" [ngModel]="invoiceQuery()"
                          (ngModelChange)="invoiceQuery.set($event)" [placeholder]="'bank.tx.findInvoice' | translate"
                          [attr.aria-label]="'bank.tx.findInvoice' | translate" />
-                  <button class="btn-secondary btn-sm" type="submit" [disabled]="searching() || invoiceQuery().trim().length < 2">
-                    <mat-icon>search</mat-icon>{{ 'bank.tx.search' | translate }}</button>
+                  <button class="btn btn-surface flex-none" type="submit" [disabled]="searching() || invoiceQuery().trim().length < 2">
+                    <app-icon name="search" [size]="16" />{{ 'bank.tx.search' | translate }}</button>
                 </form>
                 @if (searched()) {
                   @for (c of searchResults(); track c.id) {
-                    <div class="card p-3 flex items-start justify-between gap-2">
+                    <div class="tile flex items-start justify-between gap-2 p-3">
                       <div class="min-w-0">
-                        <div class="text-sm font-medium text-ink break-words">{{ c.label || '—' }}</div>
-                        <div class="text-xs text-ink-3">{{ c.partnerName || '—' }} · {{ date(c.date) }}</div>
+                        <div class="break-words text-[13px] font-medium">{{ c.label || '—' }}</div>
+                        <div class="text-[12px] text-secondary">{{ c.partnerName || '—' }} · <span class="num">{{ date(c.date) }}</span></div>
                         @if (c.outstanding !== null && c.outstanding !== undefined) {
-                          <div class="text-meta text-ink-3">{{ 'bank.tx.outstanding' | translate: { amount: money(c.outstanding) } }}</div>
+                          <div class="num text-[11px] text-secondary">{{ 'bank.tx.outstanding' | translate: { amount: money(c.outstanding) } }}</div>
                         }
                       </div>
-                      <button class="btn-primary btn-sm shrink-0" [disabled]="busy()" (click)="match(t, c)">{{ 'bank.tx.match' | translate }}</button>
+                      <button type="button" class="btn btn-black btn-sm flex-none" [disabled]="busy()" (click)="match(t, c)">{{ 'bank.tx.match' | translate }}</button>
                     </div>
                   } @empty {
-                    <p class="text-sm text-ink-3">{{ 'bank.tx.noInvoiceFound' | translate }}</p>
+                    <p class="text-[13px] text-secondary">{{ 'bank.tx.noInvoiceFound' | translate }}</p>
                   }
                 }
                 <!-- No invoice yet: an advance from the customer (money in) or to the supplier (money out). -->
-                <div class="rounded-lg border border-line p-3 space-y-2">
-                  <div class="text-sm font-medium text-ink">{{ (t.amount >= 0 ? 'bank.tx.advanceFromCustomer' : 'bank.tx.advanceToSupplier') | translate }}</div>
-                  <p class="text-xs text-ink-3">{{ 'bank.tx.advanceHint' | translate }}</p>
+                <div class="tile grid gap-2 p-3">
+                  <div class="text-[13px] font-medium">{{ (t.amount >= 0 ? 'bank.tx.advanceFromCustomer' : 'bank.tx.advanceToSupplier') | translate }}</div>
+                  <p class="text-[12px] text-secondary">{{ 'bank.tx.advanceHint' | translate }}</p>
                   <div class="flex gap-2">
-                    <select class="input-field flex-1 min-w-0" [attr.aria-label]="'bank.journal.partner' | translate" [ngModel]="advancePartnerId()" (ngModelChange)="advancePartnerId.set($event)">
+                    <select class="field min-w-0 flex-1" [attr.aria-label]="'bank.journal.partner' | translate" [ngModel]="advancePartnerId()" (ngModelChange)="advancePartnerId.set($event)">
                       <option value="">{{ 'bank.tx.pickPartner' | translate }}</option>
                       @for (p of advancePartners(t); track p.id) { <option [value]="p.id">{{ p.name }}</option> }
                     </select>
-                    <button class="btn-primary btn-sm shrink-0" [disabled]="busy() || !advancePartnerId()" (click)="matchAdvance(t)">{{ 'bank.tx.matchAdvance' | translate }}</button>
+                    <button type="button" class="btn btn-black flex-none" [disabled]="busy() || !advancePartnerId()" (click)="matchAdvance(t)">{{ 'bank.tx.matchAdvance' | translate }}</button>
                   </div>
                 </div>
-                <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="ignore(t)"><mat-icon>visibility_off</mat-icon>{{ 'bank.tx.ignore' | translate }}</button>
+                <button type="button" class="btn btn-ghost btn-sm justify-self-start" [disabled]="busy()" (click)="ignore(t)"><app-icon name="visibility_off" [size]="16" />{{ 'bank.tx.ignore' | translate }}</button>
               }
             </section>
           } @else if (t.status === 'MATCHED') {
-            <section class="space-y-2">
-              <h3 class="text-sm font-semibold text-ink">{{ 'bank.tx.matchedTo' | translate }}</h3>
-              <div class="alert alert-success text-sm">
-                <div>
-                  @if (t.invoiceNumber) { <div class="font-medium">{{ 'bank.tx.invoice' | translate: { number: t.invoiceNumber } }}</div> }
-                  @else if (t.expenseId) { <div class="font-medium">{{ 'bank.candidate.EXPENSE' | translate }}</div> }
-                  @else if (t.paymentId) { <div class="font-medium">{{ 'bank.candidate.PAYMENT' | translate }}</div> }
-                  @if (t.matchLabel) { <div>{{ t.matchLabel }}</div> }
-                  @if (t.paymentCreated) { <div class="text-xs mt-1">{{ 'bank.tx.paymentCreated' | translate }}</div> }
-                </div>
+            <section class="tile-white grid gap-2 px-4 py-4">
+              <h3 class="text-[14px] font-medium">{{ 'bank.tx.matchedTo' | translate }}</h3>
+              <div class="rounded-[12px] bg-primary-wash px-3 py-2.5 text-[13px]" role="status">
+                @if (t.invoiceNumber) { <div class="font-medium">{{ 'bank.tx.invoice' | translate: { number: t.invoiceNumber } }}</div> }
+                @else if (t.expenseId) { <div class="font-medium">{{ 'bank.candidate.EXPENSE' | translate }}</div> }
+                @else if (t.paymentId) { <div class="font-medium">{{ 'bank.candidate.PAYMENT' | translate }}</div> }
+                @if (t.matchLabel) { <div>{{ t.matchLabel }}</div> }
+                @if (t.paymentCreated) { <div class="mt-1 text-[12px] text-secondary">{{ 'bank.tx.paymentCreated' | translate }}</div> }
               </div>
               @if (canWrite()) {
-                <button class="btn-danger-soft btn-sm" [disabled]="busy()" (click)="unmatch(t)"><mat-icon>link_off</mat-icon>{{ 'bank.tx.unmatch' | translate }}</button>
+                <button type="button" class="btn btn-ghost btn-sm justify-self-start text-danger" [disabled]="busy()" (click)="unmatch(t)"><app-icon name="link_off" [size]="16" />{{ 'bank.tx.unmatch' | translate }}</button>
               }
             </section>
           } @else {
-            <section class="space-y-2">
-              <p class="text-sm text-ink-2">{{ 'bank.tx.ignoredText' | translate }}</p>
+            <section class="tile-white grid gap-2 px-4 py-4">
+              <p class="text-[13px] text-secondary">{{ 'bank.tx.ignoredText' | translate }}</p>
               @if (canWrite()) {
-                <button class="btn-secondary btn-sm" [disabled]="busy()" (click)="restore(t)"><mat-icon>undo</mat-icon>{{ 'bank.tx.restore' | translate }}</button>
+                <button type="button" class="btn btn-surface btn-sm justify-self-start" [disabled]="busy()" (click)="restore(t)"><app-icon name="undo" [size]="16" />{{ 'bank.tx.restore' | translate }}</button>
               }
             </section>
           }
 
           <!-- Category -->
-          <section class="space-y-2 border-t border-line pt-4">
-            <h3 class="text-sm font-semibold text-ink">{{ 'bank.tx.category' | translate }}</h3>
+          <section class="tile-white grid gap-2 px-4 py-4">
+            <h3 class="text-[14px] font-medium">{{ 'bank.tx.category' | translate }}</h3>
             @if (t.category && t.categorySource) {
-              <p class="text-xs text-ink-3">{{ 'bank.tx.setBy' | translate: { source: (('bank.source.' + t.categorySource) | translate) } }}</p>
+              <p class="text-[12px] text-secondary">{{ 'bank.tx.setBy' | translate: { source: (('bank.source.' + t.categorySource) | translate) } }}</p>
             }
             @if (catForm(); as f) {
-              <fieldset class="space-y-2" [disabled]="busy() || !canWrite()">
-                <label class="block"><span class="field-label">{{ 'bank.tx.category' | translate }}</span>
-                  <select class="input-field" [(ngModel)]="f.category">
+              <fieldset class="m-0 grid min-w-0 gap-2 border-0 p-0" [disabled]="busy() || !canWrite()">
+                <label><span class="field-label">{{ 'bank.tx.category' | translate }}</span>
+                  <select class="field bg-surface" [(ngModel)]="f.category">
                     <option value="">{{ category('NONE') }}</option>
                     @for (c of categories(); track c) { <option [value]="c">{{ category(c) }}</option> }
                   </select></label>
                 @if (f.category) {
-                  <label class="choice-row">
-                    <input type="checkbox" [(ngModel)]="f.remember" />
-                    <span class="text-sm text-ink">{{ 'bank.tx.remember' | translate }}</span>
+                  <label class="flex items-center gap-2 text-[13px]">
+                    <input type="checkbox" class="accent-black" [(ngModel)]="f.remember" />
+                    <span>{{ 'bank.tx.remember' | translate }}</span>
                   </label>
                   @if (f.remember) {
-                    <label class="block"><span class="field-label">{{ 'bank.tx.containsText' | translate }}</span>
-                      <input class="input-field" maxlength="120" [(ngModel)]="f.containsText" /></label>
+                    <label><span class="field-label">{{ 'bank.tx.containsText' | translate }}</span>
+                      <input class="field bg-surface" maxlength="120" [(ngModel)]="f.containsText" /></label>
                   }
                 }
               </fieldset>
               @if (canWrite()) {
                 <div class="flex justify-end">
-                  <button class="btn-primary btn-sm" [disabled]="busy() || (f.remember && f.category && f.containsText.trim().length < 2)" (click)="saveCategory(t, f)">{{ 'bank.save' | translate }}</button>
+                  <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || (f.remember && f.category && f.containsText.trim().length < 2)" (click)="saveCategory(t, f)">{{ 'bank.save' | translate }}</button>
                 </div>
               }
             }
           </section>
         </div>
-      </aside>
+      </app-drawer>
     }
   `,
 })
@@ -504,11 +499,10 @@ export class BankTransactionsComponent implements OnInit {
   }
 
   statusBadge(s: BankTxStatus): string {
-    return s === 'MATCHED' ? 'badge-success' : s === 'UNMATCHED' ? 'badge-warning' : 'badge-neutral';
+    return s === 'MATCHED' ? CHIP_TONE.success : s === 'UNMATCHED' ? CHIP_TONE.warning : CHIP_TONE.neutral;
   }
 
   money(v: number | null | undefined): string { return formatMoney(v); }
-  amountClass(v: number | null | undefined): string { return amountClass(v); }
   mask(n: string | null | undefined): string { return maskAccountNumber(n); }
   date(iso: string | null | undefined): string { return shortDate(iso); }
   category(c: string | null | undefined): string { return categoryLabel(this.i18n, c); }
@@ -517,4 +511,68 @@ export class BankTransactionsComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('bank.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  readonly pageSize = PAGE_SIZE;
+  tone(v: number | null | undefined): string { return amountTone(v); }
+
+  // Voice commands of this tab (voice/commands/bank.commands.ts) act through these.
+  /** The tab may have just been opened by the command: its lists get a moment to arrive. */
+  private async loaded(list: () => unknown[]): Promise<void> {
+    for (let waited = 0; !list().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private pick<T>(list: T[], name: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(name(x)) === wanted) ?? list.find(x => normalize(name(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  /** The line open in the side panel, when the spoken action applies to a line in that state. */
+  private openLine(status?: BankTxStatus): BankTransaction {
+    const t = this.selected();
+    if (!t) throw new VoiceError('nx.tbk.voice.noLineOpen');
+    if (status && t.status !== status) throw new VoiceError('nx.tbk.voice.lineNotInState', { status: this.i18n.t('bank.tx.statusName.' + t.status) });
+    return t;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'bank.tx.status': s => this.setFilter({ status: String(s) as BankTxStatus }),
+    'bank.tx.uncategorized': () => this.setFilter({ category: 'NONE' }),
+    'bank.tx.category': async name => {
+      await this.loaded(this.categories);
+      this.setFilter({ category: this.pick(this.categories(), c => this.category(c), name) });
+    },
+    'bank.tx.direction': d => this.setFilter({ direction: d === 'IN' ? 'IN' : 'OUT' }),
+    'bank.tx.account': async name => {
+      await this.loaded(this.accounts);
+      this.setFilter({ accountId: this.pick(this.accounts(), a => a.name, name).id });
+    },
+    'bank.tx.period': when => { const p = when as VoicePeriod; this.setFilter({ from: isoDay(p.from), to: isoDay(p.to) }); },
+    'bank.tx.search': q => { this.q.set(String(q)); this.applySearch(); },
+    'bank.tx.clear': () => this.clearFilter(),
+    'bank.tx.categorizeAll': () => this.categorizeAll(),
+    'bank.tx.open': async label => {
+      await this.loaded(this.lines);
+      this.select(this.pick(this.lines(), l => `${l.description ?? ''} ${l.reference ?? ''}`, label));
+    },
+    'bank.tx.close': () => { if (this.selected()) this.close(); },
+    'bank.tx.match': async () => {
+      const t = this.openLine('UNMATCHED');
+      for (let waited = 0; this.candidatesLoading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      const first = this.candidates()[0];
+      if (!first) throw new VoiceError('nx.tbk.voice.noCandidate');
+      this.match(t, first);
+    },
+    'bank.tx.matchAdvance': partner => {
+      const t = this.openLine('UNMATCHED');
+      this.advancePartnerId.set(this.pick(this.advancePartners(t), p => p.name, partner).id);
+      this.matchAdvance(t);
+    },
+    'bank.tx.unmatch': () => this.unmatch(this.openLine('MATCHED')),
+    'bank.tx.ignore': () => this.ignore(this.openLine('UNMATCHED')),
+    'bank.tx.restore': () => this.restore(this.openLine('IGNORED')),
+    'bank.tx.setCategory': name => {
+      const t = this.openLine();
+      this.saveCategory(t, { category: this.pick(this.categories(), c => this.category(c), name), remember: false, containsText: '' });
+    },
+  }));
 }

@@ -1,7 +1,8 @@
 import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
 import { ApiService } from '../services/api.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
+import { IconComponent } from '../kit/icon.component';
 
 export interface StoredFileDto {
   id: string;
@@ -13,54 +14,53 @@ export interface StoredFileDto {
 
 /**
  * Generic attachment list for any entity, backed directly by the `/files` API
- * (`ownerEntityType`/`ownerEntityId`) rather than a locally-cached array — the file
- * list itself is the source of truth, so it survives a page reload.
+ * (`ownerEntityType`/`ownerEntityId`) rather than a locally-cached array: the file
+ * list itself is the source of truth, so it survives a page reload. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-attachments',
-  imports: [CommonModule, MatIconModule],
+  imports: [TranslatePipe, IconComponent],
+  host: { class: 'block' },
   template: `
-    <div class="space-y-2">
-      <div class="flex items-center justify-between">
-        <h4 class="eyebrow">Attachments</h4>
+    <div class="grid gap-2">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-[13px] font-semibold">{{ 'nx.sh.att.title' | translate }}</h4>
         @if (canWrite()) {
-          <label class="text-xs font-semibold text-accent-ink hover:text-accent-ink cursor-pointer flex items-center gap-1">
-            <mat-icon class="icon-sm">attach_file</mat-icon>
-            {{ uploading() ? 'Uploading…' : 'Add file' }}
-            <input type="file" class="hidden" [disabled]="uploading()" (change)="onFileSelected($event)" />
+          <label class="btn btn-white btn-sm cursor-pointer" [class.opacity-55]="uploading()">
+            <app-icon name="attach_file" [size]="16" />
+            {{ (uploading() ? 'nx.sh.att.uploading' : 'nx.sh.att.add') | translate }}
+            <input type="file" class="sr-only" [disabled]="uploading()" (change)="onFileSelected($event)" />
           </label>
         }
       </div>
 
       @if (loading()) {
-        <p class="text-xs text-ink-3 italic">Loading attachments…</p>
+        <p class="text-[12px] text-secondary">{{ 'nx.sh.att.loading' | translate }}</p>
       } @else if (files().length === 0) {
-        <p class="text-xs text-ink-3 italic">No attachments yet.</p>
+        <p class="text-[12px] text-secondary">{{ 'nx.sh.att.none' | translate }}</p>
       } @else {
-        <div class="space-y-1.5">
+        <div class="grid gap-1">
           @for (file of files(); track file.id) {
-            <div class="flex items-center justify-between gap-2 bg-subtle border border-line-soft rounded-lg px-3 py-2">
-              <div class="flex items-center gap-2 min-w-0">
+            <div class="tile-white flex items-center justify-between gap-2 px-3 py-2">
+              <div class="flex min-w-0 items-center gap-2">
                 @if (isImage(file) && previewUrls()[file.id]; as previewUrl) {
-                  <img [src]="previewUrl" [alt]="file.fileName" (click)="openPreview(file)" class="w-8 h-8 rounded-sm object-cover shrink-0 cursor-pointer" />
+                  <button type="button" class="size-8 shrink-0 overflow-hidden rounded-[6px] border-0 bg-transparent p-0" (click)="openPreview(file)" [attr.aria-label]="'nx.sh.att.preview' | translate: { name: file.fileName }">
+                    <img [src]="previewUrl" alt="" class="size-8 object-cover" />
+                  </button>
+                  <button type="button" class="min-w-0 truncate border-0 bg-transparent p-0 text-start text-[12px] font-semibold hover:underline" (click)="openPreview(file)">{{ file.fileName }}</button>
                 } @else {
-                  <mat-icon class="text-ink-4 shrink-0 icon-sm">description</mat-icon>
+                  <app-icon name="description" [size]="18" class="shrink-0 text-faint" />
+                  <span class="min-w-0 truncate text-[12px] font-semibold">{{ file.fileName }}</span>
                 }
-                <span
-                  class="text-xs font-semibold text-ink truncate"
-                  [class.cursor-pointer]="isImage(file) && previewUrls()[file.id]"
-                  [class.hover:underline]="isImage(file) && previewUrls()[file.id]"
-                  (click)="isImage(file) && openPreview(file)"
-                >{{ file.fileName }}</span>
-                <span class="text-meta text-ink-3 shrink-0">{{ formatFileSize(file.sizeBytes) }}</span>
+                <span class="num shrink-0 text-[11px] text-secondary">{{ formatFileSize(file.sizeBytes) }}</span>
               </div>
-              <div class="flex items-center gap-0.5 shrink-0">
-                <button (click)="downloadFile(file)" title="Download" class="btn-icon btn-sm">
-                  <mat-icon class="icon-sm">file_download</mat-icon>
+              <div class="flex shrink-0 items-center gap-0.5">
+                <button type="button" (click)="downloadFile(file)" [title]="'nx.sh.att.download' | translate" [attr.aria-label]="'nx.sh.att.download' | translate" class="btn btn-surface btn-icon btn-sm w-8">
+                  <app-icon name="file_download" [size]="16" />
                 </button>
                 @if (canWrite()) {
-                  <button (click)="deleteFile(file.id)" title="Delete" class="btn-icon btn-sm btn-danger-hover">
-                    <mat-icon class="icon-sm">close</mat-icon>
+                  <button type="button" (click)="deleteFile(file.id)" [title]="'nx.common.delete' | translate" [attr.aria-label]="'nx.common.delete' | translate" class="btn btn-surface btn-icon btn-sm w-8 text-danger">
+                    <app-icon name="close" [size]="16" />
                   </button>
                 }
               </div>
@@ -71,14 +71,15 @@ export interface StoredFileDto {
     </div>
 
     @if (previewFile(); as preview) {
-      <div class="modal-backdrop" (click)="closePreview()">
-        <img [src]="preview.url" [alt]="preview.fileName" class="max-w-full max-h-full rounded-lg shadow-2xl" (click)="$event.stopPropagation()" />
-        <button (click)="closePreview()" title="Close" class="absolute top-4 right-4 text-white/80 hover:text-white p-2">
-          <mat-icon>close</mat-icon>
+      <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events -->
+      <div class="scrim z-[70] grid place-items-center p-6" role="dialog" aria-modal="true" [attr.aria-label]="preview.fileName" (click)="$event.target === $event.currentTarget && closePreview()">
+        <img [src]="preview.url" [alt]="preview.fileName" class="max-h-full max-w-full rounded-[14px] shadow-pop" />
+        <button type="button" (click)="closePreview()" [attr.aria-label]="'nx.common.close' | translate" class="btn btn-white btn-icon btn-sm absolute end-4 top-4 w-8">
+          <app-icon name="close" [size]="18" />
         </button>
       </div>
     }
-  `
+  `,
 })
 export class AttachmentsComponent {
   private api = inject(ApiService);
@@ -93,7 +94,7 @@ export class AttachmentsComponent {
   uploading = signal(false);
 
   // Object URLs for image attachments, fetched via the authenticated Blob download
-  // rather than a plain <img src> — the /files/{id} endpoint requires a Bearer token,
+  // rather than a plain <img src>: the /files/{id} endpoint requires a Bearer token,
   // which a browser-issued <img> request can't carry. Keyed by file id, revoked on
   // owner change / delete / destroy so they don't leak.
   previewUrls = signal<Record<string, string>>({});
@@ -106,7 +107,7 @@ export class AttachmentsComponent {
       if (!id) return;
       this.loading.set(true);
       // Reading `previewUrls()` here (even via the private helper) would make the effect
-      // depend on it — and since clearPreviews() also writes a fresh `{}` to it, the effect
+      // depend on it, and since clearPreviews() also writes a fresh `{}` to it, the effect
       // would retrigger itself on every run, hammering this endpoint in an infinite loop.
       untracked(() => this.clearPreviews());
       this.api.getFilesForOwner(type, id).subscribe({
@@ -196,8 +197,10 @@ export class AttachmentsComponent {
     });
   }
 
+  private i18n = inject(TranslationService);
+
   formatFileSize(bytes?: number): string {
-    if (!bytes) return 'N/A';
+    if (!bytes) return this.i18n.t('nx.sh.att.noSize');
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

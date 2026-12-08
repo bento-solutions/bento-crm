@@ -1,12 +1,10 @@
-import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { Router } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { ContactOption, DriveApi } from '../../services/domains/drive.service';
 import {
@@ -15,6 +13,13 @@ import {
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { isoDate, totalWithVat, vatPercent } from '../../shared/practice.util';
 import { errorDetail } from '../bank/bank-labels';
+import { DialogComponent } from '../../kit/dialog.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
+import { ToggleComponent } from '../../kit/toggle.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { normalize } from '../../voice/voice-parser';
 
 interface CostForm {
   id?: string;
@@ -37,200 +42,173 @@ interface BillForm {
 /**
  * Missions → Costs: money paid on a client's behalf (stamp duty, registry fees, travel), and
  * "Bill to client", which puts a client's unbilled rebillable costs on one draft invoice at cost.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-mission-costs',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent],
+  imports: [FormsModule, TranslatePipe, EmptyStateComponent, DialogComponent, IconComponent, ToggleComponent],
+  host: { class: 'block' },
   template: `
-    <div class="space-y-4">
-      <div class="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
+    <section class="card px-3 py-4">
+      <div class="flex flex-wrap items-end gap-2 px-2 pb-3">
         <label class="block min-w-0"><span class="field-label">{{ 'missions.client' | translate }}</span>
-          <select class="input-field" [ngModel]="partnerId()" (ngModelChange)="setClient($event)">
+          <select class="field w-auto min-w-[200px]" [ngModel]="partnerId()" (ngModelChange)="setClient($event)">
             <option value="">{{ 'missions.allClients' | translate }}</option>
             @for (c of clients(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
           </select></label>
         <label class="block min-w-0"><span class="field-label">{{ 'missions.mission' | translate }}</span>
-          <select class="input-field" [ngModel]="missionId()" (ngModelChange)="missionId.set($event); load()">
+          <select class="field w-auto min-w-[200px]" [ngModel]="missionId()" (ngModelChange)="missionId.set($event); load()">
             <option value="">{{ 'missions.allMissions' | translate }}</option>
             @for (m of filterMissions(); track m.id) { <option [value]="m.id">{{ m.name }}</option> }
           </select></label>
-        <label class="col-span-2 inline-flex items-center gap-2 cursor-pointer sm:self-end sm:h-9">
-          <input type="checkbox" [ngModel]="unbilled()" (ngModelChange)="unbilled.set($event); load()" />
-          <span class="text-sm text-ink">{{ 'missions.unbilledOnly' | translate }}</span>
-        </label>
-        <div class="col-span-2 flex flex-wrap gap-2 sm:ms-auto">
-          @if (canBill()) {
-            <button class="btn-secondary" (click)="openBill()"><mat-icon>request_quote</mat-icon>{{ 'missions.bill.action' | translate }}</button>
-          }
-          @if (canWrite()) {
-            <button class="btn-primary" (click)="openForm()"><mat-icon>add</mat-icon>{{ 'missions.cost.add' | translate }}</button>
-          }
+        <div class="flex h-10 items-center gap-2 text-[13px] text-secondary">
+          <app-toggle [checked]="unbilled()" (checkedChange)="unbilled.set($event); load()" [label]="'missions.unbilledOnly' | translate" />
+          <span aria-hidden="true">{{ 'missions.unbilledOnly' | translate }}</span>
         </div>
-      </div>
-
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th class="hidden sm:table-cell">{{ 'missions.cost.date' | translate }}</th>
-              <th>{{ 'missions.cost.description' | translate }}</th>
-              <th class="hidden md:table-cell">{{ 'missions.client' | translate }}</th>
-              <th class="hidden lg:table-cell">{{ 'missions.mission' | translate }}</th>
-              <th class="col-num">{{ 'missions.cost.amount' | translate }}</th>
-              <th class="hidden md:table-cell">{{ 'missions.cost.invoice' | translate }}</th>
-              <th class="col-actions"></th>
-            </tr></thead>
-            <tbody>
-              @for (c of costs(); track c.id) {
-                <tr>
-                  <td class="hidden sm:table-cell cell-muted whitespace-nowrap">{{ date(c.spentOn) }}</td>
-                  <td class="max-w-40 sm:max-w-64">
-                    <div class="cell-title break-words">{{ c.description }}</div>
-                    <div class="cell-sub truncate"><span class="sm:hidden">{{ date(c.spentOn) }} · </span><span class="md:hidden">{{ c.partnerName || '—' }}</span>@if (c.missionName) { <span class="lg:hidden"> · {{ c.missionName }}</span> }</div>
-                    <div class="md:hidden mt-1">
-                      @if (c.invoiceNumber) { <span class="badge badge-success">{{ c.invoiceNumber }}</span> }
-                      @else if (!c.rebillable) { <span class="badge badge-neutral">{{ 'missions.notRebillable' | translate }}</span> }
-                    </div>
-                  </td>
-                  <td class="hidden md:table-cell max-w-48 truncate">{{ c.partnerName || '—' }}</td>
-                  <td class="hidden lg:table-cell max-w-48 truncate cell-muted">{{ c.missionName || '—' }}</td>
-                  <td class="col-num whitespace-nowrap">
-                    <div class="num">{{ money(c.amount) }}</div>
-                    <div class="text-xs text-ink-3">{{ 'missions.vatN' | translate: { n: vat(c.vatRate) } }}</div>
-                  </td>
-                  <td class="hidden md:table-cell whitespace-nowrap">
-                    @if (c.invoiceNumber) { <span class="badge badge-success">{{ c.invoiceNumber }}</span> }
-                    @else if (c.rebillable) { <span class="badge badge-warning">{{ 'missions.toBill' | translate }}</span> }
-                    @else { <span class="badge badge-neutral">{{ 'missions.notRebillable' | translate }}</span> }
-                  </td>
-                  <td class="col-actions whitespace-nowrap">
-                    @if (canWrite()) {
-                      <button class="btn-icon btn-sm" [disabled]="busy() || !!c.invoiceId" (click)="openForm(c)"
-                              [attr.aria-label]="'bank.edit' | translate" [title]="c.invoiceId ? ('missions.cost.invoicedHint' | translate: { number: c.invoiceNumber || '' }) : ('bank.edit' | translate)"><mat-icon class="icon-sm">edit</mat-icon></button>
-                      <button class="btn-icon btn-sm" [disabled]="busy() || !!c.invoiceId" (click)="remove(c)"
-                              [attr.aria-label]="'bank.delete' | translate" [title]="c.invoiceId ? ('missions.cost.invoicedHint' | translate: { number: c.invoiceNumber || '' }) : ('bank.delete' | translate)"><mat-icon class="icon-sm">delete</mat-icon></button>
-                    }
-                  </td>
-                </tr>
-              } @empty {
-                <tr><td colspan="7" class="row-empty">
-                  <app-empty-state icon="receipt" [title]="'missions.cost.emptyTitle' | translate" [text]="'missions.cost.emptyText' | translate" />
-                </td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
-        @if (costs().length) {
-          <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-5 py-3 border-t border-line text-sm">
-            <span class="text-ink-3">{{ 'missions.cost.count' | translate: { n: costs().length } }}</span>
-            <span class="text-ink">{{ 'missions.cost.unbilledTotal' | translate }} <span class="num font-medium">{{ money(unbilledTotal()) }}</span></span>
-          </div>
+        @if (canBill()) {
+          <button type="button" class="btn btn-white ms-auto" (click)="openBill()"><app-icon name="request_quote" [size]="16" />{{ 'missions.bill.action' | translate }}</button>
         }
       </div>
-    </div>
+
+      <div class="hscroll">
+        <table class="ptable min-w-[900px]">
+          <thead><tr>
+            <th>{{ 'missions.cost.date' | translate }}</th>
+            <th>{{ 'missions.cost.description' | translate }}</th>
+            <th>{{ 'missions.client' | translate }}</th>
+            <th>{{ 'missions.mission' | translate }}</th>
+            <th class="text-end">{{ 'missions.cost.amount' | translate }}</th>
+            <th>{{ 'missions.cost.invoice' | translate }}</th>
+            <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+          </tr></thead>
+          <tbody>
+            @for (c of costs(); track c.id) {
+              <tr>
+                <td class="t-muted num whitespace-nowrap">{{ date(c.spentOn) }}</td>
+                <td class="max-w-[260px]"><div class="break-words font-medium">{{ c.description }}</div></td>
+                <td class="max-w-[200px] truncate">{{ c.partnerName || '—' }}</td>
+                <td class="t-muted max-w-[200px] truncate">{{ c.missionName || '—' }}</td>
+                <td class="whitespace-nowrap text-end">
+                  <div class="num font-semibold">{{ money(c.amount) }}</div>
+                  <div class="num text-[12px] text-secondary">{{ 'missions.vatN' | translate: { n: vat(c.vatRate) } }}</div>
+                </td>
+                <td class="whitespace-nowrap">
+                  @if (c.invoiceNumber) { <span class="chip chip-pos">{{ c.invoiceNumber }}</span> }
+                  @else if (c.rebillable) { <span class="chip chip-neutral text-conf-mid">{{ 'missions.toBill' | translate }}</span> }
+                  @else { <span class="chip chip-neutral">{{ 'missions.notRebillable' | translate }}</span> }
+                </td>
+                <td class="whitespace-nowrap text-end">
+                  @if (canWrite()) {
+                    <button type="button" class="btn btn-white btn-icon btn-sm w-8" [disabled]="busy() || !!c.invoiceId" (click)="openForm(c)"
+                            [attr.aria-label]="'bank.edit' | translate" [title]="c.invoiceId ? ('missions.cost.invoicedHint' | translate: { number: c.invoiceNumber || '' }) : ('bank.edit' | translate)"><app-icon name="edit" [size]="16" /></button>
+                    <button type="button" class="btn btn-white btn-icon btn-sm ms-1 w-8" [disabled]="busy() || !!c.invoiceId" (click)="remove(c)"
+                            [attr.aria-label]="'bank.delete' | translate" [title]="c.invoiceId ? ('missions.cost.invoicedHint' | translate: { number: c.invoiceNumber || '' }) : ('bank.delete' | translate)"><app-icon name="delete" [size]="16" /></button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7">
+                <app-empty-state icon="receipt" [title]="'missions.cost.emptyTitle' | translate" [text]="'missions.cost.emptyText' | translate" />
+              </td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (costs().length) {
+        <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 border-t border-line px-3.5 pt-3 text-[13px]">
+          <span class="text-secondary">{{ 'missions.cost.count' | translate: { n: costs().length } }}</span>
+          <span>{{ 'missions.cost.unbilledTotal' | translate }} <span class="num font-semibold">{{ money(unbilledTotal()) }}</span></span>
+        </div>
+      }
+    </section>
 
     <!-- Add / edit a cost -->
     @if (form(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="cost-form-title">
-          <div class="modal-header">
-            <h3 id="cost-form-title" class="modal-title">{{ (f.id ? 'missions.cost.editTitle' : 'missions.cost.add') | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="form.set(null)" [attr.aria-label]="'bank.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
+      <app-dialog [open]="true" [title]="(f.id ? 'missions.cost.editTitle' : 'missions.cost.add') | translate" [width]="640" [closeLabel]="'bank.cancel' | translate" (closed)="form.set(null)">
+        <fieldset class="card m-0 grid grid-cols-1 gap-3 border-0 p-4 min-[640px]:grid-cols-2" [disabled]="busy()">
+          <label class="block"><span class="field-label">{{ 'missions.client' | translate }}</span>
+            <select class="field" [ngModel]="f.partnerId" (ngModelChange)="formClient(f, $event)">
+              <option [ngValue]="null">{{ 'missions.pickClient' | translate }}</option>
+              @for (c of clients(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
+            </select></label>
+          <label class="block"><span class="field-label">{{ 'missions.missionOptional' | translate }}</span>
+            <select class="field" [(ngModel)]="f.missionId" [disabled]="!f.partnerId">
+              <option [ngValue]="null">{{ 'missions.noMission' | translate }}</option>
+              @for (m of formMissions(); track m.id) { <option [ngValue]="m.id">{{ m.name }}</option> }
+            </select></label>
+          <label class="block min-[640px]:col-span-2"><span class="field-label">{{ 'missions.cost.description' | translate }}</span>
+            <input class="field" maxlength="255" [(ngModel)]="f.description" [placeholder]="'missions.cost.descriptionPlaceholder' | translate" /></label>
+          <label class="block"><span class="field-label">{{ 'missions.cost.date' | translate }}</span>
+            <input type="date" class="field num" [(ngModel)]="f.spentOn" /></label>
+          <label class="block"><span class="field-label">{{ 'missions.cost.amountHt' | translate }}</span>
+            <input type="number" min="0.01" step="0.01" class="field num" [(ngModel)]="f.amount" /></label>
+          <label class="block"><span class="field-label">{{ 'missions.cost.vat' | translate }}</span>
+            <select class="field num" [(ngModel)]="f.vatRate">
+              @for (r of vatRates; track r) { <option [ngValue]="r">{{ vat(r) }} %</option> }
+            </select>
+            <span class="mt-1 block text-[12px] text-secondary">{{ 'missions.cost.vatHint' | translate }}</span></label>
+          <div class="tile-white flex items-center gap-3 self-start px-3 py-2.5 min-[640px]:mt-[22px]">
+            <app-toggle class="flex-none" [checked]="f.rebillable" (checkedChange)="f.rebillable = $event" [label]="'missions.cost.rebillable' | translate" [disabled]="busy()" />
+            <span class="text-[13px] font-medium" aria-hidden="true">{{ 'missions.cost.rebillable' | translate }}</span>
           </div>
-          <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3" [disabled]="busy()">
-            <label class="block"><span class="field-label">{{ 'missions.client' | translate }}</span>
-              <select class="input-field" [ngModel]="f.partnerId" (ngModelChange)="formClient(f, $event)">
-                <option [ngValue]="null">{{ 'missions.pickClient' | translate }}</option>
-                @for (c of clients(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
-              </select></label>
-            <label class="block"><span class="field-label">{{ 'missions.missionOptional' | translate }}</span>
-              <select class="input-field" [(ngModel)]="f.missionId" [disabled]="!f.partnerId">
-                <option [ngValue]="null">{{ 'missions.noMission' | translate }}</option>
-                @for (m of formMissions(); track m.id) { <option [ngValue]="m.id">{{ m.name }}</option> }
-              </select></label>
-            <label class="block sm:col-span-2"><span class="field-label">{{ 'missions.cost.description' | translate }}</span>
-              <input class="input-field" maxlength="255" [(ngModel)]="f.description" [placeholder]="'missions.cost.descriptionPlaceholder' | translate" /></label>
-            <label class="block"><span class="field-label">{{ 'missions.cost.date' | translate }}</span>
-              <input type="date" class="input-field" [(ngModel)]="f.spentOn" /></label>
-            <label class="block"><span class="field-label">{{ 'missions.cost.amountHt' | translate }}</span>
-              <input type="number" min="0.01" step="0.01" class="input-field num" [(ngModel)]="f.amount" /></label>
-            <label class="block"><span class="field-label">{{ 'missions.cost.vat' | translate }}</span>
-              <select class="input-field" [(ngModel)]="f.vatRate">
-                @for (r of vatRates; track r) { <option [ngValue]="r">{{ vat(r) }} %</option> }
-              </select>
-              <span class="field-hint">{{ 'missions.cost.vatHint' | translate }}</span></label>
-            <label class="choice-row self-end sm:pb-6">
-              <input type="checkbox" [(ngModel)]="f.rebillable" />
-              <span class="text-sm text-ink">{{ 'missions.cost.rebillable' | translate }}</span>
-            </label>
-          </fieldset>
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="form.set(null)">{{ 'bank.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !f.partnerId || !f.description.trim() || !(Number(f.amount) > 0)" (click)="save(f)">{{ 'bank.save' | translate }}</button>
-          </div>
+        </fieldset>
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'bank.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !f.partnerId || !f.description.trim() || !(Number(f.amount) > 0)" (click)="save(f)">{{ 'bank.save' | translate }}</button>
         </div>
-      </div>
+      </app-dialog>
     }
 
     <!-- Bill to client -->
     @if (bill(); as b) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="bill-title">
-          <div class="modal-header">
-            <div class="min-w-0">
-              <h3 id="bill-title" class="modal-title">{{ 'missions.bill.title' | translate }}</h3>
-              <p class="modal-subtitle">{{ 'missions.bill.subtitle' | translate }}</p>
-            </div>
-            <button class="btn-icon btn-sm" (click)="bill.set(null)" [attr.aria-label]="'bank.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-          <div class="space-y-3">
-            <label class="block"><span class="field-label">{{ 'missions.client' | translate }}</span>
-              <select class="input-field" [ngModel]="b.partnerId" (ngModelChange)="billClient($event)" [disabled]="busy()">
-                <option [ngValue]="null">{{ 'missions.pickClient' | translate }}</option>
-                @for (c of clients(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
-              </select></label>
+      <app-dialog [open]="true" [title]="'missions.bill.title' | translate" [subtitle]="'missions.bill.subtitle' | translate" [width]="640" [closeLabel]="'bank.cancel' | translate" (closed)="bill.set(null)">
+        <div class="card grid gap-3 p-4">
+          <label class="block"><span class="field-label">{{ 'missions.client' | translate }}</span>
+            <select class="field" [ngModel]="b.partnerId" (ngModelChange)="billClient($event)" [disabled]="busy()">
+              <option [ngValue]="null">{{ 'missions.pickClient' | translate }}</option>
+              @for (c of clients(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
+            </select></label>
 
-            @if (b.partnerId) {
-              @if (b.loading) {
-                <p class="text-sm text-ink-3">{{ 'bank.loading' | translate }}</p>
-              } @else if (!b.costs.length) {
-                <p class="text-sm text-ink-3">{{ 'missions.bill.nothing' | translate }}</p>
-              } @else {
-                <div class="flex items-center justify-between gap-2">
-                  <label class="choice-row">
-                    <input type="checkbox" [checked]="b.picked.size === b.costs.length" (change)="toggleAll(b)" />
-                    <span class="text-sm text-ink">{{ 'missions.bill.all' | translate }}</span>
-                  </label>
-                  <span class="text-xs text-ink-3">{{ 'missions.bill.picked' | translate: { n: b.picked.size, total: b.costs.length } }}</span>
-                </div>
-                <ul class="border border-line rounded-lg divide-y divide-line max-h-72 overflow-y-auto">
-                  @for (c of b.costs; track c.id) {
-                    <li>
-                      <label class="flex items-start gap-3 px-3 py-2 cursor-pointer">
-                        <input type="checkbox" class="mt-1" [checked]="b.picked.has(c.id)" (change)="toggle(b, c.id)" />
-                        <span class="flex-1 min-w-0">
-                          <span class="block text-sm text-ink break-words">{{ c.description }}</span>
-                          <span class="block text-xs text-ink-3 truncate">{{ date(c.spentOn) }}@if (c.missionName) { · {{ c.missionName }} } · {{ 'missions.vatN' | translate: { n: vat(c.vatRate) } }}</span>
-                        </span>
-                        <span class="num text-sm text-ink whitespace-nowrap">{{ money(c.amount) }}</span>
-                      </label>
-                    </li>
-                  }
-                </ul>
-                <div class="flex items-center justify-between text-sm">
-                  <span class="text-ink-2">{{ 'missions.bill.total' | translate }}</span>
-                  <span class="num font-semibold text-ink">{{ money(billTotal()) }}</span>
-                </div>
-                <p class="text-xs text-ink-3">{{ 'missions.bill.hint' | translate }}</p>
-              }
+          @if (b.partnerId) {
+            @if (b.loading) {
+              <p class="text-[13px] text-secondary" role="status">{{ 'bank.loading' | translate }}</p>
+            } @else if (!b.costs.length) {
+              <p class="text-[13px] text-secondary">{{ 'missions.bill.nothing' | translate }}</p>
+            } @else {
+              <div class="flex items-center justify-between gap-2">
+                <label class="inline-flex cursor-pointer items-center gap-2">
+                  <input type="checkbox" class="accent-black" [checked]="b.picked.size === b.costs.length" (change)="toggleAll(b)" />
+                  <span class="text-[13px]">{{ 'missions.bill.all' | translate }}</span>
+                </label>
+                <span class="num text-[12px] text-secondary">{{ 'missions.bill.picked' | translate: { n: b.picked.size, total: b.costs.length } }}</span>
+              </div>
+              <ul class="tile-white m-0 max-h-72 list-none overflow-y-auto p-0">
+                @for (c of b.costs; track c.id) {
+                  <li class="border-b border-line last:border-b-0">
+                    <label class="flex cursor-pointer items-start gap-3 px-3 py-2">
+                      <input type="checkbox" class="mt-1 accent-black" [checked]="b.picked.has(c.id)" (change)="toggle(b, c.id)" />
+                      <span class="min-w-0 flex-1">
+                        <span class="block break-words text-[13px]">{{ c.description }}</span>
+                        <span class="block truncate text-[12px] text-secondary">{{ date(c.spentOn) }}@if (c.missionName) { · {{ c.missionName }} } · {{ 'missions.vatN' | translate: { n: vat(c.vatRate) } }}</span>
+                      </span>
+                      <span class="num whitespace-nowrap text-[13px] font-semibold">{{ money(c.amount) }}</span>
+                    </label>
+                  </li>
+                }
+              </ul>
+              <div class="flex items-center justify-between text-[13px]">
+                <span class="text-secondary">{{ 'missions.bill.total' | translate }}</span>
+                <span class="num font-semibold">{{ money(billTotal()) }}</span>
+              </div>
+              <p class="text-[12px] text-secondary">{{ 'missions.bill.hint' | translate }}</p>
             }
-          </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="bill.set(null)">{{ 'bank.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !b.partnerId || !b.picked.size" (click)="confirmBill(b)"><mat-icon>request_quote</mat-icon>{{ 'missions.bill.confirm' | translate }}</button>
-          </div>
+          }
         </div>
-      </div>
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="bill.set(null)">{{ 'bank.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !b.partnerId || !b.picked.size" (click)="confirmBill(b)"><app-icon name="request_quote" [size]="16" />{{ 'missions.bill.confirm' | translate }}</button>
+        </div>
+      </app-dialog>
     }
   `,
 })
@@ -281,15 +259,15 @@ export class MissionCostsComponent implements OnInit {
       this.missionId.set(initial.missionId ?? '');
       this.unbilled.set(!!initial.unbilled);
     }
-    this.drive.contacts('CUSTOMER').subscribe({ next: c => this.clients.set(c), error: () => { /* the filter stays empty */ } });
-    this.api.list().subscribe({ next: m => this.missions.set(m ?? []), error: () => { /* mission filter stays empty */ } });
+    this.drive.contacts('CUSTOMER').subscribe({ next: c => { this.clients.set(c); this.clientsLoaded = true; }, error: () => { this.clientsLoaded = true; /* the filter stays empty */ } });
+    this.api.list().subscribe({ next: m => { this.missions.set(m ?? []); this.missionsLoaded = true; }, error: () => { this.missionsLoaded = true; /* mission filter stays empty */ } });
     this.load();
   }
 
   load(): void {
     this.api.disbursements({ partnerId: this.partnerId() || null, missionId: this.missionId() || null, unbilled: this.unbilled() }).subscribe({
-      next: c => this.costs.set(c ?? []),
-      error: e => this.fail(e),
+      next: c => { this.costs.set(c ?? []); this.loaded.set(true); },
+      error: e => { this.loaded.set(true); this.fail(e); },
     });
   }
 
@@ -422,4 +400,76 @@ export class MissionCostsComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('bank.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The costs have arrived at least once (the page's hero waits for them). */
+  loaded = signal(false);
+  private clientsLoaded = false;
+  private missionsLoaded = false;
+
+  private async ready(): Promise<void> {
+    for (let waited = 0; !(this.loaded() && this.clientsLoaded && this.missionsLoaded) && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private need(allowed = this.canWrite()): void {
+    if (!allowed) throw new VoiceError('nx.tat.voice.notAllowed');
+  }
+  private pick<T>(list: T[], nameOf: (x: T) => string | null | undefined, spoken: unknown): T {
+    const wanted = normalize(String(spoken ?? ''));
+    const hit = wanted ? list.find(x => normalize(nameOf(x) ?? '') === wanted) ?? list.find(x => normalize(nameOf(x) ?? '').includes(wanted)) : undefined;
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken ?? '') });
+    return hit;
+  }
+  /** A cost of the list on screen, by its description; one already invoiced cannot be changed. */
+  private async cost(description: unknown): Promise<Disbursement> {
+    await this.ready();
+    const c = this.pick(this.costs(), x => x.description, description);
+    if (c.invoiceId) throw new VoiceError('nx.aum.voice.invoiced', { name: c.description, number: c.invoiceNumber || '' });
+    return c;
+  }
+
+  // Voice commands of this tab (voice/commands/missions.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    /** "Add a cost": the form; with a description, an amount or a client said, those are filled in. */
+    'missions.cost.new': async (description, amount, client) => {
+      this.need();
+      await this.ready();
+      this.openForm();
+      const f = this.form();
+      if (!f) return;
+      if (client) this.formClient(f, this.pick(this.clients(), x => x.name, client).id);
+      if (description) f.description = String(description);
+      if (amount !== undefined && amount !== null && Number(amount) > 0) f.amount = Number(amount);
+      this.form.set({ ...f });
+    },
+    'missions.cost.edit': async description => { this.need(); this.openForm(await this.cost(description)); },
+    'missions.cost.delete': async description => { this.need(); await this.remove(await this.cost(description)); },
+    'missions.cost.filter.client': async name => { await this.ready(); this.setClient(this.pick(this.clients(), x => x.name, name).id); },
+    'missions.cost.filter.mission': async name => {
+      await this.ready();
+      const m = this.pick(this.missions(), x => x.name, name);
+      if (this.partnerId() && this.partnerId() !== m.partnerId) this.partnerId.set('');
+      this.missionId.set(m.id);
+      this.load();
+    },
+    'missions.cost.unbilled': on => { this.unbilled.set(on !== false); this.load(); },
+    'missions.cost.filter.clear': () => { this.partnerId.set(''); this.missionId.set(''); this.unbilled.set(false); this.load(); },
+    /** "Bill the costs to X": the billing dialog on that client (or on the filtered one), every cost ticked. */
+    'missions.bill.open': async name => {
+      this.need(this.canBill());
+      await this.ready();
+      this.openBill();
+      if (name) this.billClient(this.pick(this.clients(), x => x.name, name).id);
+    },
+    /** "Create the invoice": the billing dialog's own button. */
+    'missions.bill.confirm': async () => {
+      this.need(this.canBill());
+      for (let waited = 0; this.bill()?.loading && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      const b = this.bill();
+      if (!b) throw new VoiceError('nx.aum.voice.noBill');
+      if (!b.partnerId || !b.picked.size) throw new VoiceError('nx.aum.voice.nothingToBill');
+      this.confirmBill(b);
+    },
+    'missions.bill.close': () => this.bill.set(null),
+    'missions.cost.form.close': () => this.form.set(null),
+  }));
 }

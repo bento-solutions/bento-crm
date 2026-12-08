@@ -1,55 +1,30 @@
 import { Component, ElementRef, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { IconComponent } from '../../kit/icon.component';
 
-/** Message box: Enter sends, Shift+Enter adds a line. Shows why sending is blocked when it is. */
+/** Message box: Enter sends, Shift+Enter adds a line. Shows why sending is blocked when it is. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-wa-composer',
-  imports: [FormsModule, MatIconModule, TranslatePipe],
-  styles: [`
-    :host { display: block; background: var(--color-surface); border-top: 1px solid var(--color-border); }
-    textarea { background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text-primary); }
-    textarea:focus { outline: 2px solid var(--color-accent); outline-offset: -1px; }
-    .wa-send { background: var(--color-primary); color: var(--color-on-primary); }
-    .wa-send:disabled { background: var(--color-surface-active); color: var(--color-text-tertiary); }
-    .wa-note { color: var(--color-text-secondary); background: var(--color-warning-light); }
-  `],
+  imports: [FormsModule, TranslatePipe, IconComponent],
+  host: { class: 'block border-t border-line bg-white' },
   template: `
     @if (blockedReason(); as reason) {
-      <p class="wa-note text-xs px-4 py-2 flex items-center gap-2">
-        <mat-icon class="shrink-0 icon-sm">info</mat-icon>{{ reason | translate }}
-      </p>
+      <p class="flex items-center gap-2 bg-tile px-4 py-2 text-[12px] text-secondary"><app-icon name="info" [size]="16" class="flex-none" />{{ reason | translate }}</p>
     }
     @if (canSend()) {
       <div class="flex items-end gap-2 p-3">
-        <textarea
-          #box
-          rows="1"
-          dir="auto"
-          class="input-field flex-1 resize-none max-h-40"
-          [placeholder]="'inbox.composer.placeholder' | translate"
-          [attr.aria-label]="'inbox.composer.placeholder' | translate"
-          [ngModel]="text()"
-          (ngModelChange)="text.set($event); grow()"
-          (keydown.enter)="onEnter($any($event))"
-          [disabled]="sending()"
-        ></textarea>
-        <button
-          type="button"
-          class="wa-send h-10 w-10 rounded-full flex items-center justify-center shrink-0"
-          [disabled]="!text().trim() || sending()"
-          [attr.aria-label]="'inbox.composer.send' | translate"
-          [title]="'inbox.composer.send' | translate"
-          (click)="submit()"
-        >
-          <mat-icon class="rtl:-scale-x-100">send</mat-icon>
+        <textarea #box rows="1" dir="auto" class="field h-auto max-h-40 min-h-10 flex-1 resize-none bg-surface py-2.5"
+          [placeholder]="'inbox.composer.placeholder' | translate" [attr.aria-label]="'inbox.composer.placeholder' | translate"
+          [ngModel]="text()" (ngModelChange)="text.set($event); grow()" (keydown.enter)="onEnter($any($event))" [disabled]="sending()"></textarea>
+        <button type="button" class="btn btn-black btn-icon w-10 flex-none" [disabled]="!text().trim() || sending()" [attr.aria-label]="'inbox.composer.send' | translate" [title]="'inbox.composer.send' | translate" (click)="submit()">
+          <app-icon name="send" [size]="18" class="rtl:-scale-x-100" />
         </button>
       </div>
     } @else if (!blockedReason()) {
-      <p class="text-xs px-4 py-3" style="color: var(--color-text-tertiary)">{{ 'inbox.composer.readOnly' | translate }}</p>
+      <p class="px-4 py-3 text-[12px] text-secondary">{{ 'inbox.composer.readOnly' | translate }}</p>
     }
-  `
+  `,
 })
 export class WaComposerComponent {
   canSend = input(true);

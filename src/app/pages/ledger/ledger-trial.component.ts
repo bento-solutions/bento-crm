@@ -1,14 +1,17 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { LedgerApi, TrialBalance } from '../../services/domains/ledger.service';
 import { formatMoney } from '../../shared/bank.util';
-import { csvAmount, defaultPeriod, downloadCsv, trialBalanced } from '../../shared/ledger.util';
+import { csvAmount, defaultPeriod, downloadCsv, isoDate, trialBalanced } from '../../shared/ledger.util';
 import { ACCOUNT_CLASSES, errorDetail, sideAmount } from './ledger-labels';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { VoicePeriod } from '../../voice/voice-parser';
 
 interface TrialFilter {
   from: string | null;
@@ -16,83 +19,87 @@ interface TrialFilter {
   accountClass: number | null;
 }
 
-/** General Ledger → Trial balance (balance générale): opening, period and closing debit / credit per account. */
+/**
+ * General Ledger → Trial balance (balance générale): opening, period and closing debit / credit per account.
+ * Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-ledger-trial',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, TranslatePipe, EmptyStateComponent, IconComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="block"><span class="field-label">{{ 'ledger.from' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
-        <label class="block"><span class="field-label">{{ 'ledger.to' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
-        <label class="block"><span class="field-label">{{ 'ledger.class' | translate }}</span>
-          <select class="input-field" [ngModel]="filter().accountClass" (ngModelChange)="setFilter({ accountClass: $event })">
+    <section class="card px-3 pb-4 pt-4">
+      <div class="flex flex-wrap items-end gap-2 px-2 pb-3">
+        <label class="min-w-0 flex-1 min-[640px]:w-44 min-[640px]:flex-none"><span class="field-label">{{ 'ledger.from' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
+        <label class="min-w-0 flex-1 min-[640px]:w-44 min-[640px]:flex-none"><span class="field-label">{{ 'ledger.to' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
+        <label class="w-full min-w-0 min-[640px]:w-64"><span class="field-label">{{ 'ledger.class' | translate }}</span>
+          <select class="field" [ngModel]="filter().accountClass" (ngModelChange)="setFilter({ accountClass: $event })">
             <option [ngValue]="null">{{ 'ledger.allClasses' | translate }}</option>
             @for (c of classes; track c) { <option [ngValue]="c">{{ c }} · {{ ('ledger.className.' + c) | translate }}</option> }
           </select></label>
-        <div class="flex gap-2 ms-auto">
-          <button class="btn-ghost" (click)="resetFilter()">{{ 'ledger.reset' | translate }}</button>
-          <button class="btn-secondary" [disabled]="!rows().length" (click)="exportCsv()"><mat-icon>download</mat-icon>{{ 'ledger.exportCsv' | translate }}</button>
+        <div class="ms-auto flex gap-1">
+          <button type="button" class="btn btn-ghost" (click)="resetFilter()">{{ 'ledger.reset' | translate }}</button>
+          <button type="button" class="btn btn-white" [disabled]="!rows().length" (click)="exportCsv()"><app-icon name="download" [size]="18" />{{ 'ledger.exportCsv' | translate }}</button>
         </div>
       </div>
 
       @if (rows().length && !balanced()) {
-        <div class="alert alert-danger text-sm"><mat-icon>error</mat-icon><span>{{ 'ledger.trial.unbalanced' | translate }}</span></div>
+        <div class="mx-2 mb-3 flex items-center gap-2 rounded-[12px] bg-neg-bg px-4 py-3 text-[13px] text-neg" role="alert">
+          <app-icon name="error" [size]="18" /><span>{{ 'ledger.trial.unbalanced' | translate }}</span>
+        </div>
       }
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table is-dense">
-            <thead>
+      <div class="hscroll">
+        <table class="ptable">
+          <thead>
+            <tr>
+              <th rowspan="2">{{ 'ledger.code' | translate }}</th>
+              <th rowspan="2">{{ 'ledger.accounts.name' | translate }}</th>
+              <th colspan="2" class="text-center">{{ 'ledger.trial.opening' | translate }}</th>
+              <th colspan="2" class="text-center">{{ 'ledger.trial.period' | translate }}</th>
+              <th colspan="2" class="text-center">{{ 'ledger.trial.closing' | translate }}</th>
+            </tr>
+            <tr>
+              <th class="text-end">{{ 'ledger.debit' | translate }}</th><th class="text-end">{{ 'ledger.credit' | translate }}</th>
+              <th class="text-end">{{ 'ledger.debit' | translate }}</th><th class="text-end">{{ 'ledger.credit' | translate }}</th>
+              <th class="text-end">{{ 'ledger.debit' | translate }}</th><th class="text-end">{{ 'ledger.credit' | translate }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of rows(); track r.accountId) {
               <tr>
-                <th rowspan="2">{{ 'ledger.code' | translate }}</th>
-                <th rowspan="2">{{ 'ledger.accounts.name' | translate }}</th>
-                <th colspan="2" class="text-center">{{ 'ledger.trial.opening' | translate }}</th>
-                <th colspan="2" class="text-center">{{ 'ledger.trial.period' | translate }}</th>
-                <th colspan="2" class="text-center">{{ 'ledger.trial.closing' | translate }}</th>
+                <td class="num whitespace-nowrap font-medium">{{ r.code }}</td>
+                <td class="min-w-48">{{ r.name }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.openingDebit) }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.openingCredit) }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.periodDebit) }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.periodCredit) }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.closingDebit) }}</td>
+                <td class="t-num whitespace-nowrap">{{ side(r.closingCredit) }}</td>
               </tr>
+            } @empty {
+              <tr><td colspan="8">
+                <app-empty-state icon="balance" [title]="(loading() ? 'ledger.loading' : 'ledger.trial.emptyTitle') | translate"
+                                 [text]="loading() ? '' : ('ledger.trial.emptyText' | translate)" />
+              </td></tr>
+            }
+            @if (rows().length && report()?.totals; as t) {
               <tr>
-                <th class="col-num">{{ 'ledger.debit' | translate }}</th><th class="col-num">{{ 'ledger.credit' | translate }}</th>
-                <th class="col-num">{{ 'ledger.debit' | translate }}</th><th class="col-num">{{ 'ledger.credit' | translate }}</th>
-                <th class="col-num">{{ 'ledger.debit' | translate }}</th><th class="col-num">{{ 'ledger.credit' | translate }}</th>
+                <td colspan="2" class="bg-tile font-medium" [class]="totalTone()">{{ 'ledger.total' | translate }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.openingDebit) }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.openingCredit) }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.periodDebit) }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.periodCredit) }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.closingDebit) }}</td>
+                <td class="t-num whitespace-nowrap bg-tile" [class]="totalTone()">{{ money(t.closingCredit) }}</td>
               </tr>
-            </thead>
-            <tbody>
-              @for (r of rows(); track r.accountId) {
-                <tr>
-                  <td class="num cell-title whitespace-nowrap">{{ r.code }}</td>
-                  <td class="min-w-48 text-ink">{{ r.name }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.openingDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.openingCredit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.periodDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.periodCredit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.closingDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ side(r.closingCredit) }}</td>
-                </tr>
-              } @empty {
-                <tr><td colspan="8" class="row-empty">
-                  <app-empty-state icon="balance" [title]="(loading() ? 'ledger.loading' : 'ledger.trial.emptyTitle') | translate"
-                                   [text]="loading() ? '' : ('ledger.trial.emptyText' | translate)" />
-                </td></tr>
-              }
-              @if (rows().length && report()?.totals; as t) {
-                <tr class="bg-subtle font-medium" [class.text-danger-ink]="!balanced()">
-                  <td colspan="2" [class.text-ink]="balanced()">{{ 'ledger.total' | translate }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.openingDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.openingCredit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.periodDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.periodCredit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.closingDebit) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(t.closingCredit) }}</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
+            }
+          </tbody>
+        </table>
       </div>
-    </div>
+    </section>
   `,
 })
 export class LedgerTrialComponent implements OnInit {
@@ -154,4 +161,20 @@ export class LedgerTrialComponent implements OnInit {
 
   money(v: number | null | undefined): string { return formatMoney(v); }
   side(v: number | null | undefined): string { return sideAmount(v); }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The totals row turns red while the balance does not balance. */
+  totalTone(): string { return this.balanced() ? '' : 'text-danger'; }
+
+  // Voice commands of this tab (voice/commands/ledger.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'ledger.trial.period': when => { const p = when as VoicePeriod; this.setFilter({ from: isoDate(p.from), to: isoDate(p.to) }); },
+    'ledger.trial.class': n => this.setFilter({ accountClass: this.classes.includes(Number(n)) ? Number(n) : null }),
+    'ledger.trial.reset': () => this.resetFilter(),
+    'ledger.trial.export': async () => {
+      for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      if (!this.rows().length) throw new VoiceError('nx.tgl.voice.nothingToExport');
+      this.exportCsv();
+    },
+  }));
 }

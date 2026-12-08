@@ -1,471 +1,400 @@
-import { Component, DestroyRef, HostListener, computed, effect, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { CrmStateService, Task, Ticket, TicketPriority, TicketStatus } from '../services/crm-state.service';
 import { TasksService, TicketsService } from '../services/domains';
 import { RelatedEntityService } from '../services/related-entity.service';
 import { ApiService, TicketCommentDto } from '../services/api.service';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
 import { UserPickerComponent } from '../shared/user-picker.component';
 import { AttachmentsComponent } from '../shared/attachments.component';
 import { ClampDetectDirective } from '../shared/clamp-detect.directive';
 import { ToastService } from '../services/toast.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
 import { ConfirmService } from '../shared/ui/confirm.service';
 import { CategoryPillComponent } from '../shared/ui/category-pill.component';
 import { CategoryPickerComponent } from '../shared/ui/category-picker.component';
+import { PageComponent } from '../kit/page.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { IconComponent } from '../kit/icon.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 type TaskPriority = NonNullable<Task['priority']>;
 interface TaskDraft { title: string; description: string; status: Task['status']; priority: TaskPriority | ''; assignedToUserId: string; dueDate: string }
 
 /**
  * One ticket and the work raised for it: the ticket's own fields, editable in place, and its
- * sub-tasks with a progress bar — the Jira-style "ticket → tasks" view. Tasks live in the
- * shared Tasks store, so anything done here is immediately visible on the Tasks board and
- * vice versa; the ticket's own `taskCount` from the API is only a fallback until that store
- * has loaded.
+ * sub-tasks with a progress bar. Tasks live in the shared Tasks store, so anything done here is
+ * immediately visible on the Tasks board and vice versa; the ticket's own `taskCount` from the API
+ * is only a fallback until that store has loaded. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ticket-detail',
-  imports: [CommonModule, FormsModule, MatIconModule, RouterLink, CreatedByBadgeComponent, UserAvatarComponent, UserPickerComponent, AttachmentsComponent, ClampDetectDirective, CategoryPillComponent, CategoryPickerComponent],
+  imports: [
+    DatePipe, FormsModule, RouterLink, UserPickerComponent, AttachmentsComponent, ClampDetectDirective, CategoryPillComponent, CategoryPickerComponent,
+    TranslatePipe, PageComponent, DialogComponent, IconComponent, AvatarComponent, EmptyStateComponent,
+  ],
   template: `
-    <div class="page max-w-5xl mx-auto">
-      <a routerLink="/tickets" class="page-back">
-        <mat-icon class="icon-sm">arrow_back</mat-icon>
-        Back to Tickets
-      </a>
+    @if (ticket(); as t) {
+      <app-page [label]="'nx.atk.d.label' | translate: { id: t.id.slice(0, 8) }" [figure]="progress().done + '/' + progress().total" [trailing]="' ' + ('nx.atk.d.tasksDone' | translate)"
+        [action]="(copied() ? 'nx.atk.d.copied' : 'nx.atk.d.copy') | translate" (act)="copyTicket(t)">
+        <a routerLink="/tickets" class="btn btn-white btn-sm mb-2 self-start"><app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'nx.atk.d.back' | translate }}</a>
 
-      @if (ticket(); as t) {
         <!-- Header -->
-        <div class="card p-5 space-y-4">
+        <section class="card px-5 py-4">
           <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0 flex-1 space-y-2">
+            <div class="grid min-w-0 flex-1 gap-2">
               <div class="flex flex-wrap items-center gap-2">
                 <app-category-pill [categoryId]="t.categoryId" />
-                <span [class]="statusColor(t.status)" class="badge">{{ statusLabel(t.status) }}</span>
-                <span class="inline-flex items-center gap-1 text-meta font-semibold" [class]="priorityColor(t.priority)">
-                  <mat-icon class="icon-sm">flag</mat-icon>{{ priorityLabel(t.priority) }}
+                <span class="chip" [class]="statusColor(t.status)">{{ statusLabel(t.status) }}</span>
+                <span class="inline-flex items-center gap-1 text-[12px] font-semibold" [class]="priorityColor(t.priority)">
+                  <app-icon name="flag" [size]="16" />{{ priorityLabel(t.priority) }}
                 </span>
-                @if (t.type) {
-                  <span class="badge badge-neutral">{{ t.type }}</span>
-                }
-                <span class="text-meta text-ink-3 font-mono">#{{ t.id.slice(0, 8) }}</span>
+                @if (t.type) { <span class="chip chip-white">{{ typeLabel(t.type) }}</span> }
+                <span class="num text-[12px] text-faint">#{{ t.id.slice(0, 8) }}</span>
               </div>
               @if (editingTitle()) {
-                <input #titleInput [(ngModel)]="draftTitle" (keydown.enter)="saveTitle()" (keydown.escape)="editingTitle.set(false)"
-                       class="input-field w-full text-xl" />
-                <div class="flex gap-2">
-                  <button (click)="saveTitle()" class="btn-primary btn-sm">Save</button>
-                  <button (click)="editingTitle.set(false)" class="btn-secondary btn-sm">Cancel</button>
+                <input [(ngModel)]="draftTitle" (keydown.enter)="saveTitle()" (keydown.escape)="editingTitle.set(false)" class="field text-[17px]" [attr.aria-label]="'nx.atk.d.rename' | translate" />
+                <div class="flex gap-1">
+                  <button type="button" (click)="saveTitle()" class="btn btn-black btn-sm">{{ 'nx.common.save' | translate }}</button>
+                  <button type="button" (click)="editingTitle.set(false)" class="btn btn-white btn-sm">{{ 'nx.common.cancel' | translate }}</button>
                 </div>
               } @else {
-                <h1 class="t-title leading-tight flex items-start gap-2">
-                  <span>{{ t.title }}</span>
+                <h1 class="flex items-start gap-2 text-[22px] font-medium leading-tight">
+                  <span class="min-w-0 break-words">{{ t.title }}</span>
                   @if (canWrite()) {
-                    <button (click)="startEditTitle(t)" title="Rename ticket" class="opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink-2 transition-opacity mt-1">
-                      <mat-icon class="icon-md">edit</mat-icon>
+                    <button type="button" (click)="startEditTitle(t)" class="btn btn-white btn-icon btn-sm w-8 shrink-0" [title]="'nx.atk.d.rename' | translate" [attr.aria-label]="'nx.atk.d.rename' | translate">
+                      <app-icon name="edit" [size]="16" />
                     </button>
                   }
                 </h1>
               }
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-3">
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-secondary">
                 @if (partner(); as p) {
-                  <a [routerLink]="partnerRoute(p.id, p.type)" class="inline-flex items-center gap-1.5 hover:text-ink font-medium">
-                    <mat-icon class="icon-sm">business</mat-icon>{{ p.name }}
+                  <a [routerLink]="partnerRoute(p.id, p.type)" class="inline-flex items-center gap-1.5 font-medium text-secondary hover:text-black">
+                    <app-icon name="business" [size]="16" />{{ p.name }}
                   </a>
                 }
                 @if (t.deadline) {
-                  <span class="inline-flex items-center gap-1.5" [class.text-danger-ink]="isOverdue(t)">
-                    <mat-icon class="icon-sm">event</mat-icon>Due {{ t.deadline | date:'mediumDate' }}
+                  <span class="num inline-flex items-center gap-1.5" [class]="isOverdue(t) ? 'text-danger' : ''">
+                    <app-icon name="event" [size]="16" />{{ 'nx.atk.dueOn' | translate: { date: (t.deadline | date:'mediumDate') ?? '' } }}
                   </span>
                 }
-                <app-created-by-badge [createdBy]="t.createdBy" [createdAt]="t.createdAt" [size]="20" />
+                @if (createdLine(t); as created) { <span class="num">{{ created }}</span> }
               </div>
             </div>
-            <div class="flex items-center gap-1">
-              <button (click)="copyTicket(t)" class="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink hover:bg-muted px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors" title="Copy the ticket, its description and its tasks">
-                <mat-icon class="icon-md">{{ copied() ? 'check' : 'content_copy' }}</mat-icon>{{ copied() ? 'Copied' : 'Copy' }}
+            @if (canDelete()) {
+              <button type="button" (click)="deleteTicket(t)" class="btn btn-white btn-icon btn-sm w-8 text-danger" [title]="'tickets.deleteTicket' | translate" [attr.aria-label]="'tickets.deleteTicket' | translate">
+                <app-icon name="delete" [size]="16" />
               </button>
-              @if (canDelete()) {
-                <button (click)="deleteTicket(t)" class="btn-icon btn-sm btn-danger-hover" title="Delete ticket">
-                  <mat-icon class="icon-sm">delete</mat-icon>
-                </button>
-              }
-            </div>
+            }
           </div>
 
           <!-- Inline-editable fields -->
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-line-soft">
-            <div>
-              <label for="td_status" class="field-label mb-1.5">Status</label>
-              <select id="td_status" [ngModel]="t.status" (ngModelChange)="patch({ status: $event })" [disabled]="!canWrite()" class="input-field w-full">
+          <div class="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4 min-[768px]:grid-cols-4">
+            <label><span class="field-label">{{ 'nx.col.status' | translate }}</span>
+              <select class="field" [ngModel]="t.status" (ngModelChange)="patch({ status: $event })" [disabled]="!canWrite()">
                 @for (s of statusOptions; track s) { <option [value]="s">{{ statusLabel(s) }}</option> }
-              </select>
-            </div>
-            <div>
-              <label for="td_priority" class="field-label mb-1.5">Priority</label>
-              <select id="td_priority" [ngModel]="t.priority" (ngModelChange)="patch({ priority: $event })" [disabled]="!canWrite()" class="input-field w-full">
-                <option value="LOW">Low</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="HIGH">High</option>
-                <option value="URGENT">Urgent</option>
-              </select>
-            </div>
-            <div>
-              <span class="field-label mb-1.5">Assignee</span>
+              </select></label>
+            <label><span class="field-label">{{ 'nx.atk.priority' | translate }}</span>
+              <select class="field" [ngModel]="t.priority" (ngModelChange)="patch({ priority: $event })" [disabled]="!canWrite()">
+                @for (p of priorityOptions; track p) { <option [value]="p">{{ priorityLabel(p) }}</option> }
+              </select></label>
+            <div><span class="field-label">{{ 'nx.atk.assignee' | translate }}</span>
               @if (canWrite()) {
                 <app-user-picker [value]="t.assignedToUserId || ''" (valueChange)="patch({ assignedToUserId: $event || undefined })" />
               } @else {
-                <div class="flex items-center gap-2 text-sm text-ink-2 p-2">
-                  @if (t.assignedToUserId) { <app-user-avatar [userId]="t.assignedToUserId" [size]="20" /> }
+                <div class="flex h-[42px] items-center gap-2 text-[13px] text-secondary">
+                  @if (t.assignedToUserId) { <app-avatar [name]="userName(t.assignedToUserId)" [size]="20" /> }
                   {{ userName(t.assignedToUserId) }}
                 </div>
               }
             </div>
-            <div>
-              <label for="td_deadline" class="field-label mb-1.5">Deadline</label>
-              <input id="td_deadline" type="date" [ngModel]="t.deadline || ''" (ngModelChange)="patch({ deadline: $event || undefined })" [disabled]="!canWrite()" class="input-field w-full" />
-            </div>
-            <div class="col-span-2 md:col-span-4">
-              <span class="field-label mb-1.5 block">Category</span>
+            <label><span class="field-label">{{ 'nx.atk.d.deadline' | translate }}</span>
+              <input class="field num" type="date" [ngModel]="t.deadline || ''" (ngModelChange)="patch({ deadline: $event || undefined })" [disabled]="!canWrite()" /></label>
+            <div class="col-span-2 min-[768px]:col-span-4"><span class="field-label">{{ 'nx.atk.cat.label' | translate }}</span>
               <app-category-picker [value]="t.categoryId || ''" (valueChange)="patch({ categoryId: $event || undefined })" [disabled]="!canWrite()"
-                                   hint="Every task on this ticket takes the same category." />
-            </div>
+                                   [hint]="'nx.atk.d.catHint' | translate" /></div>
           </div>
-        </div>
+        </section>
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <!-- Tasks -->
-          <div class="lg:col-span-2 space-y-6">
-            <div class="card p-5 space-y-4">
+        <div class="mt-2 grid grid-cols-1 gap-2 min-[1024px]:grid-cols-3">
+          <div class="grid min-w-0 content-start gap-2 min-[1024px]:col-span-2">
+            <!-- Tasks -->
+            <section class="card px-5 py-4">
               <div class="flex items-center justify-between gap-4">
                 <div class="flex items-center gap-2">
-                  <mat-icon class="text-ink-2 icon-md">task_alt</mat-icon>
-                  <h2 class="card-title">Tasks</h2>
-                  <span class="badge badge-neutral">{{ progress().done }}/{{ progress().total }}</span>
+                  <app-icon name="task_alt" [size]="20" class="text-secondary" />
+                  <h2 class="card-title">{{ 'nx.pill.tasks' | translate }}</h2>
+                  <span class="chip chip-white num">{{ progress().done }}/{{ progress().total }}</span>
                 </div>
                 @if (progress().total > 0) {
-                  <span class="text-xs font-semibold" [class]="progress().done === progress().total ? 'text-success-ink' : 'text-ink-3'">{{ progress().percent }}% done</span>
+                  <span class="num text-[12px] font-semibold" [class]="progress().done === progress().total ? 'text-conf-high' : 'text-secondary'">{{ 'nx.atk.d.percentDone' | translate: { n: progress().percent } }}</span>
                 }
               </div>
 
               @if (progress().total > 0) {
-                <div class="h-2 w-full bg-muted rounded-full overflow-hidden" role="progressbar" [attr.aria-valuenow]="progress().percent" aria-valuemin="0" aria-valuemax="100">
-                  <div class="h-full rounded-full transition duration-300" [class]="progress().done === progress().total ? 'bg-success' : 'bg-primary'" [style.width.%]="progress().percent"></div>
+                <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-tile" role="progressbar" [attr.aria-label]="'nx.atk.d.progress' | translate" [attr.aria-valuenow]="progress().percent" aria-valuemin="0" aria-valuemax="100">
+                  <div class="h-full rounded-full transition-[width] duration-300" [class]="progress().done === progress().total ? 'bg-primary' : 'bg-black'" [style.width.%]="progress().percent"></div>
                 </div>
               }
 
               @if (allDoneNudge()) {
-                <div class="flex flex-wrap items-center justify-between gap-3 bg-success-soft border border-success-line rounded-xl px-4 py-3 text-sm text-success-ink">
-                  <span class="inline-flex items-center gap-2"><mat-icon class="icon-md">check_circle</mat-icon>All tasks are done.</span>
-                  <button (click)="patch({ status: 'RESOLVED' })" class="btn-primary btn-sm">Mark ticket resolved</button>
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-primary-wash px-4 py-3 text-[13px]">
+                  <span class="inline-flex items-center gap-2"><app-icon name="check_circle" [size]="18" class="text-conf-high" />{{ 'nx.atk.d.allDone' | translate }}</span>
+                  <button type="button" (click)="patch({ status: 'RESOLVED' })" class="btn btn-black btn-sm">{{ 'nx.atk.d.markResolved' | translate }}</button>
                 </div>
               }
 
               <!-- Task rows -->
-              <ul class="@container divide-y divide-line-soft">
+              <ul class="mt-2">
                 @for (task of tasks(); track task.id) {
-                  <li class="flex items-start gap-3 py-3 group" [class.opacity-60]="task.status === 'Completed'">
+                  <li class="flex items-start gap-3 border-b border-line py-3 last:border-b-0" [class.opacity-60]="task.status === 'Completed'">
                     <input type="checkbox" [checked]="task.status === 'Completed'" (change)="toggleDone(task)" [disabled]="!canWriteTasks()"
-                           class="cursor-pointer mt-0.5 shrink-0" [attr.aria-label]="'Mark ' + task.title + (task.status === 'Completed' ? ' not done' : ' done')" />
-                    <!-- Sized by the list's own width, not the viewport: the sidebar and the page's side column
-                         can leave this card narrow on a wide screen, and the controls take ~230px. -->
-                    <div class="min-w-0 flex-1 flex flex-col @xl:flex-row @xl:items-start gap-2 @xl:gap-3">
-                      <div class="min-w-0 flex-1">
-                        <button type="button" (click)="openTask(task)" class="block w-full text-left text-sm font-medium text-ink wrap-break-word hover:underline decoration-ink-4 underline-offset-2" [class.line-through]="task.status === 'Completed'">{{ task.title }}</button>
+                           class="mt-1 shrink-0 cursor-pointer" [attr.aria-label]="(task.status === 'Completed' ? 'nx.atk.t.reopenOne' : 'nx.atk.t.markDoneOne') | translate: { title: task.title }" />
+                    <div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-2">
+                      <div class="min-w-[200px] flex-1">
+                        <button type="button" (click)="openTask(task)" class="block w-full break-words border-0 bg-transparent p-0 text-start text-[14px] font-medium text-black hover:underline" [class.line-through]="task.status === 'Completed'">{{ task.title }}</button>
                         @if (task.description) {
-                          <button type="button" (click)="openTask(task)" class="block w-full text-left mt-1 text-xs text-ink-3 hover:text-ink-2" [attr.aria-label]="'Read the full description of ' + task.title">
-                            <span appClampDetect #clamp="clampDetect" class="line-clamp-2 whitespace-pre-line wrap-break-word">{{ task.description }}</span>
+                          <button type="button" (click)="openTask(task)" class="mt-1 block w-full border-0 bg-transparent p-0 text-start text-[12px] text-secondary" [attr.aria-label]="'nx.atk.d.readFull' | translate: { title: task.title }">
+                            <span appClampDetect #clamp="clampDetect" class="line-clamp-2 whitespace-pre-line break-words">{{ task.description }}</span>
                             @if (clamp.clamped()) {
-                              <span class="inline-flex items-center gap-0.5 mt-0.5 text-meta font-semibold text-ink-2">Read more<mat-icon class="icon-xs">chevron_right</mat-icon></span>
+                              <span class="mt-0.5 inline-flex items-center gap-0.5 text-[12px] font-semibold text-black">{{ 'nx.atk.d.readMore' | translate }}<app-icon name="chevron_right" [size]="14" class="rtl:-scale-x-100" /></span>
                             }
                           </button>
                         }
-                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-meta text-ink-3">
+                        <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-secondary">
                           @if (task.priority) {
-                            <span [class]="taskPriorityColor(task.priority)" class="badge">{{ task.priority }}</span>
+                            <span class="chip" [class]="taskPriorityColor(task.priority)">{{ taskPriorityLabel(task.priority) }}</span>
                           }
-                          <span class="inline-flex items-center gap-1.5 min-w-0" [title]="userName(task.assignedToUserId)">
+                          <span class="inline-flex min-w-0 items-center gap-1.5" [title]="userName(task.assignedToUserId)">
                             @if (task.assignedToUserId) {
-                              <app-user-avatar [userId]="task.assignedToUserId" [size]="18" />
-                              <span class="truncate max-w-[10rem]">{{ userName(task.assignedToUserId) }}</span>
+                              <app-avatar [name]="userName(task.assignedToUserId)" [size]="18" />
+                              <span class="max-w-[10rem] truncate">{{ userName(task.assignedToUserId) }}</span>
                             } @else {
-                              <mat-icon class="text-ink-4 icon-xs">person</mat-icon><span class="text-ink-3">Unassigned</span>
+                              <app-icon name="person" [size]="14" class="text-faint" /><span>{{ 'leads.unassigned' | translate }}</span>
                             }
                           </span>
                           @if (task.dueDate) {
-                            <span class="inline-flex items-center gap-1" [class]="isTaskOverdue(task) ? 'text-danger-ink font-semibold' : ''">
-                              <mat-icon class="icon-xs">event</mat-icon>{{ task.dueDate | date:'d MMM' }}
+                            <span class="num inline-flex items-center gap-1" [class]="isTaskOverdue(task) ? 'font-semibold text-danger' : ''">
+                              <app-icon name="event" [size]="14" />{{ task.dueDate | date:'d MMM' }}
                             </span>
                           }
                         </div>
                       </div>
-                      <div class="flex items-center gap-1 shrink-0">
-                        <select [ngModel]="task.status" (ngModelChange)="setStatus(task, $event)" [disabled]="!canWriteTasks()" class="input-field" [attr.aria-label]="'Status of ' + task.title">
-                          <option value="Pending">Pending</option>
-                          <option value="In Progress">In Progress</option>
-                          <option value="Completed">Completed</option>
+                      <div class="flex shrink-0 items-center gap-1">
+                        <select [ngModel]="task.status" (ngModelChange)="setStatus(task, $event)" [disabled]="!canWriteTasks()" class="field h-8 w-auto pe-7 text-[12px]" [attr.aria-label]="'nx.atk.t.statusOf' | translate: { title: task.title }">
+                          @if (!taskStatusOptions.includes(task.status)) { <option [value]="task.status">{{ taskStatusLabel(task.status) }}</option> }
+                          @for (s of taskStatusOptions; track s) { <option [value]="s">{{ taskStatusLabel(s) }}</option> }
                         </select>
-                        <!-- Hover-revealed on desktop; always visible on touch-sized screens, which have no hover. -->
-                        <div class="flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
-                          <button (click)="openTask(task)" title="Open task" class="btn-icon btn-sm">
-                            <mat-icon class="icon-sm">open_in_full</mat-icon>
+                        <button type="button" (click)="openTask(task)" [title]="'nx.atk.d.openTask' | translate" [attr.aria-label]="'nx.atk.d.openTaskOne' | translate: { title: task.title }" class="btn btn-white btn-icon btn-sm w-8">
+                          <app-icon name="open_in_full" [size]="16" />
+                        </button>
+                        @if (canWriteTasks()) {
+                          <button type="button" (click)="tasksService.relink(task.id, {})" [title]="'nx.atk.d.unlink' | translate" [attr.aria-label]="'nx.atk.d.unlinkOne' | translate: { title: task.title }" class="btn btn-white btn-icon btn-sm w-8">
+                            <app-icon name="link_off" [size]="16" />
                           </button>
-                          @if (canWriteTasks()) {
-                            <button (click)="tasksService.relink(task.id, {})" title="Unlink from ticket" class="btn-icon btn-sm">
-                              <mat-icon class="icon-sm">link_off</mat-icon>
-                            </button>
-                          }
-                          @if (canDeleteTasks()) {
-                            <button (click)="deleteTask(task)" title="Delete task" class="btn-icon btn-sm btn-danger-hover">
-                              <mat-icon class="icon-sm">delete</mat-icon>
-                            </button>
-                          }
-                        </div>
+                        }
+                        @if (canDeleteTasks()) {
+                          <button type="button" (click)="deleteTask(task)" [title]="'nx.atk.t.delete' | translate" [attr.aria-label]="'nx.atk.t.deleteOne' | translate: { title: task.title }" class="btn btn-white btn-icon btn-sm w-8 text-danger">
+                            <app-icon name="delete" [size]="16" />
+                          </button>
+                        }
                       </div>
                     </div>
                   </li>
                 } @empty {
-                  <li class="py-8 text-center text-sm text-ink-3">
-                    <mat-icon class="mb-1 text-ink-4 block mx-auto icon-xl">checklist</mat-icon>
-                    No tasks yet. Break this ticket down into steps below.
-                  </li>
+                  <li><app-empty-state icon="checklist" [compact]="true" [title]="'nx.atk.d.noTasks' | translate" [text]="'nx.atk.d.noTasksText' | translate" /></li>
                 }
               </ul>
 
               <!-- Add task -->
               @if (canCreateTasks()) {
-                <form (ngSubmit)="addTask()" class="border-t border-line-soft pt-4 space-y-3">
+                <form (ngSubmit)="addTask()" class="mt-2 grid gap-2 border-t border-line pt-4">
                   <div class="flex gap-2">
-                    <input name="title" [(ngModel)]="newTask.title" (keydown.enter)="$event.preventDefault(); addTask()" type="text" placeholder="Add a task… (Enter to save)" autocomplete="off"
-                           class="input-field flex-1" />
-                    <button type="submit" [disabled]="!newTask.title.trim() || adding()" class="btn-primary">
-                      <mat-icon class="icon-md">add</mat-icon>Add
+                    <input name="title" [(ngModel)]="newTask.title" (keydown.enter)="$event.preventDefault(); addTask()" type="text" [placeholder]="'nx.atk.d.addPlaceholder' | translate" [attr.aria-label]="'nx.atk.t.quickLabel' | translate" autocomplete="off"
+                           class="field min-w-0 flex-1" />
+                    <button type="submit" [disabled]="!newTask.title.trim() || adding()" class="btn btn-black">
+                      <app-icon name="add" [size]="18" />{{ 'nx.atk.add' | translate }}
                     </button>
                   </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <app-user-picker name="assignee" [(value)]="newTask.assignedToUserId" [placeholder]="'Assignee: ' + userName(t.assignedToUserId)" />
-                    <select name="priority" [(ngModel)]="newTask.priority" class="input-field" aria-label="Task priority">
-                      <option value="">Priority: same as ticket</option>
-                      <option value="Urgent">Urgent</option>
-                      <option value="Medium">Medium</option>
-                      <option value="Low">Low</option>
+                  <div class="grid grid-cols-1 gap-2 min-[640px]:grid-cols-3">
+                    <app-user-picker [(value)]="newTask.assignedToUserId" [placeholder]="'nx.atk.d.assigneeDefault' | translate: { name: userName(t.assignedToUserId) }" />
+                    <select name="priority" [(ngModel)]="newTask.priority" class="field" [attr.aria-label]="'nx.atk.d.taskPriority' | translate">
+                      <option value="">{{ 'nx.atk.d.prioritySame' | translate }}</option>
+                      @for (p of taskPriorityOptions; track p) { <option [value]="p">{{ taskPriorityLabel(p) }}</option> }
                     </select>
-                    <input name="dueDate" [(ngModel)]="newTask.dueDate" type="date" class="input-field" aria-label="Task due date" [title]="t.deadline ? 'Defaults to the ticket deadline' : ''" />
+                    <input name="dueDate" [(ngModel)]="newTask.dueDate" type="date" class="field num" [attr.aria-label]="'nx.atk.d.taskDue' | translate" [title]="t.deadline ? ('nx.atk.d.dueDefault' | translate) : ''" />
                   </div>
                 </form>
               }
 
               <!-- Link existing -->
               @if (canWriteTasks() && unlinkedTasks().length > 0) {
-                <div class="flex items-center gap-2 text-xs text-ink-3">
-                  <mat-icon class="icon-sm">link</mat-icon>
-                  <label for="td_link_existing" class="font-semibold">Link an existing task</label>
-                  <select id="td_link_existing" [ngModel]="''" (ngModelChange)="linkExisting($event)" class="input-field">
-                    <option value="">Choose an unlinked task…</option>
+                <label class="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-secondary">
+                  <app-icon name="link" [size]="16" />
+                  <span class="font-semibold">{{ 'nx.atk.d.linkExisting' | translate }}</span>
+                  <select [ngModel]="''" (ngModelChange)="linkExisting($event)" class="field h-9 w-auto min-w-0 max-w-full flex-1">
+                    <option value="">{{ 'nx.atk.d.linkPick' | translate }}</option>
                     @for (u of unlinkedTasks(); track u.id) { <option [value]="u.id">{{ u.title }}</option> }
                   </select>
-                </div>
+                </label>
               }
-            </div>
+            </section>
 
-            <!-- Conversation / Comments Thread -->
-            <div class="card p-5 space-y-4">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <mat-icon class="text-ink-2 icon-md">forum</mat-icon>
-                  <h2 class="card-title">Conversation & Notes</h2>
-                  <span class="badge badge-neutral">{{ comments().length }}</span>
-                </div>
+            <!-- Conversation -->
+            <section class="card px-5 py-4">
+              <div class="flex items-center gap-2">
+                <app-icon name="forum" [size]="20" class="text-secondary" />
+                <h2 class="card-title">{{ 'nx.atk.d.conversation' | translate }}</h2>
+                <span class="chip chip-white num">{{ comments().length }}</span>
               </div>
 
-              <!-- Comment List -->
               @if (comments().length === 0) {
-                <div class="text-center py-6 text-xs text-ink-3">No replies or notes yet. Start the conversation below.</div>
+                <p class="py-6 text-center text-[12px] text-secondary">{{ 'nx.atk.d.noComments' | translate }}</p>
               } @else {
-                <div class="space-y-3">
+                <div class="mt-3 grid gap-2">
                   @for (c of comments(); track c.id) {
-                    <div [class]="c.isInternal ? 'bg-warning-soft/70 border-warning-line' : 'bg-subtle border-line'" class="p-4 rounded-xl border space-y-2">
-                      <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold text-ink">{{ c.authorName }}</span>
-                          @if (c.authorRole) {
-                            <span class="text-meta font-semibold text-ink-3">({{ c.authorRole }})</span>
-                          }
-                          @if (c.isInternal) {
-                            <span class="badge badge-warning">Internal Note</span>
-                          }
+                    <div class="tile-white border-s-[3px] p-4" [class]="c.isInternal ? 'border-s-conf-mid' : 'border-s-transparent'">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="text-[13px] font-semibold">{{ c.authorName }}</span>
+                          @if (c.authorRole) { <span class="text-[12px] text-secondary">({{ c.authorRole }})</span> }
+                          @if (c.isInternal) { <span class="chip chip-neutral text-conf-mid">{{ 'nx.atk.d.internal' | translate }}</span> }
                         </div>
-                        <span class="text-meta text-ink-3">{{ c.createdAt | date:'medium' }}</span>
+                        <span class="num text-[12px] text-faint">{{ c.createdAt | date:'medium' }}</span>
                       </div>
-                      <p class="text-xs text-ink-2 whitespace-pre-wrap leading-relaxed">{{ c.content }}</p>
+                      <p class="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-secondary">{{ c.content }}</p>
                     </div>
                   }
                 </div>
               }
 
-              <!-- Add Comment / Reply Composer -->
               @if (canWrite()) {
-                <div class="pt-3 border-t border-line-soft space-y-2">
-                  <textarea [(ngModel)]="newCommentText" rows="3" placeholder="Write a reply or internal note..."
-                            class="input-field w-full resize-none"></textarea>
-                  <div class="flex items-center justify-between">
-                    <label class="flex items-center gap-1.5 text-xs text-ink-2 cursor-pointer select-none">
-                      <input type="checkbox" [(ngModel)]="isInternalNote" class="text-accent-ink">
-                      <span>Internal note only (hidden from client)</span>
+                <div class="mt-3 grid gap-2 border-t border-line pt-3">
+                  <textarea [(ngModel)]="newCommentText" rows="3" [placeholder]="'nx.atk.d.commentPlaceholder' | translate" [attr.aria-label]="'nx.atk.d.commentPlaceholder' | translate"
+                            class="field h-auto resize-none py-2.5"></textarea>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="flex cursor-pointer select-none items-center gap-1.5 text-[12px] text-secondary">
+                      <input type="checkbox" [(ngModel)]="isInternalNote" />
+                      <span>{{ 'nx.atk.d.internalOnly' | translate }}</span>
                     </label>
-                    <button (click)="addComment()" [disabled]="!newCommentText.trim() || submittingComment()"
-                            class="btn-primary btn-sm">
-                      {{ submittingComment() ? 'Posting...' : isInternalNote ? 'Post Note' : 'Post Reply' }}
+                    <button type="button" (click)="addComment()" [disabled]="!newCommentText.trim() || submittingComment()" class="btn btn-black btn-sm">
+                      {{ (submittingComment() ? 'nx.atk.d.posting' : isInternalNote ? 'nx.atk.d.postNote' : 'nx.atk.d.postReply') | translate }}
                     </button>
                   </div>
                 </div>
               }
-            </div>
+            </section>
           </div>
 
           <!-- Side column -->
-          <div class="space-y-6">
-            <div class="card p-5 space-y-3">
-              <h2 class="card-title">Description</h2>
+          <div class="grid min-w-0 content-start gap-2">
+            <section class="card px-5 py-4">
+              <h2 class="card-title mb-3">{{ 'nx.atk.description' | translate }}</h2>
               @if (canWrite()) {
-                <textarea [ngModel]="t.description || ''" (ngModelChange)="draftDescription = $event" (blur)="saveDescription(t)" rows="6" placeholder="Describe the issue…"
-                          class="input-field w-full"></textarea>
+                <textarea [ngModel]="t.description || ''" (ngModelChange)="draftDescription = $event" (blur)="saveDescription(t)" rows="6" [placeholder]="'nx.atk.k.f.descPlaceholder' | translate" [attr.aria-label]="'nx.atk.description' | translate"
+                          class="field h-auto py-2.5"></textarea>
               } @else {
-                <p class="text-sm text-ink-2 whitespace-pre-wrap">{{ t.description || 'No description.' }}</p>
+                <p class="whitespace-pre-wrap text-[13px] text-secondary">{{ t.description || ('nx.atk.d.noDescription' | translate) }}</p>
               }
-            </div>
+            </section>
 
             @if (t.status === 'RESOLVED' || t.status === 'CLOSED' || t.resolution) {
-              <div class="card p-5 space-y-3">
-                <h2 class="card-title">Resolution</h2>
+              <section class="card px-5 py-4">
+                <h2 class="card-title mb-3">{{ 'nx.atk.d.resolution' | translate }}</h2>
                 @if (canWrite()) {
-                  <textarea [ngModel]="t.resolution || ''" (ngModelChange)="draftResolution = $event" (blur)="saveResolution(t)" rows="4" placeholder="How was it resolved?"
-                            class="input-field w-full"></textarea>
+                  <textarea [ngModel]="t.resolution || ''" (ngModelChange)="draftResolution = $event" (blur)="saveResolution(t)" rows="4" [placeholder]="'nx.atk.d.resolutionPlaceholder' | translate" [attr.aria-label]="'nx.atk.d.resolution' | translate"
+                            class="field h-auto py-2.5"></textarea>
                 } @else {
-                  <p class="text-sm text-ink-2 whitespace-pre-wrap">{{ t.resolution || '—' }}</p>
+                  <p class="whitespace-pre-wrap text-[13px] text-secondary">{{ t.resolution || '—' }}</p>
                 }
-              </div>
+              </section>
             }
 
-            <div class="card p-5">
+            <section class="card px-5 py-4">
               <app-attachments ownerEntityType="TICKET" [ownerEntityId]="t.id" [canWrite]="canWrite()" />
-            </div>
+            </section>
           </div>
         </div>
-      } @else if (loading()) {
-        <div class="card p-12 text-center text-sm text-ink-3">Loading ticket…</div>
-      } @else {
-        <div class="card p-12 text-center space-y-3">
-          <mat-icon class="text-ink-4 block mx-auto icon-xl">support_agent</mat-icon>
-          <p class="text-sm text-ink-3">This ticket doesn't exist or you don't have access to it.</p>
-          <a routerLink="/tickets" class="inline-block bg-muted text-ink border border-line px-4 py-2 rounded-xl text-xs font-semibold">Return to Tickets</a>
+      </app-page>
+    } @else if (loading()) {
+      <app-page [label]="'nx.pill.tickets' | translate" figure="—" [loading]="true">
+        <section class="card px-6 py-16 text-center text-[13px] text-secondary">{{ 'nx.atk.d.loading' | translate }}</section>
+      </app-page>
+    } @else {
+      <app-page [label]="'nx.pill.tickets' | translate" figure="—">
+        <section class="card px-5 py-4">
+          <app-empty-state icon="support_agent" [title]="'nx.atk.d.notFound' | translate">
+            <a routerLink="/tickets" class="btn btn-white btn-sm">{{ 'nx.atk.d.return' | translate }}</a>
+          </app-empty-state>
+        </section>
+      </app-page>
+    }
+
+    <!-- Task dialog: the full task, readable and (with TASKS_WRITE) editable -->
+    <app-dialog [open]="!!openedTask()" [title]="'nx.atk.d.taskTitle' | translate: { id: (openedTask()?.id || '').slice(0, 8) }" [width]="640" [closeLabel]="'nx.common.close' | translate" (closed)="closeTask()">
+      @if (openedTask(); as task) {
+        <div class="card grid max-h-[70dvh] gap-3 overflow-y-auto p-4">
+          <button type="button" (click)="copyTask(task)" class="btn btn-white btn-sm justify-self-end"><app-icon name="content_copy" [size]="16" /> {{ 'nx.atk.d.copyTask' | translate }}</button>
+          @if (canWriteTasks()) {
+            <label><span class="field-label">{{ 'nx.atk.d.f.title' | translate }}</span>
+              <textarea [(ngModel)]="taskDraft.title" rows="2" class="field h-auto resize-y py-2.5 font-semibold"></textarea></label>
+            <label><span class="field-label">{{ 'nx.atk.description' | translate }}</span>
+              <textarea [(ngModel)]="taskDraft.description" rows="8" [placeholder]="'nx.atk.d.f.descPlaceholder' | translate" class="field h-auto resize-y py-2.5"></textarea></label>
+            <div class="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
+              <label><span class="field-label">{{ 'nx.col.status' | translate }}</span>
+                <select [(ngModel)]="taskDraft.status" class="field">
+                  @if (!taskStatusOptions.includes(taskDraft.status)) { <option [value]="taskDraft.status">{{ taskStatusLabel(taskDraft.status) }}</option> }
+                  @for (s of taskStatusOptions; track s) { <option [value]="s">{{ taskStatusLabel(s) }}</option> }
+                </select></label>
+              <label><span class="field-label">{{ 'nx.atk.priority' | translate }}</span>
+                <select [(ngModel)]="taskDraft.priority" class="field">
+                  <option value="">{{ 'nx.atk.none' | translate }}</option>
+                  @for (p of taskPriorityOptions; track p) { <option [value]="p">{{ taskPriorityLabel(p) }}</option> }
+                </select></label>
+              <div><span class="field-label">{{ 'nx.atk.assignee' | translate }}</span>
+                <app-user-picker [(value)]="taskDraft.assignedToUserId" /></div>
+              <label><span class="field-label">{{ 'nx.atk.dueDate' | translate }}</span>
+                <input type="date" [(ngModel)]="taskDraft.dueDate" class="field num" /></label>
+            </div>
+          } @else {
+            <h3 class="card-title break-words">{{ task.title }}</h3>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-secondary">
+              <span class="font-semibold text-black">{{ taskStatusLabel(task.status) }}</span>
+              @if (task.priority) { <span class="chip" [class]="taskPriorityColor(task.priority)">{{ taskPriorityLabel(task.priority) }}</span> }
+              <span class="inline-flex items-center gap-1.5">
+                @if (task.assignedToUserId) { <app-avatar [name]="userName(task.assignedToUserId)" [size]="18" /> }
+                {{ userName(task.assignedToUserId) }}
+              </span>
+              @if (task.dueDate) {
+                <span class="num inline-flex items-center gap-1" [class]="isTaskOverdue(task) ? 'font-semibold text-danger' : ''">
+                  <app-icon name="event" [size]="14" />{{ task.dueDate | date:'mediumDate' }}
+                </span>
+              }
+            </div>
+            <div>
+              <h4 class="field-label">{{ 'nx.atk.description' | translate }}</h4>
+              <p class="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-secondary">{{ task.description || ('nx.atk.d.noDescription' | translate) }}</p>
+            </div>
+          }
+        </div>
+        <div class="mt-4 flex justify-end gap-1">
+          @if (canWriteTasks()) {
+            <button type="button" (click)="closeTask()" class="btn btn-white">{{ 'nx.common.cancel' | translate }}</button>
+            <button type="button" (click)="saveTask(task)" [disabled]="!taskDraft.title.trim() || savingTask()" class="btn btn-black">{{ (savingTask() ? 'nx.atk.d.saving' : 'nx.common.save') | translate }}</button>
+          } @else {
+            <button type="button" (click)="closeTask()" class="btn btn-white">{{ 'nx.common.close' | translate }}</button>
+          }
         </div>
       }
-    </div>
-
-    <!-- Task modal: the full task, readable and (with TASKS_WRITE) editable -->
-    @if (openedTask(); as task) {
-      <!-- z-[60]: above the app's quick-actions FAB (z-50), below toasts. -->
-      <div class="modal-backdrop items-end sm:items-center sm:p-4">
-        <div role="dialog" aria-modal="true" aria-labelledby="td_task_modal_title"
-             class="bg-surface shadow-xl w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl max-h-[92vh] flex flex-col duration-200">
-          <div class="flex items-start justify-between gap-3 px-6 pt-5 pb-3 border-b border-line-soft">
-            <div class="min-w-0 flex items-center gap-2 text-xs text-ink-3">
-              <mat-icon class="icon-md">task_alt</mat-icon>
-              <span id="td_task_modal_title" class="font-semibold">Task</span>
-              <span class="font-mono text-ink-3">#{{ task.id.slice(0, 8) }}</span>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button (click)="copyTask(task)" title="Copy task" class="btn-icon btn-sm">
-                <mat-icon class="icon-sm">content_copy</mat-icon>
-              </button>
-              <button (click)="closeTask()" title="Close" class="btn-icon btn-sm">
-                <mat-icon class="icon-sm">close</mat-icon>
-              </button>
-            </div>
-          </div>
-
-          <div class="px-6 py-5 space-y-4 overflow-y-auto">
-            @if (canWriteTasks()) {
-              <div>
-                <label for="td_task_title" class="field-label mb-1.5">Title</label>
-                <textarea id="td_task_title" [(ngModel)]="taskDraft.title" rows="2"
-                          class="input-field w-full resize-y font-semibold"></textarea>
-              </div>
-              <div>
-                <label for="td_task_description" class="field-label mb-1.5">Description</label>
-                <textarea id="td_task_description" [(ngModel)]="taskDraft.description" rows="8" placeholder="Add details, acceptance criteria, links…"
-                          class="input-field w-full resize-y"></textarea>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label for="td_task_status" class="field-label mb-1.5">Status</label>
-                  <select id="td_task_status" [(ngModel)]="taskDraft.status" class="input-field w-full">
-                    <option value="Pending">Pending</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Completed">Completed</option>
-                  </select>
-                </div>
-                <div>
-                  <label for="td_task_priority" class="field-label mb-1.5">Priority</label>
-                  <select id="td_task_priority" [(ngModel)]="taskDraft.priority" class="input-field w-full">
-                    <option value="">None</option>
-                    <option value="Urgent">Urgent</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Low">Low</option>
-                  </select>
-                </div>
-                <div>
-                  <span class="field-label mb-1.5">Assignee</span>
-                  <app-user-picker [(value)]="taskDraft.assignedToUserId" />
-                </div>
-                <div>
-                  <label for="td_task_due" class="field-label mb-1.5">Due date</label>
-                  <input id="td_task_due" type="date" [(ngModel)]="taskDraft.dueDate" class="input-field w-full" />
-                </div>
-              </div>
-            } @else {
-              <h3 class="modal-title leading-snug">{{ task.title }}</h3>
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-3">
-                <span class="font-semibold text-ink-2">{{ task.status }}</span>
-                @if (task.priority) {
-                  <span [class]="taskPriorityColor(task.priority)" class="badge">{{ task.priority }}</span>
-                }
-                <span class="inline-flex items-center gap-1.5">
-                  @if (task.assignedToUserId) { <app-user-avatar [userId]="task.assignedToUserId" [size]="18" /> }
-                  {{ userName(task.assignedToUserId) }}
-                </span>
-                @if (task.dueDate) {
-                  <span class="inline-flex items-center gap-1" [class]="isTaskOverdue(task) ? 'text-danger-ink font-semibold' : ''">
-                    <mat-icon class="icon-xs">event</mat-icon>{{ task.dueDate | date:'mediumDate' }}
-                  </span>
-                }
-              </div>
-              <div>
-                <h4 class="eyebrow mb-1">Description</h4>
-                <p class="text-sm text-ink-2 whitespace-pre-wrap wrap-break-word leading-relaxed">{{ task.description || 'No description.' }}</p>
-              </div>
-            }
-          </div>
-
-          <div class="flex justify-end gap-2 px-6 py-4 border-t border-line-soft">
-            @if (canWriteTasks()) {
-              <button (click)="closeTask()" class="btn-secondary">Cancel</button>
-              <button (click)="saveTask(task)" [disabled]="!taskDraft.title.trim() || savingTask()"
-                      class="btn-primary">
-                {{ savingTask() ? 'Saving…' : 'Save' }}
-              </button>
-            } @else {
-              <button (click)="closeTask()" class="btn-secondary">Close</button>
-            }
-          </div>
-        </div>
-      </div>
-    }
-  `
+    </app-dialog>
+  `,
 })
 export class TicketDetailComponent {
   private confirmDialog = inject(ConfirmService);
@@ -478,6 +407,7 @@ export class TicketDetailComponent {
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
   private toast = inject(ToastService);
+  private i18n = inject(TranslationService);
 
   readonly statusOptions: TicketStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
 
@@ -641,8 +571,11 @@ export class TicketDetailComponent {
   async deleteTicket(t: Ticket) {
     if (!this.canDelete()) return;
     const n = this.progress().total;
-    const note = n > 0 ? ` Its ${n} task${n === 1 ? '' : 's'} will stay on the Tasks board, unlinked.` : '';
-    if (await this.confirmDialog.ask({ title: 'Delete ticket?', message: `"${t.title}" will be permanently deleted.${note}`, confirmLabel: 'Delete ticket', danger: true })) {
+    const note = n > 0 ? ' ' + this.i18n.t(n === 1 ? 'nx.atk.d.deleteNoteOne' : 'nx.atk.d.deleteNoteMany', { n }) : '';
+    if (await this.confirmDialog.ask({
+      title: this.i18n.t('nx.atk.d.deleteAsk'), message: this.i18n.t('nx.atk.d.deleteText', { title: t.title }) + note,
+      confirmLabel: this.i18n.t('tickets.deleteTicket'), danger: true,
+    })) {
       this.ticketsService.deleteTicket(t.id);
       this.router.navigate(['/tickets']);
     }
@@ -683,7 +616,10 @@ export class TicketDetailComponent {
 
   async deleteTask(task: Task) {
     if (!this.canDeleteTasks()) return;
-    if (await this.confirmDialog.ask({ title: 'Delete task?', message: `"${task.title}" will be permanently deleted. This cannot be undone.`, confirmLabel: 'Delete task', danger: true })) {
+    if (await this.confirmDialog.ask({
+      title: this.i18n.t('nx.atk.t.deleteAsk'), message: this.i18n.t('nx.atk.t.deleteText', { title: task.title }),
+      confirmLabel: this.i18n.t('nx.atk.t.delete'), danger: true,
+    })) {
       this.tasksService.deleteTask(task.id);
     }
   }
@@ -695,11 +631,19 @@ export class TicketDetailComponent {
     this.openedTaskId.set(task.id);
   }
 
-  @HostListener('document:keydown.escape')
+  /** Escape, the scrim and the close button all arrive here through the dialog's (closed). */
   async closeTask() {
     const task = this.openedTask();
-    if (!task) return;
-    if (this.taskDraftDirty(task) && !(await this.confirmDialog.ask({ title: 'Discard changes?', message: 'Your edits to this task have not been saved.', confirmLabel: 'Discard', cancelLabel: 'Keep editing', danger: true }))) return;
+    if (!task || this.askingDiscard) return;
+    if (this.taskDraftDirty(task)) {
+      this.askingDiscard = true;
+      const discard = await this.confirmDialog.ask({
+        title: this.i18n.t('nx.atk.d.discardAsk'), message: this.i18n.t('nx.atk.d.discardText'),
+        confirmLabel: this.i18n.t('nx.atk.d.discard'), cancelLabel: this.i18n.t('nx.atk.d.keepEditing'), danger: true,
+      });
+      this.askingDiscard = false;
+      if (!discard) return;
+    }
     this.openedTaskId.set(null);
   }
 
@@ -776,7 +720,7 @@ export class TicketDetailComponent {
     this.writeClipboard(md.join('\n').trimEnd() + '\n', html.join(''), () => {
       this.copied.set(true);
       setTimeout(() => this.copied.set(false), 2000);
-      this.toast.show('Ticket copied to clipboard', { type: 'success' });
+      this.toast.show(this.i18n.t('nx.atk.d.copiedToast'), { type: 'success' });
     });
   }
 
@@ -784,7 +728,7 @@ export class TicketDetailComponent {
     const desc = task.description?.trim();
     const md = `**${task.title}**` + (desc ? `\n\n${desc}` : '') + '\n';
     const html = `<p><strong>${esc(task.title)}</strong></p>${paragraphs(desc)}`;
-    this.writeClipboard(md, html, () => this.toast.show('Task copied to clipboard', { type: 'success' }));
+    this.writeClipboard(md, html, () => this.toast.show(this.i18n.t('nx.atk.d.taskCopiedToast'), { type: 'success' }));
   }
 
   private writeClipboard(text: string, html: string, onDone: () => void) {
@@ -793,7 +737,7 @@ export class TicketDetailComponent {
     // is denied (embedded webviews, locked-down browsers, non-HTTPS origins).
     const fallback = () => copyViaEvent(text, html)
       ? onDone()
-      : this.toast.show('Failed to copy to clipboard', { type: 'error' });
+      : this.toast.show(this.i18n.t('nx.atk.d.copyFailed'), { type: 'error' });
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
       const item = new ClipboardItem({
         'text/plain': new Blob([text], { type: 'text/plain' }),
@@ -808,8 +752,8 @@ export class TicketDetailComponent {
   // ---- Display helpers ----
 
   userName(userId?: string): string {
-    if (!userId) return 'Unassigned';
-    return this.state.users().find(u => u.id === userId)?.displayName || 'Unknown';
+    if (!userId) return this.i18n.t('leads.unassigned');
+    return this.state.users().find(u => u.id === userId)?.displayName || this.i18n.t('nx.atk.unknown');
   }
 
   partnerRoute(id: string, type: string): string[] {
@@ -829,51 +773,104 @@ export class TicketDetailComponent {
   }
 
   statusLabel(status: TicketStatus): string {
-    switch (status) {
-      case 'OPEN': return 'Open';
-      case 'IN_PROGRESS': return 'In Progress';
-      case 'RESOLVED': return 'Resolved';
-      case 'CLOSED': return 'Closed';
-    }
-  }
-
-  statusColor(status: TicketStatus): string {
-    switch (status) {
-      case 'OPEN': return 'badge-danger';
-      case 'IN_PROGRESS': return 'badge-warning';
-      case 'RESOLVED': return 'badge-success';
-      case 'CLOSED': return 'text-ink-3 border-line bg-subtle';
-    }
+    return this.i18n.t('nx.e.ticketStatus.' + status);
   }
 
   priorityLabel(priority: TicketPriority): string {
-    switch (priority) {
-      case 'URGENT': return 'Urgent';
-      case 'HIGH': return 'High';
-      case 'MEDIUM': return 'Medium';
-      case 'LOW': return 'Low';
-      default: return priority;
-    }
+    return this.i18n.t('nx.e.ticketPriority.' + priority);
   }
 
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private askingDiscard = false;
+  readonly priorityOptions: TicketPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
+  readonly taskStatusOptions: Task['status'][] = ['Pending', 'In Progress', 'Completed'];
+  readonly taskPriorityOptions: TaskPriority[] = ['Urgent', 'Medium', 'Low'];
+
+  statusColor(status: TicketStatus): string {
+    return { OPEN: 'chip-neg', IN_PROGRESS: 'chip-neutral text-conf-mid', RESOLVED: 'chip-pos', CLOSED: 'chip-neutral' }[status];
+  }
   priorityColor(priority: TicketPriority): string {
-    switch (priority) {
-      case 'URGENT': return 'text-danger-ink';
-      case 'HIGH': return 'text-warning-ink';
-      case 'MEDIUM': return 'text-success-ink';
-      case 'LOW': return 'text-accent-ink';
-      default: return 'text-ink-3';
-    }
+    return { URGENT: 'text-danger', HIGH: 'text-conf-mid', MEDIUM: 'text-conf-high', LOW: 'text-secondary' }[priority] ?? 'text-secondary';
   }
-
   taskPriorityColor(priority: string): string {
     switch (priority) {
-      case 'Urgent': return 'badge-danger';
-      case 'Medium': return 'badge-warning';
-      case 'Low': return 'badge-success';
-      default: return 'text-ink-3 border-line';
+      case 'Urgent': return 'chip-neg';
+      case 'Medium': return 'chip-neutral text-conf-mid';
+      case 'Low': return 'chip-pos';
+      default: return 'chip-neutral';
     }
   }
+  taskStatusLabel(status: string): string {
+    const key = 'nx.e.taskStatus.' + status.replace(/\W/g, '');
+    const label = this.i18n.t(key);
+    return label === key ? status : label;
+  }
+  taskPriorityLabel(priority: string): string { return this.i18n.t('nx.e.taskPriority.' + priority); }
+  /** The three built-in types are translated; a type the organization added shows as it was typed. */
+  typeLabel(type: string): string {
+    const key = 'nx.e.ticketType.' + type.replace(/\W/g, '');
+    const label = this.i18n.t(key);
+    return label === key ? type : label;
+  }
+  /** "Creator · date" (the old created-by badge). */
+  createdLine(t: Ticket): string {
+    const by = t.createdBy ? this.state.users().find(u => u.id === t.createdBy)?.displayName ?? '' : '';
+    const on = t.createdAt ? new Date(t.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+    return [by, on].filter(Boolean).join(' · ');
+  }
+
+  // Voice commands of this page (voice/commands/tickets.commands.ts) act through these.
+  private pick<T>(list: T[], name: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(name(x)) === wanted) ?? list.find(x => normalize(name(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private allow(ok: boolean): void { if (!ok) throw new VoiceError('nx.atk.voice.notAllowed'); }
+  /** The ticket on screen; a command that needs TICKETS_WRITE says so when the user lacks it. */
+  private current(write = true): Ticket {
+    const t = this.ticket();
+    if (!t) throw new VoiceError('nx.atk.voice.noTicket');
+    if (write) this.allow(this.canWrite());
+    return t;
+  }
+  private say(text: unknown, internal: boolean): void {
+    this.current();
+    this.newCommentText = String(text);
+    this.isInternalNote = internal;
+    this.addComment();
+  }
+  private voiceActions = this.destroyRef.onDestroy(inject(VoiceRegistry).provide({
+    'ticket.status': status => { this.current(); this.patch({ status: String(status) as TicketStatus }); },
+    'ticket.priority': priority => { this.current(); this.patch({ priority: String(priority) as TicketPriority }); },
+    'ticket.assign': user => { this.current(); this.patch({ assignedToUserId: this.pick(this.state.users(), u => u.displayName, user).id }); },
+    'ticket.unassign': () => { this.current(); this.patch({ assignedToUserId: undefined }); },
+    'ticket.rename': title => { this.current(); this.draftTitle = String(title); this.saveTitle(); },
+    'ticket.deadline': days => {
+      this.current();
+      const d = new Date();
+      d.setDate(d.getDate() + Number(days));
+      this.patch({ deadline: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` });
+    },
+    'ticket.reply': text => this.say(text, false),
+    'ticket.note': text => this.say(text, true),
+    'ticket.copy': () => this.copyTicket(this.current(false)),
+    'ticket.delete': () => { this.allow(this.canDelete()); return this.deleteTicket(this.current(false)); },
+    'ticket.back': () => { void this.router.navigate(['/tickets']); },
+    'ticket.task.add': title => {
+      this.current(false);
+      this.allow(this.canCreateTasks());
+      this.newTask = { ...this.newTask, title: String(title) };
+      this.addTask();
+    },
+    'ticket.task.open': title => this.openTask(this.pick(this.tasks(), t => t.title, title)),
+    'ticket.task.status': (title, status) => {
+      this.allow(this.canWriteTasks());
+      this.setStatus(this.pick(this.tasks(), t => t.title, title), String(status) as Task['status']);
+    },
+    'ticket.task.unlink': title => { this.allow(this.canWriteTasks()); this.tasksService.relink(this.pick(this.tasks(), t => t.title, title).id, {}); },
+    'ticket.task.delete': title => { this.allow(this.canDeleteTasks()); return this.deleteTask(this.pick(this.tasks(), t => t.title, title)); },
+  }));
 }
 
 function esc(text: string): string {

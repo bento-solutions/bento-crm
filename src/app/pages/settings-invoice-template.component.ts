@@ -1,13 +1,16 @@
 import { DEFAULT_INVOICE_ACCENT } from '../shared/ui/identity-color';
-import { Component, OnInit, effect, inject, signal, untracked } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Component, DestroyRef, OnInit, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
 import { Brand, CrmStateService } from '../services/crm-state.service';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
 import { InvoiceTemplate, PayablesApi } from '../services/domains/payables.service';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 type TextField = Exclude<keyof InvoiceTemplate, 'logoFileId'>;
 
@@ -31,180 +34,172 @@ const LEGAL: { key: TextField; label: string; placeholder?: string }[] = [
 /**
  * Settings → Invoices: what is printed on every invoice PDF. The Moroccan legal identifiers,
  * bank details, logo, colour and footer, with a logo and footer per brand.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-settings-invoice-template',
-  imports: [MatIconModule, TranslatePipe, PageHeaderComponent],
-  styles: [`
-    .logo-box { flex-shrink: 0; width: 160px; height: 64px; display: flex; align-items: center; justify-content: center;
-      border: 1px solid var(--color-border); border-radius: var(--r-control); background: var(--color-subtle); overflow: hidden; }
-    .logo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  `],
+  imports: [TranslatePipe, PageComponent, IconComponent],
   template: `
-    <div class="page max-w-3xl">
-      <app-page-header size="section" [title]="'template.title' | translate" [subtitle]="'template.subtitle' | translate">
-        <button actions type="button" class="btn-secondary" [disabled]="busy()" (click)="preview(null)">
-          <mat-icon class="icon-sm">visibility</mat-icon>{{ 'template.preview' | translate }}
+    <app-page [label]="'template.title' | translate" [figure]="legalFilled() + '/' + legal.length" [trailing]="' ' + ('nx.stb.tpl.heroLegal' | translate)">
+      <div class="mb-2 flex max-w-[860px] flex-wrap items-center justify-between gap-2">
+        <p class="text-[13px] text-secondary">{{ 'template.subtitle' | translate }}</p>
+        <button type="button" class="btn btn-white" [disabled]="busy()" (click)="preview(null)">
+          <app-icon name="visibility" [size]="18" />{{ 'template.preview' | translate }}
         </button>
-      </app-page-header>
+      </div>
 
-      <section class="card">
-        <div class="card-header"><h3 class="card-title">{{ 'template.company' | translate }}</h3></div>
-        <div class="card-body grid gap-4 sm:grid-cols-2">
-          @for (f of company; track f.key) {
-            <label class="field" [class.sm:col-span-2]="f.wide">
-              <span class="field-label">{{ f.label | translate }}</span>
-              <input class="input-field" [disabled]="!canWrite()" [placeholder]="f.placeholder ?? ''"
-                     [value]="value(f.key)" (input)="set(f.key, $any($event.target).value)" />
-            </label>
-          }
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">{{ 'template.legal' | translate }}</h3>
-            <p class="row-hint">{{ 'template.legalHint' | translate }}</p>
-          </div>
-        </div>
-        <div class="card-body grid gap-4 sm:grid-cols-3">
-          @for (f of legal; track f.key) {
-            <label class="field">
-              <span class="field-label">{{ f.label | translate }}</span>
-              <input class="input-field" [disabled]="!canWrite()" [placeholder]="f.placeholder ?? ''"
-                     [attr.aria-invalid]="f.key === 'ice' && !iceValid()"
-                     [value]="value(f.key)" (input)="set(f.key, $any($event.target).value)" />
-              @if (f.key === 'ice' && !iceValid()) {
-                <span class="field-error">{{ 'template.iceInvalid' | translate }}</span>
-              }
-            </label>
-          }
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-header"><h3 class="card-title">{{ 'template.payment' | translate }}</h3></div>
-        <div class="card-body grid gap-4 sm:grid-cols-2">
-          <label class="field">
-            <span class="field-label">{{ 'template.bank' | translate }}</span>
-            <input class="input-field" [disabled]="!canWrite()" placeholder="Attijariwafa bank"
-                   [value]="value('bankName')" (input)="set('bankName', $any($event.target).value)" />
-          </label>
-          <label class="field">
-            <span class="field-label">{{ 'template.rib' | translate }}</span>
-            <input class="input-field num" [disabled]="!canWrite()" placeholder="007 780 0001234567890123 45"
-                   [attr.aria-invalid]="!ribValid()"
-                   [value]="value('rib')" (input)="set('rib', $any($event.target).value)" />
-            @if (!ribValid()) {
-              <span class="field-error">{{ 'template.ribInvalid' | translate }}</span>
+      <div class="grid max-w-[860px] gap-2">
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'template.company' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[640px]:grid-cols-2">
+            @for (f of company; track f.key) {
+              <label class="block" [class]="f.wide ? 'min-[640px]:col-span-2' : ''">
+                <span class="field-label">{{ f.label | translate }}</span>
+                <input #box class="field" [disabled]="!canWrite()" [placeholder]="f.placeholder ?? ''"
+                  [value]="value(f.key)" (input)="set(f.key, box.value)" />
+              </label>
             }
-          </label>
-          <label class="field sm:col-span-2">
-            <span class="field-label">{{ 'template.terms' | translate }}</span>
-            <textarea rows="2" class="input-field" [disabled]="!canWrite()" [placeholder]="'template.termsPlaceholder' | translate"
-                      [value]="value('paymentTermsText')" (input)="set('paymentTermsText', $any($event.target).value)"></textarea>
-          </label>
-        </div>
-      </section>
+          </div>
+        </section>
 
-      <section class="card">
-        <div class="card-header"><h3 class="card-title">{{ 'template.look' | translate }}</h3></div>
-        <div class="card-body space-y-5">
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'template.legal' | translate }}</h2>
+          <p class="card-desc mt-0.5">{{ 'template.legalHint' | translate }}</p>
+          <div class="mt-3 grid gap-3 min-[640px]:grid-cols-3">
+            @for (f of legal; track f.key) {
+              <label class="block">
+                <span class="field-label">{{ f.label | translate }}</span>
+                <input #box class="field num" dir="ltr" [disabled]="!canWrite()" [placeholder]="f.placeholder ?? ''"
+                  [class.border-danger]="f.key === 'ice' && !iceValid()"
+                  [attr.aria-invalid]="f.key === 'ice' && !iceValid()"
+                  [value]="value(f.key)" (input)="set(f.key, box.value)" />
+              </label>
+            }
+          </div>
+          @if (!iceValid()) {
+            <p class="field-error mt-2" role="alert">{{ 'template.iceInvalid' | translate }}</p>
+          }
+        </section>
+
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'template.payment' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[640px]:grid-cols-2">
+            <label class="block">
+              <span class="field-label">{{ 'template.bank' | translate }}</span>
+              <input #bank class="field" [disabled]="!canWrite()" [placeholder]="bankPlaceholder"
+                [value]="value('bankName')" (input)="set('bankName', bank.value)" />
+            </label>
+            <label class="block">
+              <span class="field-label">{{ 'template.rib' | translate }}</span>
+              <input #rib class="field num" dir="ltr" [disabled]="!canWrite()" [placeholder]="ribPlaceholder"
+                [class.border-danger]="!ribValid()" [attr.aria-invalid]="!ribValid()"
+                [value]="value('rib')" (input)="set('rib', rib.value)" />
+            </label>
+            <label class="block min-[640px]:col-span-2">
+              <span class="field-label">{{ 'template.terms' | translate }}</span>
+              <textarea #terms rows="2" class="field" [disabled]="!canWrite()" [placeholder]="'template.termsPlaceholder' | translate"
+                [value]="value('paymentTermsText')" (input)="set('paymentTermsText', terms.value)"></textarea>
+            </label>
+          </div>
+          @if (!ribValid()) {
+            <p class="field-error mt-2" role="alert">{{ 'template.ribInvalid' | translate }}</p>
+          }
+        </section>
+
+        <section class="card grid gap-4 px-5 py-4">
+          <h2 class="card-title">{{ 'template.look' | translate }}</h2>
           <div class="flex flex-wrap items-end gap-6">
-            <div class="field">
+            <div>
               <span class="field-label">{{ 'template.logo' | translate }}</span>
-              <div class="flex flex-wrap items-center gap-3">
-                <div class="logo-box">
-                  @if (template().logoFileId) {
-                    <img [src]="api.logoUrl(template().logoFileId!)" [alt]="'template.logo' | translate" />
+              <div class="flex items-center gap-3">
+                <div class="tile-white grid h-16 w-40 place-items-center overflow-hidden">
+                  @if (template().logoFileId; as logoId) {
+                    <img class="max-h-full max-w-full object-contain" [src]="api.logoUrl(logoId)" [alt]="'template.logo' | translate" />
                   } @else {
-                    <mat-icon class="text-ink-4">image</mat-icon>
+                    <app-icon name="image" class="text-faint" />
                   }
                 </div>
                 @if (canWrite()) {
-                  <div class="flex flex-col items-start gap-1.5">
-                    <label class="btn-secondary btn-sm cursor-pointer">
-                      <mat-icon class="icon-sm">upload</mat-icon>{{ 'template.upload' | translate }}
-                      <input type="file" accept="image/png,image/jpeg" class="hidden" (change)="uploadLogo($event, null)" />
+                  <div class="flex flex-col items-start gap-1">
+                    <label class="btn btn-white btn-sm cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-black">
+                      <app-icon name="upload" [size]="16" />{{ 'template.upload' | translate }}
+                      <input type="file" accept="image/png,image/jpeg" class="sr-only" (change)="uploadLogo($event, null)" />
                     </label>
                     @if (template().logoFileId) {
-                      <button type="button" class="btn-ghost btn-sm" (click)="setLogo(null)">{{ 'template.removeLogo' | translate }}</button>
+                      <button type="button" class="btn btn-ghost btn-sm" (click)="setLogo(null)">{{ 'template.removeLogo' | translate }}</button>
                     }
                   </div>
                 }
               </div>
             </div>
-            <label class="field">
-              <span class="field-label">{{ 'template.accent' | translate }}</span>
-              <span class="flex items-center gap-2">
-                <input type="color" class="color-input" [disabled]="!canWrite()" [value]="template().accentColor || defaultAccent"
-                       (input)="set('accentColor', $any($event.target).value)" />
-                <span class="field-hint">{{ 'template.accentHint' | translate }}</span>
-              </span>
-            </label>
-          </div>
-          <label class="field">
-            <span class="field-label">{{ 'template.footer' | translate }}</span>
-            <textarea rows="2" maxlength="2000" class="input-field" [disabled]="!canWrite()" [placeholder]="'template.footerPlaceholder' | translate"
-                      [value]="value('footerText')" (input)="set('footerText', $any($event.target).value)"></textarea>
-          </label>
-        </div>
-      </section>
-
-      @if (canWrite()) {
-        <div class="form-actions">
-          <button type="button" class="btn-primary" [disabled]="busy() || !iceValid() || !ribValid()" (click)="save()">
-            {{ 'template.save' | translate }}
-          </button>
-        </div>
-      }
-
-      @if (brands().length) {
-        <section class="card">
-          <div class="card-header">
             <div>
-              <h3 class="card-title">{{ 'template.brands' | translate }}</h3>
-              <p class="row-hint">{{ 'template.brandsHint' | translate }}</p>
+              <label class="field-label" for="template-accent">{{ 'template.accent' | translate }}</label>
+              <span class="flex items-center gap-2">
+                <!-- The accent is the organization's own colour (user data), picked with the browser's colour control. -->
+                <input #accent id="template-accent" type="color" class="size-[42px] cursor-pointer rounded-[10px] border-0 bg-transparent p-0" [disabled]="!canWrite()"
+                  [value]="template().accentColor || defaultAccent" (input)="set('accentColor', accent.value)" />
+                <span class="text-[12px] text-secondary">{{ 'template.accentHint' | translate }}</span>
+              </span>
             </div>
           </div>
-          <div>
-            @for (b of brands(); track b.id) {
-              <div class="list-row items-start">
-                <div class="logo-box">
-                  @if (b.invoiceLogoFileId) {
-                    <img [src]="api.logoUrl(b.invoiceLogoFileId)" [alt]="b.name" />
-                  } @else {
-                    <span class="text-xs text-ink-3">{{ 'template.usesDefault' | translate }}</span>
-                  }
-                </div>
-                <div class="list-row__main space-y-2">
-                  <div class="row-title flex items-center gap-2">
-                    <span class="w-3 h-3 rounded-full shrink-0" [style.background]="b.colorHex || 'var(--color-border)'"></span>
-                    {{ b.name }}
-                  </div>
-                  <textarea rows="2" maxlength="2000" class="input-field" [disabled]="!canWrite()" [placeholder]="'template.brandFooter' | translate"
-                            [value]="b.invoiceFooter ?? ''" (input)="patchBrand(b.id, { invoiceFooter: $any($event.target).value })"></textarea>
-                  @if (canWrite()) {
-                    <div class="flex flex-wrap gap-2">
-                      <label class="btn-secondary btn-sm cursor-pointer">
-                        <mat-icon class="icon-sm">upload</mat-icon>{{ 'template.upload' | translate }}
-                        <input type="file" accept="image/png,image/jpeg" class="hidden" (change)="uploadLogo($event, b.id)" />
-                      </label>
-                      @if (b.invoiceLogoFileId) {
-                        <button type="button" class="btn-ghost btn-sm" (click)="patchBrand(b.id, { invoiceLogoFileId: null })">{{ 'template.removeLogo' | translate }}</button>
-                      }
-                      <button type="button" class="btn-ghost btn-sm" (click)="preview(b.id)">{{ 'template.preview' | translate }}</button>
-                      <button type="button" class="btn-primary btn-sm" [disabled]="busy()" (click)="saveBrand(b)">{{ 'template.saveBrand' | translate }}</button>
-                    </div>
-                  }
-                </div>
-              </div>
-            }
-          </div>
+          <label class="block">
+            <span class="field-label">{{ 'template.footer' | translate }}</span>
+            <textarea #footer rows="2" maxlength="2000" class="field" [disabled]="!canWrite()" [placeholder]="'template.footerPlaceholder' | translate"
+              [value]="value('footerText')" (input)="set('footerText', footer.value)"></textarea>
+          </label>
+          @if (canWrite()) {
+            <div class="flex justify-end">
+              <button type="button" class="btn btn-black" [disabled]="busy() || !iceValid() || !ribValid()" (click)="save()">
+                {{ 'template.save' | translate }}
+              </button>
+            </div>
+          }
         </section>
-      }
-    </div>
+
+        @if (brands().length) {
+          <section class="card px-5 py-4">
+            <h2 class="card-title">{{ 'template.brands' | translate }}</h2>
+            <p class="card-desc mt-0.5">{{ 'template.brandsHint' | translate }}</p>
+            <div class="mt-1 divide-y divide-line">
+              @for (b of brands(); track b.id) {
+                <div class="flex flex-wrap items-start gap-4 py-4">
+                  <div class="tile-white grid h-16 w-40 place-items-center overflow-hidden px-2 text-center">
+                    @if (b.invoiceLogoFileId; as logoId) {
+                      <img class="max-h-full max-w-full object-contain" [src]="api.logoUrl(logoId)" [alt]="b.name" />
+                    } @else {
+                      <span class="text-[12px] text-secondary">{{ 'template.usesDefault' | translate }}</span>
+                    }
+                  </div>
+                  <div class="grid min-w-[200px] flex-1 gap-2">
+                    <div class="flex items-center gap-2 text-[13px] font-medium">
+                      <!-- The dot is the brand's own colour (user data); grey when it has none. -->
+                      <span class="inline-block size-2.5 rounded-full bg-faint" [style.background]="b.colorHex || null"></span>
+                      {{ b.name }}
+                    </div>
+                    <textarea #brandFooter rows="2" maxlength="2000" class="field" [disabled]="!canWrite()" [placeholder]="'template.brandFooter' | translate"
+                      [attr.aria-label]="('template.brandFooter' | translate) + ' · ' + b.name"
+                      [value]="b.invoiceFooter ?? ''" (input)="patchBrand(b.id, { invoiceFooter: brandFooter.value })"></textarea>
+                    @if (canWrite()) {
+                      <div class="flex flex-wrap gap-1">
+                        <label class="btn btn-white btn-sm cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-black">
+                          <app-icon name="upload" [size]="16" />{{ 'template.upload' | translate }}
+                          <input type="file" accept="image/png,image/jpeg" class="sr-only" (change)="uploadLogo($event, b.id)" />
+                        </label>
+                        @if (b.invoiceLogoFileId) {
+                          <button type="button" class="btn btn-ghost btn-sm" (click)="patchBrand(b.id, { invoiceLogoFileId: null })">{{ 'template.removeLogo' | translate }}</button>
+                        }
+                        <button type="button" class="btn btn-ghost btn-sm" (click)="preview(b.id)">{{ 'template.preview' | translate }}</button>
+                        <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="saveBrand(b)">{{ 'template.saveBrand' | translate }}</button>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          </section>
+        }
+      </div>
+    </app-page>
   `
 })
 export class SettingsInvoiceTemplateComponent implements OnInit {
@@ -235,7 +230,7 @@ export class SettingsInvoiceTemplateComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.api.template().subscribe({ next: t => this.template.set(t ?? {}), error: e => this.fail(e) });
+    this.api.template().subscribe({ next: t => { this.template.set(t ?? {}); this.loaded.set(true); }, error: e => { this.loaded.set(true); this.fail(e); } });
     this.state.loadBrandsFromApi(true);
   }
 
@@ -349,4 +344,49 @@ export class SettingsInvoiceTemplateComponent implements OnInit {
     const err = e as { detail?: string; message?: string };
     this.toast.show(err?.detail || err?.message || this.i18n.t('template.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** Examples of the expected format, as in bento-crm; not sentences, so not translated. */
+  protected readonly bankPlaceholder = 'Attijariwafa bank';
+  protected readonly ribPlaceholder = '007 780 0001234567890123 45';
+  /** The saved template has arrived (or failed to): a voice command waits for it before changing anything. */
+  private loaded = signal(false);
+
+  /** Hero figure: how many of the legal identifiers an invoice must carry are filled in. */
+  protected legalFilled(): number {
+    return LEGAL.filter(f => this.value(f.key).trim()).length;
+  }
+
+  // Voice commands of this page (voice/commands/settings.commands.ts) act through these.
+  private async ready(): Promise<void> {
+    for (let waited = 0; !this.loaded() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private async brandNamed(spoken: unknown): Promise<Brand> {
+    await this.ready();
+    for (let waited = 0; !this.brands().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const wanted = normalize(String(spoken));
+    const list = this.brands();
+    const hit = list.find(b => normalize(b.name) === wanted) ?? list.find(b => normalize(b.name).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  /** What the Save button refuses, a spoken save refuses too. */
+  private checked(): void {
+    if (!this.iceValid()) throw new VoiceError('template.iceInvalid');
+    if (!this.ribValid()) throw new VoiceError('template.ribInvalid');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'settings.template.save': async () => { await this.ready(); this.checked(); await this.save(); },
+    'settings.template.preview': async () => { await this.ready(); await this.preview(null); },
+    // A field is only filled in: the page is saved with its Save button or the save command.
+    'settings.template.field': async (key, value, digits) => {
+      await this.ready();
+      this.set(key as TextField, digits === true ? String(value).replace(/\s+/g, '') : String(value));
+    },
+    'settings.template.logo.remove': async () => { await this.ready(); this.setLogo(null); },
+    'settings.template.brand.save': async name => this.saveBrand(await this.brandNamed(name)),
+    'settings.template.brand.preview': async name => this.preview((await this.brandNamed(name)).id),
+    'settings.template.brand.footer': async (name, text) => this.patchBrand((await this.brandNamed(name)).id, { invoiceFooter: String(text) }),
+    'settings.template.brand.logo.remove': async name => this.patchBrand((await this.brandNamed(name)).id, { invoiceLogoFileId: null }),
+  }));
 }

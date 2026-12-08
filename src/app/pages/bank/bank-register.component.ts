@@ -1,20 +1,24 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import { ConfirmService } from '../../shared/ui/confirm.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
-import { StatCardComponent } from '../../shared/ui/stat-card.component';
 import { PartnersService } from '../../services/domains/partners.service';
 import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
 import { CashApi, CashKind, CashMovement, CashMovementRequest, CashRegister } from '../../services/domains/cash.service';
 import { isoDay } from '../../services/domains/closing.service';
 import { round2 } from '../../services/domains/vat';
 import { formatMoney, shortDate } from '../../shared/bank.util';
+import { IconComponent } from '../../kit/icon.component';
+import { DialogComponent } from '../../kit/dialog.component';
+import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { PaginatorComponent } from '../../kit/paginator.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoicePeriod } from '../../voice/voice-parser';
 import { LedgerPickerComponent, PickerOption } from '../ledger/ledger-picker.component';
 import { categoryLabel, errorDetail } from './bank-labels';
 
@@ -36,129 +40,110 @@ interface Form {
 /**
  * Cash & Bank → Cash register (caisse, 5161): its balance, the movements read from the ledger
  * lines on the cash account, and "New movement", which posts in the CA journal.
+ * Logic carried over from bento-crm. The balance is the page's headline figure and "New movement" its action.
  */
 @Component({
   selector: 'app-bank-register',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe, EmptyStateComponent, StatCardComponent, LedgerPickerComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, RouterLink, TranslatePipe, IconComponent, DialogComponent, SegmentedComponent, PaginatorComponent, EmptyStateComponent, LedgerPickerComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <div class="min-w-56">
-          <app-stat-card [label]="'cash.balance' | translate" [value]="money(register()?.balance)" icon="point_of_sale" tone="slate"
-                         [hint]="register()?.accountCode ? ('cash.account' | translate: { code: register()?.accountCode ?? '' }) : ''" />
+    <section class="card px-3 pb-4 pt-4">
+      <div class="flex flex-wrap items-end gap-2 px-2 pb-3">
+        <div class="tile-white me-auto min-w-56 px-4 py-2.5">
+          <div class="num text-[20px] font-medium">{{ money(register()?.balance) }}</div>
+          <div class="text-[12px] text-secondary">{{ 'cash.balance' | translate }}@if (register()?.accountCode) { · <span class="num">{{ 'cash.account' | translate: { code: register()?.accountCode ?? '' } }}</span> }</div>
         </div>
-        <label class="block"><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="from()" (ngModelChange)="from.set($event); reload()" /></label>
-        <label class="block"><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="to()" (ngModelChange)="to.set($event); reload()" /></label>
-        @if (canWrite()) {
-          <button class="btn-primary ms-auto" (click)="openNew()"><mat-icon>add</mat-icon>{{ 'cash.new' | translate }}</button>
-        }
+        <label><span class="field-label">{{ 'bank.tx.from' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="from()" (ngModelChange)="from.set($event); reload()" /></label>
+        <label><span class="field-label">{{ 'bank.tx.to' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="to()" (ngModelChange)="to.set($event); reload()" /></label>
       </div>
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th>{{ 'bank.tx.date' | translate }}</th>
-              <th>{{ 'bank.tx.label' | translate }}</th>
-              <th>{{ 'bank.journal.partner' | translate }}</th>
-              <th>{{ 'cash.source' | translate }}</th>
-              <th class="col-num">{{ 'cash.in' | translate }}</th>
-              <th class="col-num">{{ 'cash.out' | translate }}</th>
-              <th class="col-actions"></th>
-            </tr></thead>
-            <tbody>
-              @for (m of movements(); track m.id) {
-                <tr>
-                  <td class="cell-muted whitespace-nowrap">{{ date(m.date) }}</td>
-                  <td class="max-w-80"><div class="cell-title truncate">{{ m.label || '—' }}</div>
-                    @if (m.category) { <div class="cell-sub">{{ category(m.category) }}</div> }</td>
-                  <td class="text-sm text-ink truncate max-w-40">{{ m.partnerName || '—' }}</td>
-                  <td class="text-sm text-ink-2">{{ source(m.sourceType) }}</td>
-                  <td class="col-num num text-success-ink">{{ m.kind === 'IN' ? money(m.amount) : '' }}</td>
-                  <td class="col-num num text-danger-ink">{{ m.kind === 'OUT' ? money(m.amount) : '' }}</td>
-                  <td class="col-actions">
-                    <div class="inline-flex items-center gap-1">
-                      @if (m.entryId) {
-                        <a class="btn-icon btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: m.entryId }"
-                           [attr.title]="'ledger.viewEntry' | translate" [attr.aria-label]="'ledger.viewEntry' | translate"><mat-icon class="icon-sm">menu_book</mat-icon></a>
-                      }
-                      @if (canWrite() && m.sourceType === 'CASH') {
-                        <button class="btn-icon btn-sm btn-danger-hover" [disabled]="busy()" (click)="remove(m)" [attr.aria-label]="'cash.delete' | translate"><mat-icon class="icon-sm">delete</mat-icon></button>
-                      }
-                    </div>
-                  </td>
-                </tr>
-              } @empty {
-                <tr><td colspan="7" class="row-empty">
-                  <app-empty-state icon="point_of_sale" [title]="'cash.emptyTitle' | translate" [text]="'cash.emptyText' | translate" />
-                </td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
-        @if (totalPages() > 1) {
-          <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
-            <span class="text-xs text-ink-3 me-auto">{{ 'bank.tx.count' | translate: { n: total() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() === 0" (click)="goPage(page() - 1)" [attr.aria-label]="'drive.previous' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_left</mat-icon></button>
-            <span class="text-xs text-ink-2 num">{{ 'drive.pageOf' | translate: { page: page() + 1, pages: totalPages() } }}</span>
-            <button class="btn-icon btn-sm" [disabled]="page() + 1 >= totalPages()" (click)="goPage(page() + 1)" [attr.aria-label]="'drive.next' | translate"><mat-icon class="icon-sm rtl:rotate-180">chevron_right</mat-icon></button>
-          </div>
-        }
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            <th>{{ 'bank.tx.date' | translate }}</th>
+            <th>{{ 'bank.tx.label' | translate }}</th>
+            <th>{{ 'bank.journal.partner' | translate }}</th>
+            <th>{{ 'cash.source' | translate }}</th>
+            <th class="text-end">{{ 'cash.in' | translate }}</th>
+            <th class="text-end">{{ 'cash.out' | translate }}</th>
+            <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+          </tr></thead>
+          <tbody>
+            @for (m of movements(); track m.id) {
+              <tr>
+                <td class="t-muted num whitespace-nowrap">{{ date(m.date) }}</td>
+                <td class="max-w-48 min-[640px]:max-w-80"><div class="truncate font-medium">{{ m.label || '—' }}</div>
+                  @if (m.category) { <div class="truncate text-[12px] text-secondary">{{ category(m.category) }}</div> }</td>
+                <td class="hidden max-w-40 truncate min-[768px]:table-cell">{{ m.partnerName || '—' }}</td>
+                <td class="t-muted">{{ source(m.sourceType) }}</td>
+                <td class="t-num whitespace-nowrap text-conf-high">{{ m.kind === 'IN' ? money(m.amount) : '' }}</td>
+                <td class="t-num whitespace-nowrap text-danger">{{ m.kind === 'OUT' ? money(m.amount) : '' }}</td>
+                <td class="text-end">
+                  <div class="inline-flex items-center gap-1">
+                    @if (m.entryId) {
+                      <a class="btn btn-white btn-icon btn-sm w-8" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: m.entryId }"
+                         [attr.title]="'ledger.viewEntry' | translate" [attr.aria-label]="'ledger.viewEntry' | translate"><app-icon name="menu_book" [size]="16" /></a>
+                    }
+                    @if (canWrite() && m.sourceType === 'CASH') {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" [disabled]="busy()" (click)="remove(m)" [attr.title]="'cash.delete' | translate" [attr.aria-label]="'cash.delete' | translate"><app-icon name="delete" [size]="16" /></button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7"><app-empty-state icon="point_of_sale" [title]="'cash.emptyTitle' | translate" [text]="'cash.emptyText' | translate" /></td></tr>
+            }
+          </tbody>
+        </table>
       </div>
-    </div>
+      @if (totalPages() > 1) {
+        <app-paginator [total]="total()" [size]="pageSize" [page]="page()" (pageChange)="goPage($event)" />
+      }
+    </section>
 
-    @if (form(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="cash-new-title">
-          <div class="modal-header">
-            <h3 id="cash-new-title" class="modal-title">{{ 'cash.newTitle' | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="form.set(null)" [attr.aria-label]="'assets.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-          <fieldset class="space-y-3" [disabled]="busy()">
-            <div class="segmented" role="group" [attr.aria-label]="'cash.kind' | translate">
-              @for (k of kinds; track k) {
-                <button type="button" class="segmented__item" [class.is-active]="f.kind === k" [attr.aria-pressed]="f.kind === k" (click)="patch({ kind: k })">
-                  {{ ('cash.kindName.' + k) | translate }}</button>
-              }
-            </div>
+    <app-dialog [open]="!!form()" [title]="'cash.newTitle' | translate" [width]="560" [closeLabel]="'assets.cancel' | translate" (closed)="form.set(null)">
+      @if (form(); as f) {
+        <div class="card p-4">
+          <fieldset class="m-0 grid min-w-0 gap-3 border-0 p-0" [disabled]="busy()">
+            <app-segmented [options]="kindOptions()" [value]="f.kind" (valueChange)="pickKind($event)" [attr.aria-label]="'cash.kind' | translate" />
             <div class="grid grid-cols-2 gap-3">
-              <label class="block"><span class="field-label">{{ 'bank.tx.date' | translate }} *</span>
-                <input type="date" class="input-field" [ngModel]="f.date" (ngModelChange)="patch({ date: $event })" /></label>
-              <label class="block"><span class="field-label">{{ 'bank.tx.amount' | translate }} *</span>
-                <input type="number" min="0" step="0.01" class="input-field" [ngModel]="f.amount" (ngModelChange)="patch({ amount: +$event || 0 })" /></label>
+              <label class="min-w-0"><span class="field-label">{{ 'bank.tx.date' | translate }} *</span>
+                <input type="date" class="field num" [ngModel]="f.date" (ngModelChange)="patch({ date: $event })" /></label>
+              <label class="min-w-0"><span class="field-label">{{ 'bank.tx.amount' | translate }} *</span>
+                <input type="number" min="0" step="0.01" class="field num" [ngModel]="f.amount" (ngModelChange)="patch({ amount: +$event || 0 })" /></label>
             </div>
-            <label class="block"><span class="field-label">{{ 'bank.tx.label' | translate }} *</span>
-              <input class="input-field" maxlength="255" [ngModel]="f.label" (ngModelChange)="patch({ label: $event })" /></label>
-            <div class="grid grid-cols-2 gap-3">
-              <label class="block"><span class="field-label">{{ 'cash.category' | translate }}</span>
-                <select class="input-field" [ngModel]="f.category" (ngModelChange)="patch({ category: $event })">
+            <label><span class="field-label">{{ 'bank.tx.label' | translate }} *</span>
+              <input class="field" maxlength="255" [ngModel]="f.label" (ngModelChange)="patch({ label: $event })" /></label>
+            <div class="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
+              <label class="min-w-0"><span class="field-label">{{ 'cash.category' | translate }}</span>
+                <select class="field" [ngModel]="f.category" (ngModelChange)="patch({ category: $event })">
                   <option value="">—</option>
                   @for (c of categories; track c) { <option [value]="c">{{ category(c) }}</option> }
                 </select></label>
-              <div><span class="field-label">{{ 'bank.journal.partner' | translate }}</span>
+              <div class="min-w-0"><span class="field-label">{{ 'bank.journal.partner' | translate }}</span>
                 <app-ledger-picker [items]="partnerOptions()" [value]="f.partnerId" (valueChange)="patch({ partnerId: $event })"
                                    [allowClear]="true" [placeholder]="'bank.tx.pickPartner' | translate" [ariaLabel]="'bank.journal.partner' | translate" /></div>
             </div>
             @if (f.category === 'TRANSFER' || f.category === 'CASH') {
-              <p class="text-xs text-ink-3">{{ ('cash.categoryHint.' + f.category) | translate }}</p>
+              <p class="text-[12px] text-secondary">{{ ('cash.categoryHint.' + f.category) | translate }}</p>
             }
             @if (groups.costCenters().length) {
-              <label class="block"><span class="field-label">{{ 'assets.costCenter' | translate }}</span>
-                <select class="input-field" [ngModel]="f.costCenterId" (ngModelChange)="patch({ costCenterId: $event })">
+              <label><span class="field-label">{{ 'assets.costCenter' | translate }}</span>
+                <select class="field" [ngModel]="f.costCenterId" (ngModelChange)="patch({ costCenterId: $event })">
                   <option value="">—</option>
                   @for (c of groups.costCenters(); track c.id) { <option [value]="c.id">{{ c.code }} · {{ c.name }}</option> }
                 </select></label>
             }
           </fieldset>
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="form.set(null)">{{ 'assets.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !valid()" (click)="save()">{{ 'cash.save' | translate }}</button>
-          </div>
         </div>
-      </div>
-    }
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'assets.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !valid()" (click)="save()">{{ 'cash.save' | translate }}</button>
+        </div>
+      }
+    </app-dialog>
   `,
 })
 export class BankRegisterComponent implements OnInit {
@@ -272,4 +257,22 @@ export class BankRegisterComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('cash.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  readonly pageSize = PAGE_SIZE;
+  kindOptions = computed<SegOption[]>(() => this.kinds.map(k => ({ value: k, label: this.i18n.t('cash.kindName.' + k) })));
+  pickKind(value: string): void { this.patch({ kind: value === 'IN' ? 'IN' : 'OUT' }); }
+
+  // Voice commands of this tab (voice/commands/bank.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'bank.register.new': (kind, amount, label) => {
+      this.openNew();
+      this.patch({
+        ...(kind === 'IN' || kind === 'OUT' ? { kind } : {}),
+        ...(typeof amount === 'number' && amount > 0 ? { amount } : {}),
+        ...(label ? { label: String(label) } : {}),
+      });
+    },
+    'bank.register.period': when => { const p = when as VoicePeriod; this.from.set(isoDay(p.from)); this.to.set(isoDay(p.to)); this.reload(); },
+  }));
 }

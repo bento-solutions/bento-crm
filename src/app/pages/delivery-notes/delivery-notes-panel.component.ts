@@ -1,5 +1,4 @@
 import { Component, effect, inject, input, signal, untracked } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
@@ -9,41 +8,43 @@ import { shortDate } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
 import { DeliveryNoteDialogComponent } from './delivery-note-dialog.component';
 import { deliveryNoteBadge } from './delivery-note-labels';
+import { IconComponent } from '../../kit/icon.component';
 
 /**
  * The delivery slips of a deal (GET /delivery-notes?dealId=), and "Create delivery slip"
- * (POST /deals/{id}/delivery-note, a DRAFT from the deal's order lines).
+ * (POST /deals/{id}/delivery-note, a DRAFT from the deal's order lines). Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-delivery-notes-panel',
-  imports: [MatIconModule, TranslatePipe, DeliveryNoteDialogComponent],
-  template: `
-    @if (canRead()) {
-      <section class="space-y-2">
+  imports: [TranslatePipe, DeliveryNoteDialogComponent, IconComponent],
+  host: { class: 'contents' },
+  template: `@if (canRead()) {
+      <section class="card px-5 py-4">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-sm font-semibold text-ink">{{ 'deliveryNotes.title' | translate }}</h3>
+          <h3 class="card-title">{{ 'deliveryNotes.title' | translate }}</h3>
           @if (canWrite()) {
-            <button class="btn-secondary btn-sm ms-auto" [disabled]="busy()" (click)="create()"><mat-icon>local_shipping</mat-icon>{{ 'deliveryNotes.create' | translate }}</button>
+            <button type="button" class="btn btn-white btn-sm ms-auto" [disabled]="busy()" (click)="create()"><app-icon name="local_shipping" [size]="16" />{{ 'deliveryNotes.create' | translate }}</button>
           }
         </div>
-        @for (n of notes(); track n.id) {
-          <button type="button" class="w-full text-start flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 hover:bg-subtle" (click)="open.set(n)">
-            <div class="min-w-0">
-              <div class="text-sm text-ink truncate">{{ n.number || ('deliveryNotes.draftNumber' | translate) }}</div>
-              <div class="text-meta text-ink-3">{{ date(n.deliveredAt || n.date) }} · {{ 'deliveryNotes.nLines' | translate: { n: n.lines?.length || 0 } }}</div>
-            </div>
-            <span class="badge shrink-0" [class]="badge(n.status)">{{ ('deliveryNotes.status.' + n.status) | translate }}</span>
-          </button>
-        } @empty {
-          <p class="text-xs text-ink-3">{{ 'deliveryNotes.none' | translate }}</p>
-        }
+        <div class="mt-2 grid gap-1">
+          @for (n of notes(); track n.id) {
+            <button type="button" class="tile-white flex w-full items-center justify-between gap-2 border-0 px-3 py-2 text-start" (click)="open.set(n)">
+              <span class="block min-w-0">
+                <span class="block truncate text-[13px] font-medium">{{ n.number || ('deliveryNotes.draftNumber' | translate) }}</span>
+                <span class="num block text-[11px] text-secondary">{{ date(n.deliveredAt || n.date) }} · {{ 'deliveryNotes.nLines' | translate: { n: n.lines?.length || 0 } }}</span>
+              </span>
+              <span class="chip shrink-0" [class]="badge(n.status)">{{ ('deliveryNotes.status.' + n.status) | translate }}</span>
+            </button>
+          } @empty {
+            <p class="text-[12px] text-secondary">{{ 'deliveryNotes.none' | translate }}</p>
+          }
+        </div>
       </section>
 
       @if (open(); as n) {
         <app-delivery-note-dialog [initial]="n" (changed)="load(dealId())" (closed)="open.set(null)" />
       }
-    }
-  `,
+    }`,
 })
 export class DeliveryNotesPanelComponent {
   private api = inject(DeliveryNotesApi);

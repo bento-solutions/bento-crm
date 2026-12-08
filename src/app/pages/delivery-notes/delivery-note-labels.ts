@@ -1,11 +1,12 @@
 import type { DeliveryNoteStatus } from '../../services/domains/delivery-notes.service';
 
+/** The status chip's tone, used as `<span class="chip" [class]="deliveryNoteBadge(n.status)">` (same cases as bento-crm's badge). */
 export function deliveryNoteBadge(s: DeliveryNoteStatus | string | null | undefined): string {
   switch (s) {
-    case 'DELIVERED': return 'badge-info';
-    case 'INVOICED': return 'badge-success';
-    case 'CANCELLED': return 'badge-neutral';
-    default: return 'badge-warning';
+    case 'DELIVERED': return 'chip-axis';
+    case 'INVOICED': return 'chip-pos';
+    case 'CANCELLED': return 'chip-neutral';
+    default: return 'chip-neutral text-conf-mid';
   }
 }
 

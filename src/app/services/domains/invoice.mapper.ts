@@ -31,6 +31,10 @@ export interface InvoiceResponse {
   vatNumber?: string;
   lines?: Invoice['lines'];
   scheduledPaymentDate?: string | null;
+  fixedCharge?: boolean | null;
+  fixedFrequency?: string | null;
+  fixedUntil?: string | null;
+  fixedCategory?: string | null;
   amountPaid?: number | string | null;
   kind?: string | null;
   sourceProposalId?: string | null;
@@ -106,6 +110,10 @@ export function invoiceFromApi(dto: InvoiceResponse): Invoice {
     tax: dto.tax !== undefined && dto.tax !== null ? Number(dto.tax) : undefined,
     sentAt: dto.sentAt ?? undefined,
     scheduledPaymentDate: dto.scheduledPaymentDate ?? undefined,
+    fixedCharge: !!dto.fixedCharge,
+    fixedFrequency: (dto.fixedFrequency as Invoice['fixedFrequency']) ?? undefined,
+    fixedUntil: dto.fixedUntil ?? undefined,
+    fixedCategory: dto.fixedCategory ?? undefined,
     customerAccount: dto.customerAccount ?? undefined,
     customerName: dto.customerName ?? undefined,
     deliveryAddress: dto.deliveryAddress ?? undefined,

@@ -1,6 +1,5 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { Router, RouterLink } from '@angular/router';
 import { Observable, catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { TranslatePipe } from '../../pipes/translate.pipe';
@@ -12,11 +11,15 @@ import { BankApi } from '../../services/domains/bank.service';
 import { LedgerApi } from '../../services/domains/ledger.service';
 import { AssetsApi } from '../../services/domains/assets.service';
 import {
-  ClosingApi, FiscalYear, LedgerSettings, StockChange, VatPeriod, VatRegime, lastMonthEnd, vatPeriodOf,
+  ClosingApi, FiscalYear, LedgerSettings, StockChange, VatPeriod, VatRegime, isoDay, lastMonthEnd, vatPeriodOf,
 } from '../../services/domains/closing.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { errorDetail } from './ledger-labels';
 import { LedgerExportDialogComponent } from './ledger-export-dialog.component';
+import { IconComponent } from '../../kit/icon.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import type { VoicePeriod } from '../../voice/voice-parser';
 
 /** done: the step is posted for the date; todo: it is not; na: nothing to do; unknown: it could not be read; none: no status (the export). */
 type ItemStatus = 'done' | 'todo' | 'na' | 'unknown' | 'none';
@@ -38,170 +41,162 @@ const ITEM_ICONS: Record<ItemKey, string> = {
  * General Ledger → Closing: the ledger settings (lock date, VAT regime and period), a checklist of
  * the optional closing steps for a chosen date (each with its own button), the stock change of the
  * periodic method, and year-end close and reopen.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ledger-closing',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe, LedgerExportDialogComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, RouterLink, TranslatePipe, IconComponent, LedgerExportDialogComponent],
   template: `
-    <div class="space-y-6">
-      <!-- Settings -->
-      <section class="card">
-        <div class="card-header"><div>
-          <h3 class="card-title">{{ 'ledger.closing.settings' | translate }}</h3>
-          <p class="text-xs text-ink-3">{{ 'ledger.closing.settingsHint' | translate }}</p>
-        </div></div>
-        <div class="card-body">
-          <fieldset class="grid gap-4 sm:grid-cols-4 items-end" [disabled]="!canClose() || busy()">
-            <label class="block"><span class="field-label">{{ 'ledger.closing.lockDate' | translate }}</span>
-              <input type="date" class="input-field" [ngModel]="lockDate()" (ngModelChange)="lockDate.set($event)" /></label>
-            <label class="block"><span class="field-label">{{ 'ledger.closing.vatRegime' | translate }}</span>
-              <select class="input-field" [ngModel]="vatRegime()" (ngModelChange)="vatRegime.set($event)">
-                @for (r of regimes; track r) { <option [value]="r">{{ ('ledger.closing.regime.' + r) | translate }}</option> }
-              </select></label>
-            <label class="block"><span class="field-label">{{ 'ledger.closing.vatPeriod' | translate }}</span>
-              <select class="input-field" [ngModel]="vatPeriod()" (ngModelChange)="vatPeriod.set($event)">
-                @for (p of periods; track p) { <option [value]="p">{{ ('ledger.closing.period.' + p) | translate }}</option> }
-              </select></label>
-            @if (canClose()) {
-              <div class="flex gap-2">
-                <button class="btn-primary" [disabled]="busy() || !settingsDirty()" (click)="saveSettings()">{{ 'ledger.closing.save' | translate }}</button>
-                @if (settings()?.lockDate) {
-                  <button class="btn-ghost" [disabled]="busy()" (click)="lockDate.set(''); saveSettings()">{{ 'ledger.closing.unlock' | translate }}</button>
-                }
-              </div>
+    <!-- Settings -->
+    <section class="card px-5 py-4">
+      <h3 class="card-title">{{ 'ledger.closing.settings' | translate }}</h3>
+      <p class="card-desc">{{ 'ledger.closing.settingsHint' | translate }}</p>
+      <fieldset class="m-0 mt-3 grid min-w-0 grid-cols-1 items-end gap-3 border-0 p-0 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4" [disabled]="!canClose() || busy()">
+        <label class="block"><span class="field-label">{{ 'ledger.closing.lockDate' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="lockDate()" (ngModelChange)="lockDate.set($event)" /></label>
+        <label class="block"><span class="field-label">{{ 'ledger.closing.vatRegime' | translate }}</span>
+          <select class="field" [ngModel]="vatRegime()" (ngModelChange)="vatRegime.set($event)">
+            @for (r of regimes; track r) { <option [value]="r">{{ ('ledger.closing.regime.' + r) | translate }}</option> }
+          </select></label>
+        <label class="block"><span class="field-label">{{ 'ledger.closing.vatPeriod' | translate }}</span>
+          <select class="field" [ngModel]="vatPeriod()" (ngModelChange)="vatPeriod.set($event)">
+            @for (p of periods; track p) { <option [value]="p">{{ ('ledger.closing.period.' + p) | translate }}</option> }
+          </select></label>
+        @if (canClose()) {
+          <div class="flex gap-1">
+            <button type="button" class="btn btn-black" [disabled]="busy() || !settingsDirty()" (click)="saveSettings()">{{ 'ledger.closing.save' | translate }}</button>
+            @if (settings()?.lockDate) {
+              <button type="button" class="btn btn-ghost" [disabled]="busy()" (click)="lockDate.set(''); saveSettings()">{{ 'ledger.closing.unlock' | translate }}</button>
             }
-          </fieldset>
-          <p class="text-xs text-ink-3 mt-3">
-            @if (settings()?.lockDate) { {{ 'ledger.closing.lockedUntil' | translate: { date: date(settings()?.lockDate) } }} }
-            @else { {{ 'ledger.closing.noLock' | translate }} }
-          </p>
-        </div>
-      </section>
-
-      <!-- Checklist -->
-      <section class="card">
-        <div class="card-header flex flex-wrap items-end gap-3">
-          <div class="me-auto">
-            <h3 class="card-title">{{ 'ledger.closing.checklist' | translate }}</h3>
-            <p class="text-xs text-ink-3">{{ 'ledger.closing.checklistHint' | translate }}</p>
           </div>
-          <label class="block"><span class="field-label">{{ 'ledger.closing.date' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="checkDate()" (ngModelChange)="setDate($event)" /></label>
-        </div>
-        <ul class="divide-y divide-line">
-          @for (it of items(); track it.key) {
-            <li class="flex flex-wrap items-center gap-3 px-5 py-3">
-              <mat-icon class="text-ink-3">{{ it.icon }}</mat-icon>
-              <div class="min-w-0 flex-1">
-                <div class="text-sm font-medium text-ink">{{ ('ledger.closing.item.' + it.key) | translate }}</div>
-                <div class="text-xs text-ink-3">{{ ('ledger.closing.itemHint.' + it.key) | translate }}@if (it.detail) { · {{ it.detail }} }</div>
-              </div>
-              @if (it.status !== 'none') {
-                <span class="badge" [class.badge-success]="it.status === 'done'" [class.badge-warning]="it.status === 'todo'"
-                      [class.badge-neutral]="it.status === 'na' || it.status === 'unknown'">{{ ('ledger.closing.status.' + it.status) | translate }}</span>
-              }
-              @switch (it.key) {
-                @case ('bank') {
-                  <a class="btn-secondary btn-sm" routerLink="/bank" [queryParams]="{ tab: 'journal' }">{{ 'ledger.closing.openBankJournal' | translate }}</a>
-                }
-                @case ('depreciation') {
-                  @if (canWrite()) {
-                    <button class="btn-secondary btn-sm" [disabled]="busy()" (click)="runDepreciation()">{{ 'ledger.closing.runDepreciation' | translate }}</button>
-                  }
-                }
-                @case ('stock') {
-                  @if (canClose() && !stock()?.entryId) {
-                    <button class="btn-secondary btn-sm" [disabled]="busy() || !stock()" (click)="postStock()">{{ 'ledger.closing.postStock' | translate }}</button>
-                  }
-                }
-                @case ('cutoff') {
-                  <button class="btn-secondary btn-sm" (click)="openTab('cutoff')">{{ 'ledger.closing.openCutoff' | translate }}</button>
-                }
-                @case ('vat') {
-                  <button class="btn-secondary btn-sm" (click)="openTab('vat')">{{ 'ledger.closing.openVat' | translate }}</button>
-                }
-                @case ('export') {
-                  <button class="btn-secondary btn-sm" (click)="exportOpen.set(true)">{{ 'ledger.export.button' | translate }}</button>
-                }
-              }
-            </li>
-          }
-        </ul>
-      </section>
+        }
+      </fieldset>
+      <p class="mt-3 flex items-center gap-1.5 text-[12px] text-secondary">
+        <app-icon [name]="settings()?.lockDate ? 'lock' : 'lock_open'" [size]="14" />
+        @if (settings()?.lockDate) { {{ 'ledger.closing.lockedUntil' | translate: { date: date(settings()?.lockDate) } }} }
+        @else { {{ 'ledger.closing.noLock' | translate }} }
+      </p>
+    </section>
 
-      <!-- Stock change -->
-      <section class="card">
-        <div class="card-header"><div>
-          <h3 class="card-title">{{ 'ledger.closing.stockTitle' | translate }}</h3>
-          <p class="text-xs text-ink-3">{{ 'ledger.closing.stockHint' | translate: { date: date(checkDate()) } }}</p>
-        </div></div>
-        <div class="card-body">
-          @if (stock(); as s) {
-            <div class="grid gap-4 sm:grid-cols-4 items-end text-sm">
-              <div><div class="text-ink-3 text-xs">{{ 'ledger.closing.stockOpening' | translate }}</div><div class="text-lg num text-ink">{{ money(s.opening) }}</div></div>
-              <div><div class="text-ink-3 text-xs">{{ 'ledger.closing.stockClosing' | translate }}</div><div class="text-lg num text-ink">{{ money(s.closing) }}</div></div>
-              <div><div class="text-ink-3 text-xs">{{ 'ledger.closing.stockChange' | translate }}</div>
-                <div class="text-lg num" [class.text-success-ink]="s.change > 0" [class.text-danger-ink]="s.change < 0">{{ money(s.change) }}</div>
-                <div class="text-xs text-ink-3">{{ (s.change >= 0 ? 'ledger.closing.stockIncrease' : 'ledger.closing.stockDecrease') | translate }}</div></div>
-              <div class="flex flex-wrap gap-2 justify-end">
-                @if (s.entryId) {
-                  <a class="btn-ghost btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: s.entryId }"><mat-icon>menu_book</mat-icon>{{ 'ledger.viewEntry' | translate }}</a>
-                  @if (canClose()) {
-                    <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="deleteStock()"><mat-icon>undo</mat-icon>{{ 'ledger.closing.cancelPosting' | translate }}</button>
-                  }
-                } @else if (canClose()) {
-                  <button class="btn-primary btn-sm" [disabled]="busy()" (click)="postStock()">{{ 'ledger.closing.postStock' | translate }}</button>
-                }
-              </div>
+    <!-- Checklist -->
+    <section class="card px-3 pb-3 pt-4">
+      <div class="flex flex-wrap items-end gap-3 px-2 pb-3">
+        <div class="me-auto min-w-0">
+          <h3 class="card-title">{{ 'ledger.closing.checklist' | translate }}</h3>
+          <p class="card-desc">{{ 'ledger.closing.checklistHint' | translate }}</p>
+        </div>
+        <label class="w-full min-w-0 min-[640px]:w-48"><span class="field-label">{{ 'ledger.closing.date' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="checkDate()" (ngModelChange)="setDate($event)" /></label>
+      </div>
+      <ul class="m-0 list-none p-0">
+        @for (it of items(); track it.key) {
+          <li class="arow flex-wrap items-center">
+            <span class="arow-icon bg-white"><app-icon [name]="it.icon" [size]="18" /></span>
+            <div class="min-w-0 flex-1">
+              <div class="arow-title">{{ ('ledger.closing.item.' + it.key) | translate }}</div>
+              <div class="arow-sub">{{ ('ledger.closing.itemHint.' + it.key) | translate }}@if (it.detail) { · <span class="num">{{ it.detail }}</span> }</div>
             </div>
-          } @else {
-            <p class="text-sm text-ink-3">{{ 'ledger.closing.stockUnavailable' | translate }}</p>
-          }
-        </div>
-      </section>
-
-      <!-- Year-end -->
-      <section class="table-card">
-        <div class="px-5 py-3 border-b border-line">
-          <h3 class="card-title">{{ 'ledger.closing.yearEnd' | translate }}</h3>
-          <p class="text-xs text-ink-3">{{ 'ledger.closing.yearEndHint' | translate }}</p>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th>{{ 'ledger.closing.year' | translate }}</th>
-              <th>{{ 'ledger.closing.yearStatus' | translate }}</th>
-              <th>{{ 'ledger.closing.closedAt' | translate }}</th>
-              <th>{{ 'ledger.closing.entries' | translate }}</th>
-              <th class="col-actions"></th>
-            </tr></thead>
-            <tbody>
-              @for (y of years(); track y.year) {
-                <tr>
-                  <td class="num cell-title">{{ y.year }}</td>
-                  <td><span class="badge" [class.badge-success]="y.status === 'CLOSED'" [class.badge-neutral]="y.status !== 'CLOSED'">{{ ('ledger.closing.yearStatusName.' + y.status) | translate }}</span></td>
-                  <td class="cell-muted">{{ date(y.closedAt) }}</td>
-                  <td class="text-sm">
-                    @if (y.resultEntryId) { <a class="text-accent-ink hover:underline me-3" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: y.resultEntryId }">{{ 'ledger.closing.resultEntry' | translate }}</a> }
-                    @if (y.openingEntryId) { <a class="text-accent-ink hover:underline" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: y.openingEntryId }">{{ 'ledger.closing.openingEntry' | translate }}</a> }
-                    @if (!y.resultEntryId && !y.openingEntryId) { <span class="cell-muted">—</span> }
-                  </td>
-                  <td class="col-actions">
-                    @if (canClose()) {
-                      @if (y.status === 'CLOSED') {
-                        <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="reopenYear(y)"><mat-icon>lock_open</mat-icon>{{ 'ledger.closing.reopen' | translate }}</button>
-                      } @else {
-                        <button class="btn-secondary btn-sm" [disabled]="busy()" (click)="closeYear(y)"><mat-icon>lock</mat-icon>{{ 'ledger.closing.close' | translate }}</button>
-                      }
-                    }
-                  </td>
-                </tr>
+            @if (it.status !== 'none') {
+              <span class="chip" [class]="statusChip(it.status)">{{ ('ledger.closing.status.' + it.status) | translate }}</span>
+            }
+            @switch (it.key) {
+              @case ('bank') {
+                <a class="btn btn-white btn-sm" routerLink="/bank" [queryParams]="{ tab: 'journal' }">{{ 'ledger.closing.openBankJournal' | translate }}</a>
               }
-            </tbody>
-          </table>
+              @case ('depreciation') {
+                @if (canWrite()) {
+                  <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="runDepreciation()">{{ 'ledger.closing.runDepreciation' | translate }}</button>
+                }
+              }
+              @case ('stock') {
+                @if (canClose() && !stock()?.entryId) {
+                  <button type="button" class="btn btn-white btn-sm" [disabled]="busy() || !stock()" (click)="postStock()">{{ 'ledger.closing.postStock' | translate }}</button>
+                }
+              }
+              @case ('cutoff') {
+                <button type="button" class="btn btn-white btn-sm" (click)="openTab('cutoff')">{{ 'ledger.closing.openCutoff' | translate }}</button>
+              }
+              @case ('vat') {
+                <button type="button" class="btn btn-white btn-sm" (click)="openTab('vat')">{{ 'ledger.closing.openVat' | translate }}</button>
+              }
+              @case ('export') {
+                <button type="button" class="btn btn-white btn-sm" (click)="exportOpen.set(true)">{{ 'ledger.export.button' | translate }}</button>
+              }
+            }
+          </li>
+        }
+      </ul>
+    </section>
+
+    <!-- Stock change -->
+    <section class="card px-5 py-4">
+      <h3 class="card-title">{{ 'ledger.closing.stockTitle' | translate }}</h3>
+      <p class="card-desc">{{ 'ledger.closing.stockHint' | translate: { date: date(checkDate()) } }}</p>
+      @if (stock(); as s) {
+        <div class="mt-3 grid grid-cols-1 items-end gap-3 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4">
+          <div><div class="text-[12px] text-secondary">{{ 'ledger.closing.stockOpening' | translate }}</div><div class="num text-[20px] font-semibold">{{ money(s.opening) }}</div></div>
+          <div><div class="text-[12px] text-secondary">{{ 'ledger.closing.stockClosing' | translate }}</div><div class="num text-[20px] font-semibold">{{ money(s.closing) }}</div></div>
+          <div><div class="text-[12px] text-secondary">{{ 'ledger.closing.stockChange' | translate }}</div>
+            <div class="num text-[20px] font-semibold" [class]="s.change > 0 ? 'text-conf-high' : s.change < 0 ? 'text-danger' : ''">{{ money(s.change) }}</div>
+            <div class="text-[12px] text-secondary">{{ (s.change >= 0 ? 'ledger.closing.stockIncrease' : 'ledger.closing.stockDecrease') | translate }}</div></div>
+          <div class="flex flex-wrap justify-end gap-1">
+            @if (s.entryId) {
+              <a class="btn btn-ghost btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: s.entryId }"><app-icon name="menu_book" [size]="16" />{{ 'ledger.viewEntry' | translate }}</a>
+              @if (canClose()) {
+                <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="deleteStock()"><app-icon name="undo" [size]="16" />{{ 'ledger.closing.cancelPosting' | translate }}</button>
+              }
+            } @else if (canClose()) {
+              <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="postStock()">{{ 'ledger.closing.postStock' | translate }}</button>
+            }
+          </div>
         </div>
-      </section>
-    </div>
+      } @else {
+        <p class="mt-3 text-[13px] text-secondary">{{ 'ledger.closing.stockUnavailable' | translate }}</p>
+      }
+    </section>
+
+    <!-- Year-end -->
+    <section class="card px-3 pb-4 pt-4">
+      <div class="px-2 pb-3">
+        <h3 class="card-title">{{ 'ledger.closing.yearEnd' | translate }}</h3>
+        <p class="card-desc">{{ 'ledger.closing.yearEndHint' | translate }}</p>
+      </div>
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            <th>{{ 'ledger.closing.year' | translate }}</th>
+            <th>{{ 'ledger.closing.yearStatus' | translate }}</th>
+            <th>{{ 'ledger.closing.closedAt' | translate }}</th>
+            <th>{{ 'ledger.closing.entries' | translate }}</th>
+            <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+          </tr></thead>
+          <tbody>
+            @for (y of years(); track y.year) {
+              <tr>
+                <td class="num font-medium">{{ y.year }}</td>
+                <td><span class="chip" [class]="y.status === 'CLOSED' ? 'chip-pos' : 'chip-neutral'">{{ ('ledger.closing.yearStatusName.' + y.status) | translate }}</span></td>
+                <td class="t-muted num whitespace-nowrap">{{ date(y.closedAt) }}</td>
+                <td class="whitespace-nowrap">
+                  @if (y.resultEntryId) { <a class="me-3 font-medium underline" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: y.resultEntryId }">{{ 'ledger.closing.resultEntry' | translate }}</a> }
+                  @if (y.openingEntryId) { <a class="font-medium underline" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: y.openingEntryId }">{{ 'ledger.closing.openingEntry' | translate }}</a> }
+                  @if (!y.resultEntryId && !y.openingEntryId) { <span class="text-secondary">—</span> }
+                </td>
+                <td class="whitespace-nowrap text-end">
+                  @if (canClose()) {
+                    @if (y.status === 'CLOSED') {
+                      <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="reopenYear(y)"><app-icon name="lock_open" [size]="16" />{{ 'ledger.closing.reopen' | translate }}</button>
+                    } @else {
+                      <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="closeYear(y)"><app-icon name="lock" [size]="16" />{{ 'ledger.closing.close' | translate }}</button>
+                    }
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     @if (exportOpen()) { <app-ledger-export-dialog [date]="checkDate()" (closed)="exportOpen.set(false)" /> }
   `,
@@ -242,8 +237,8 @@ export class LedgerClosingComponent implements OnInit {
 
   ngOnInit(): void {
     this.api.settings().subscribe({
-      next: s => { this.applySettings(s); this.loadChecklist(); },
-      error: e => { this.fail(e); this.loadChecklist(); },
+      next: s => { this.applySettings(s); this.settingsRead.set(true); this.loadChecklist(); },
+      error: e => { this.fail(e); this.settingsRead.set(true); this.loadChecklist(); },
     });
     this.loadYears();
   }
@@ -280,6 +275,7 @@ export class LedgerClosingComponent implements OnInit {
     const monthStart = date.slice(0, 8) + '01';
     const period = vatPeriodOf(date, this.settings()?.vatPeriod ?? 'MONTHLY');
     const safe = <T>(o: Observable<T>) => o.pipe(catchError(() => of(null)));
+    this.checking.update(n => n + 1);
 
     const bank$: Observable<number | null> = this.state.hasAuthority('PAYMENTS_READ')
       ? this.bank.accounts().pipe(
@@ -303,6 +299,7 @@ export class LedgerClosingComponent implements OnInit {
       cutoff: safe(this.api.cutoff(date)),
       vat: safe(this.api.vat(period.from, period.to)),
     }).subscribe(r => {
+      this.checking.update(n => n - 1);
       this.stock.set(r.stock);
       const depPosted = (r.depreciation?.total_elements ?? (r.depreciation?.content ?? []).length) > 0;
       const items: CheckItem[] = [
@@ -376,8 +373,9 @@ export class LedgerClosingComponent implements OnInit {
           if (!rows.some(r => r.year === y)) rows.push({ year: y, status: 'OPEN' });
         }
         this.years.set(rows.sort((a, b) => b.year - a.year));
+        this.yearsRead.set(true);
       },
-      error: e => this.fail(e),
+      error: e => { this.yearsRead.set(true); this.fail(e); },
     });
   }
 
@@ -422,4 +420,105 @@ export class LedgerClosingComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('ledger.closing.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** done → green, todo → amber, not applicable / unknown → neutral. */
+  statusChip(s: ItemStatus): string {
+    return s === 'done' ? 'chip-pos' : s === 'todo' ? 'chip-neutral text-conf-mid' : 'chip-neutral';
+  }
+
+  private settingsRead = signal(false);
+  private yearsRead = signal(false);
+  /** Checklist reads in flight. */
+  private checking = signal(0);
+  private async wait(pending: () => boolean): Promise<void> {
+    for (let waited = 0; pending() && waited < 6000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  /** Settings read, checklist read, nothing being saved. */
+  private settled(): Promise<void> {
+    return this.wait(() => !this.settingsRead() || this.checking() > 0 || this.busy());
+  }
+  private mayClose(): void {
+    if (!this.canClose()) throw new VoiceError('nx.tgc.voice.readOnly');
+  }
+  private async year(spoken: unknown): Promise<FiscalYear> {
+    await this.wait(() => !this.yearsRead() || this.busy());
+    const y = this.years().find(r => r.year === Number(spoken));
+    if (!y) throw new VoiceError('nx.tgc.voice.noYear', { year: String(spoken) });
+    return y;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    /** "Lock the books until the closing date" / "… until the end of last month". */
+    'ledgerClose.closing.lock': async target => {
+      await this.settled();
+      this.mayClose();
+      this.lockDate.set(target === 'lastMonth' ? lastMonthEnd() : this.checkDate());
+      if (this.settingsDirty()) this.saveSettings();
+    },
+    'ledgerClose.closing.unlock': async () => {
+      await this.settled();
+      this.mayClose();
+      if (!this.settings()?.lockDate) throw new VoiceError('nx.tgc.voice.notLocked');
+      this.lockDate.set('');
+      this.saveSettings();
+    },
+    'ledgerClose.closing.regime': async regime => {
+      await this.settled();
+      this.mayClose();
+      this.vatRegime.set(regime === 'DEBIT' ? 'DEBIT' : 'ENCAISSEMENT');
+      if (this.settingsDirty()) this.saveSettings();
+    },
+    'ledgerClose.closing.vatPeriod': async period => {
+      await this.settled();
+      this.mayClose();
+      this.vatPeriod.set(period === 'QUARTERLY' ? 'QUARTERLY' : 'MONTHLY');
+      if (this.settingsDirty()) this.saveSettings();
+    },
+    /** "Closing checklist for last month": the closing date becomes the period's last day. */
+    'ledgerClose.closing.date': async when => {
+      await this.wait(() => !this.settingsRead());
+      const p = when as VoicePeriod;
+      const end = new Date(p.to);
+      // A period that ends at midnight ends the day before ("last month" stops on the 1st at 00:00).
+      if (end.getHours() + end.getMinutes() + end.getSeconds() + end.getMilliseconds() === 0 && end > p.from) end.setDate(end.getDate() - 1);
+      this.setDate(isoDay(end));
+    },
+    'ledgerClose.closing.step': async key => {
+      await this.settled();
+      switch (key) {
+        case 'bank': await this.router.navigate(['/bank'], { queryParams: { tab: 'journal' } }); break;
+        case 'depreciation':
+          if (!this.canWrite()) throw new VoiceError('nx.tgc.voice.readOnly');
+          await this.runDepreciation();
+          break;
+        case 'stock':
+          this.mayClose();
+          if (!this.stock()) throw new VoiceError('nx.tgc.voice.noStock');
+          if (this.stock()?.entryId) throw new VoiceError('nx.tgc.voice.stockPosted');
+          this.postStock();
+          break;
+        case 'cutoff': this.openTab('cutoff'); break;
+        case 'vat': this.openTab('vat'); break;
+        default: this.exportOpen.set(true);
+      }
+    },
+    'ledgerClose.closing.cancelStock': async () => {
+      await this.settled();
+      this.mayClose();
+      if (!this.stock()?.entryId) throw new VoiceError('nx.tgc.voice.stockNotPosted');
+      await this.deleteStock();
+    },
+    'ledgerClose.closing.closeYear': async spoken => {
+      this.mayClose();
+      const y = await this.year(spoken);
+      if (y.status === 'CLOSED') throw new VoiceError('nx.tgc.voice.yearClosed', { year: y.year });
+      await this.closeYear(y);
+    },
+    'ledgerClose.closing.reopenYear': async spoken => {
+      this.mayClose();
+      const y = await this.year(spoken);
+      if (y.status !== 'CLOSED') throw new VoiceError('nx.tgc.voice.yearOpen', { year: y.year });
+      await this.reopenYear(y);
+    },
+  }));
 }

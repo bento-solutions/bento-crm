@@ -1,130 +1,117 @@
 import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
-import { StatCardComponent } from '../shared/ui/stat-card.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { AgingBucketKey, AgingReport, PayablesApi } from '../services/domains/payables.service';
+import { KpiCardComponent } from '../kit/kpi-card.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
 
+/** Bucket colours from the design tokens: the later the bucket, the warmer. */
 const BUCKET_COLOURS: Record<AgingBucketKey, string> = {
-  CURRENT: 'var(--color-success)',
-  D1_30: 'var(--color-warning)',
-  D31_60: 'var(--color-warning-text)',
-  D61_90: 'var(--color-danger)',
-  D90_PLUS: 'var(--color-danger-text)',
+  CURRENT: 'bg-primary',
+  D1_30: 'bg-conf-mid',
+  D31_60: 'bg-alert',
+  D61_90: 'bg-danger',
+  D90_PLUS: 'bg-neg',
 };
 
 /**
  * Finance → Aging: what customers still owe, or what is owed to suppliers, split by how many
- * days past due it is, with one row per customer or supplier.
+ * days past due it is, with one row per customer or supplier. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-finance-aging',
-  imports: [MatIconModule, TranslatePipe, StatCardComponent, EmptyStateComponent],
-  styles: [`
-    .aging-bar { display: flex; height: 10px; border-radius: 9999px; overflow: hidden; background: var(--color-surface-active); }
-    .aging-bar > span { display: block; height: 100%; }
-    .aging-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; }
-  `],
+  imports: [TranslatePipe, KpiCardComponent, SegmentedComponent, EmptyStateComponent],
+  host: { class: 'block' },
   template: `
-    <div class="space-y-6">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        @if (!side()) {
-        <div class="segmented" role="group" [attr.aria-label]="'aging.side' | translate">
-          <button type="button" class="segmented__item" [attr.aria-pressed]="type() === 'CUSTOMER'" (click)="select('CUSTOMER')">
-            {{ 'aging.receivables' | translate }}
-          </button>
-          <button type="button" class="segmented__item" [attr.aria-pressed]="type() === 'VENDOR'" (click)="select('VENDOR')">
-            {{ 'aging.payables' | translate }}
-          </button>
-        </div>
-        }
-        @if (report(); as r) {
-          <span class="text-xs text-ink-3">{{ 'aging.asOf' | translate: { date: date(r.asOf) } }}</span>
-        }
-      </div>
-
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      @if (!side()) {
+        <app-segmented class="w-[min(420px,100%)]" [attr.aria-label]="'aging.side' | translate" [options]="sideOptions()" [value]="type()" (valueChange)="pickSide($event)" />
+      }
       @if (report(); as r) {
-        <div class="stat-grid">
-          <app-stat-card [label]="'aging.paid' | translate" [value]="money(r.paid)" icon="task_alt" tone="emerald"
-                         [hint]="'aging.ofInvoiced' | translate: { amount: money(r.invoiced) }" />
-          <app-stat-card [label]="'aging.pending' | translate" [value]="money(r.pending)" icon="schedule" tone="slate"
-                         [hint]="'aging.notYetDue' | translate" />
-          <app-stat-card [label]="'aging.late' | translate" [value]="money(r.late)" icon="running_with_errors" tone="rose"
-                         [hint]="'aging.pastDue' | translate" />
-        </div>
-
-        <section class="card">
-          <div class="card-body space-y-4">
-            <div class="aging-bar" role="img" [attr.aria-label]="'aging.breakdown' | translate">
-              @for (b of r.buckets; track b.key) {
-                @if (b.amount > 0) {
-                  <span [style.width.%]="share(b.amount)" [style.background]="colour(b.key)"></span>
-                }
-              }
-            </div>
-            <div class="grid gap-3 grid-cols-2 sm:grid-cols-5">
-              @for (b of r.buckets; track b.key) {
-                <div>
-                  <div class="flex items-center gap-1.5 text-xs text-ink-2">
-                    <span class="aging-dot" [style.background]="colour(b.key)"></span>
-                    {{ ('aging.bucket.' + b.key) | translate }}
-                  </div>
-                  <div class="num text-base font-medium text-ink mt-1">{{ money(b.amount) }}</div>
-                  <div class="text-xs text-ink-3">{{ 'aging.invoices' | translate: { n: b.count } }}</div>
-                </div>
-              }
-            </div>
-          </div>
-        </section>
-
-        <div class="table-card">
-          @if (r.partners.length) {
-            <div class="overflow-x-auto">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>{{ (type() === 'CUSTOMER' ? 'aging.customer' : 'aging.supplier') | translate }}</th>
-                    <th class="col-num">{{ 'aging.bucket.CURRENT' | translate }}</th>
-                    <th class="col-num">{{ 'aging.bucket.D1_30' | translate }}</th>
-                    <th class="col-num">{{ 'aging.bucket.D31_60' | translate }}</th>
-                    <th class="col-num">{{ 'aging.bucket.D61_90' | translate }}</th>
-                    <th class="col-num">{{ 'aging.bucket.D90_PLUS' | translate }}</th>
-                    <th class="col-num">{{ 'aging.total' | translate }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (p of r.partners; track p.partnerId) {
-                    <tr>
-                      <td>
-                        <div class="cell-title">{{ p.name }}</div>
-                        <div class="cell-sub">
-                          {{ 'aging.invoices' | translate: { n: p.openInvoices } }}
-                          @if (p.oldestDaysLate > 0) { · {{ 'aging.oldestLate' | translate: { n: p.oldestDaysLate } }} }
-                          @if (p.nextScheduledPayment) { · {{ 'aging.payOn' | translate: { date: date(p.nextScheduledPayment) } }} }
-                        </div>
-                      </td>
-                      <td class="col-num num">{{ cell(p.current) }}</td>
-                      <td class="col-num num">{{ cell(p.d1to30) }}</td>
-                      <td class="col-num num">{{ cell(p.d31to60) }}</td>
-                      <td class="col-num num">{{ cell(p.d61to90) }}</td>
-                      <td class="col-num num" [class.text-danger-ink]="p.d90plus > 0">{{ cell(p.d90plus) }}</td>
-                      <td class="col-num num font-medium text-ink">{{ money(p.total) }}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          } @else {
-            <app-empty-state icon="task_alt" [title]="'aging.emptyTitle' | translate"
-                             [text]="(type() === 'CUSTOMER' ? 'aging.emptyCustomers' : 'aging.emptySuppliers') | translate" />
-          }
-        </div>
-      } @else if (loading()) {
-        <p class="text-sm text-ink-3">{{ 'aging.loading' | translate }}</p>
+        <span class="px-2 text-[12px] text-secondary">{{ 'aging.asOf' | translate: { date: date(r.asOf) } }}</span>
       }
     </div>
+
+    @if (report(); as r) {
+      <div class="mt-2 grid grid-cols-2 gap-2 min-[1024px]:grid-cols-3">
+        <app-kpi-card [tall]="true" [value]="money(r.paid)" [label]="('aging.paid' | translate) + ' · ' + ('aging.ofInvoiced' | translate: { amount: money(r.invoiced) })" />
+        <app-kpi-card [tall]="true" [value]="money(r.pending)" [label]="('aging.pending' | translate) + ' · ' + ('aging.notYetDue' | translate)" />
+        <app-kpi-card [tall]="true" class="col-span-2 min-[1024px]:col-span-1" [value]="money(r.late)" [label]="('aging.late' | translate) + ' · ' + ('aging.pastDue' | translate)" />
+      </div>
+
+      <section class="card mt-2 px-5 py-4">
+        <div class="flex h-2.5 overflow-hidden rounded-full bg-tile" role="img" [attr.aria-label]="'aging.breakdown' | translate">
+          @for (b of r.buckets; track b.key) {
+            @if (b.amount > 0) {
+              <span class="block h-full" [class]="colour(b.key)" [style.width.%]="share(b.amount)"></span>
+            }
+          }
+        </div>
+        <div class="mt-4 grid grid-cols-2 gap-3 min-[640px]:grid-cols-5">
+          @for (b of r.buckets; track b.key) {
+            <div>
+              <div class="flex items-center gap-1.5 text-[12px] text-secondary">
+                <span class="inline-block size-2 rounded-full" [class]="colour(b.key)"></span>
+                {{ ('aging.bucket.' + b.key) | translate }}
+              </div>
+              <div class="num mt-1 text-[16px] font-medium">{{ money(b.amount) }}</div>
+              <div class="text-[12px] text-faint">{{ 'aging.invoices' | translate: { n: b.count } }}</div>
+            </div>
+          }
+        </div>
+      </section>
+
+      <section class="card mt-2 px-3 pb-4 pt-3">
+        @if (r.partners.length) {
+          <div class="hscroll">
+            <table class="ptable min-w-[860px]">
+              <thead>
+                <tr>
+                  <th scope="col">{{ (type() === 'CUSTOMER' ? 'aging.customer' : 'aging.supplier') | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.bucket.CURRENT' | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.bucket.D1_30' | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.bucket.D31_60' | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.bucket.D61_90' | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.bucket.D90_PLUS' | translate }}</th>
+                  <th scope="col" class="t-num">{{ 'aging.total' | translate }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (p of r.partners; track p.partnerId) {
+                  <tr>
+                    <td>
+                      <div class="font-medium">{{ p.name }}</div>
+                      <div class="text-[12px] text-secondary">
+                        {{ 'aging.invoices' | translate: { n: p.openInvoices } }}
+                        @if (p.oldestDaysLate > 0) { · {{ 'aging.oldestLate' | translate: { n: p.oldestDaysLate } }} }
+                        @if (p.nextScheduledPayment) { · {{ 'aging.payOn' | translate: { date: date(p.nextScheduledPayment) } }} }
+                      </div>
+                    </td>
+                    <td class="t-num font-normal">{{ cell(p.current) }}</td>
+                    <td class="t-num font-normal">{{ cell(p.d1to30) }}</td>
+                    <td class="t-num font-normal">{{ cell(p.d31to60) }}</td>
+                    <td class="t-num font-normal">{{ cell(p.d61to90) }}</td>
+                    <td class="t-num font-normal" [class.text-danger]="p.d90plus > 0">{{ cell(p.d90plus) }}</td>
+                    <td class="t-num">{{ money(p.total) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <app-empty-state icon="task_alt" [title]="'aging.emptyTitle' | translate"
+                           [text]="(type() === 'CUSTOMER' ? 'aging.emptyCustomers' : 'aging.emptySuppliers') | translate" />
+        }
+      </section>
+    } @else if (loading()) {
+      <div class="mt-2 grid gap-2" aria-busy="true">
+        <p class="sr-only">{{ 'aging.loading' | translate }}</p>
+        <div class="grid grid-cols-2 gap-2 min-[1024px]:grid-cols-3">@for (i of [1, 2, 3]; track i) { <div class="skeleton h-[108px] rounded-[20px]"></div> }</div>
+        <div class="skeleton h-[120px] rounded-[20px]"></div>
+      </div>
+    }
   `
 })
 export class FinanceAgingComponent implements OnInit {
@@ -184,4 +171,11 @@ export class FinanceAgingComponent implements OnInit {
   protected date(iso?: string | null): string {
     return iso ? new Date(iso + 'T00:00:00').toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected sideOptions = computed<SegOption[]>(() => {
+    this.i18n.currentLang();
+    return [{ value: 'CUSTOMER', label: this.i18n.t('aging.receivables') }, { value: 'VENDOR', label: this.i18n.t('aging.payables') }];
+  });
+  protected pickSide(value: string): void { this.select(value as 'CUSTOMER' | 'VENDOR'); }
 }

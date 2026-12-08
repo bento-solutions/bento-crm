@@ -1,12 +1,10 @@
-import { Component, OnInit, computed, inject, output, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import { ApiService } from '../../services/api.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ClosingApi, FiscalYear } from '../../services/domains/closing.service';
 import {
   Bilan, BilanSection, Cpc, StatementsApi, fiscalYearOf, fiscalYearRange, plainAmount, rubricRange, rowRange, yearChoices,
@@ -14,6 +12,13 @@ import {
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { isoDate } from '../../shared/ledger.util';
 import { errorDetail } from './ledger-labels';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
+import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { ToggleComponent } from '../../kit/toggle.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import type { VoicePeriod } from '../../voice/voice-parser';
 
 type Kind = 'bilan' | 'cpc';
 
@@ -101,213 +106,193 @@ function cpcLines(c: Cpc | null): CpcLine[] {
  * General Ledger → Financial statements: the bilan (Actif / Passif) and the CPC in the CGNC
  * format, for a fiscal year, with the prior year beside it. Rubric labels come from the API in
  * French and stay as they are in every language. A rubric opens the general ledger on its accounts.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ledger-statements',
-  imports: [FormsModule, MatIconModule, TranslatePipe, EmptyStateComponent],
-  styles: [`
-    .fs-bilan { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-    @media (min-width: 1760px) { .fs-bilan { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-    .fs-section td { padding-top: 14px; }
-    .fs-total td { font-weight: 600; }
-    .fs-result td { font-weight: 600; background: var(--color-surface-hover); }
-    .fs-grand td { font-weight: 600; border-top: 2px solid var(--color-border-strong, var(--color-border)); }
-    .fs-link { text-align: start; color: inherit; }
-    .fs-link:hover { text-decoration: underline; }
-    .fs-print-head { display: none; }
-    @media print {
-      .fs-bilan { grid-template-columns: minmax(0, 1fr); }
-      .fs-print-head { display: block; margin-bottom: 12px; }
-      .fs-block { break-inside: avoid; }
-      .fs-link { text-decoration: none; }
-    }
-  `],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, TranslatePipe, EmptyStateComponent, IconComponent, SegmentedComponent, ToggleComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3 no-print">
-        <label class="block"><span class="field-label">{{ 'ledger.statements.year' | translate }}</span>
-          <select class="input-field" [ngModel]="year()" (ngModelChange)="setYear($event)">
-            @for (y of years(); track y.year) { <option [ngValue]="y.year">{{ yearLabel(y) }}</option> }
-          </select></label>
-        <div class="block">
-          <span class="field-label">{{ 'ledger.statements.statement' | translate }}</span>
-          <div class="segmented" role="group" [attr.aria-label]="'ledger.statements.statement' | translate">
-            <button class="segmented__item" [class.is-active]="kind() === 'bilan'" [attr.aria-pressed]="kind() === 'bilan'" (click)="setKind('bilan')">{{ 'ledger.statements.bilan' | translate }}</button>
-            <button class="segmented__item" [class.is-active]="kind() === 'cpc'" [attr.aria-pressed]="kind() === 'cpc'" (click)="setKind('cpc')">{{ 'ledger.statements.cpc' | translate }}</button>
-          </div>
-        </div>
-        @if (kind() === 'bilan') {
-          <label class="block"><span class="field-label">{{ 'ledger.statements.asOf' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="asOf()" (ngModelChange)="asOf.set($event || ''); load()" /></label>
-        } @else {
-          <label class="block"><span class="field-label">{{ 'ledger.from' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="cpcFrom()" (ngModelChange)="cpcFrom.set($event || ''); load()" /></label>
-          <label class="block"><span class="field-label">{{ 'ledger.to' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="cpcTo()" (ngModelChange)="cpcTo.set($event || ''); load()" /></label>
-        }
-        <label class="flex items-center gap-2 text-sm text-ink h-9">
-          <input type="checkbox" [ngModel]="comparative()" (ngModelChange)="comparative.set($event); load()" />
-          {{ 'ledger.statements.compare' | translate }}
-        </label>
-        <div class="flex gap-2 ms-auto">
-          <button class="btn-secondary" [disabled]="busy() || !hasData()" (click)="downloadExcel()"><mat-icon>download</mat-icon>{{ 'ledger.statements.downloadExcel' | translate }}</button>
-          <button class="btn-secondary" [disabled]="!hasData()" (click)="print()"><mat-icon>print</mat-icon>{{ 'ledger.statements.print' | translate }}</button>
-        </div>
+    <section class="card flex flex-wrap items-end gap-2 px-5 py-4 print:hidden">
+      <label class="w-full min-w-0 min-[640px]:w-44"><span class="field-label">{{ 'ledger.statements.year' | translate }}</span>
+        <select class="field" [ngModel]="year()" (ngModelChange)="setYear($event)">
+          @for (y of years(); track y.year) { <option [ngValue]="y.year">{{ yearLabel(y) }}</option> }
+        </select></label>
+      <div class="w-full min-w-0 min-[640px]:w-56">
+        <span class="field-label">{{ 'ledger.statements.statement' | translate }}</span>
+        <app-segmented [options]="kindOptions()" [value]="kind()" (valueChange)="setKind($event === 'cpc' ? 'cpc' : 'bilan')" />
       </div>
-
-      <div class="fs-print-head">
-        <div class="text-sm text-ink-3">{{ orgName() }}</div>
-        <h2 class="text-xl font-semibold text-ink">{{ title() }}</h2>
+      @if (kind() === 'bilan') {
+        <label class="w-full min-w-0 min-[640px]:w-44"><span class="field-label">{{ 'ledger.statements.asOf' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="asOf()" (ngModelChange)="asOf.set($event || ''); load()" /></label>
+      } @else {
+        <label class="w-full min-w-0 min-[640px]:w-44"><span class="field-label">{{ 'ledger.from' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="cpcFrom()" (ngModelChange)="cpcFrom.set($event || ''); load()" /></label>
+        <label class="w-full min-w-0 min-[640px]:w-44"><span class="field-label">{{ 'ledger.to' | translate }}</span>
+          <input type="date" class="field num" [ngModel]="cpcTo()" (ngModelChange)="cpcTo.set($event || ''); load()" /></label>
+      }
+      <div class="flex h-[42px] items-center gap-2 text-[13px]">
+        <app-toggle [checked]="comparative()" (checkedChange)="comparative.set($event); load()" [label]="'ledger.statements.compare' | translate" />
+        <span aria-hidden="true">{{ 'ledger.statements.compare' | translate }}</span>
       </div>
+      <div class="ms-auto flex flex-wrap gap-1">
+        <button type="button" class="btn btn-white" [disabled]="busy() || !hasData()" (click)="downloadExcel()"><app-icon name="download" [size]="18" />{{ 'ledger.statements.downloadExcel' | translate }}</button>
+        <button type="button" class="btn btn-white" [disabled]="!hasData()" (click)="print()"><app-icon name="print" [size]="18" />{{ 'ledger.statements.print' | translate }}</button>
+      </div>
+    </section>
 
-      @if (kind() === 'bilan' && bilan(); as b) {
-        @if (!b.balanced) {
-          <div class="alert alert-danger text-sm"><mat-icon>error</mat-icon>
-            <span>{{ 'ledger.statements.unbalanced' | translate: { actif: money(b.totalActif), passif: money(b.totalPassif) } }}</span></div>
-        }
-        @if (b.warnings?.length) {
-          <div class="alert alert-warning text-sm"><mat-icon>warning</mat-icon>
-            <div class="min-w-0">
-              <div class="font-medium">{{ 'ledger.statements.warningsTitle' | translate }}</div>
-              <ul class="mt-1 space-y-0.5">
-                @for (w of b.warnings; track w.accountCode) {
-                  <li><span class="num">{{ w.accountCode }}</span>@if (w.accountName) { · {{ w.accountName }} } · <span class="num">{{ money(w.balance) }}</span> — {{ w.message }}</li>
-                }
-              </ul>
-            </div>
+    <div class="hidden print:mb-3 print:block">
+      <div class="text-[13px] text-secondary">{{ orgName() }}</div>
+      <h2 class="text-[20px] font-semibold">{{ title() }}</h2>
+    </div>
+
+    @if (kind() === 'bilan' && bilan(); as b) {
+      @if (!b.balanced) {
+        <p class="tile flex items-start gap-2 px-4 py-3 text-[13px] text-danger" role="alert"><app-icon name="error" [size]="18" />
+          <span>{{ 'ledger.statements.unbalanced' | translate: { actif: money(b.totalActif), passif: money(b.totalPassif) } }}</span></p>
+      }
+      @if (b.warnings?.length) {
+        <div class="tile flex items-start gap-2 px-4 py-3 text-[13px]" role="status"><span class="text-conf-mid"><app-icon name="warning" [size]="18" /></span>
+          <div class="min-w-0">
+            <div class="font-medium">{{ 'ledger.statements.warningsTitle' | translate }}</div>
+            <ul class="m-0 mt-1 grid list-none gap-0.5 p-0">
+              @for (w of b.warnings; track w.accountCode) {
+                <li><span class="num">{{ w.accountCode }}</span>@if (w.accountName) { · {{ w.accountName }} } · <span class="num">{{ money(w.balance) }}</span> — {{ w.message }}</li>
+              }
+            </ul>
           </div>
-        }
-
-        <div class="fs-bilan">
-          <!-- Actif -->
-          <section class="table-card fs-block">
-            <div class="px-5 py-3 border-b border-line flex items-baseline gap-3">
-              <h3 class="card-title">{{ 'ledger.statements.actif' | translate }}</h3>
-              <span class="text-xs text-ink-3 ms-auto">{{ 'ledger.statements.asOfDate' | translate: { date: date(b.asOf) } }} · {{ 'ledger.statements.inMad' | translate }}</span>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="data-table is-dense">
-                <thead><tr>
-                  <th>{{ 'ledger.statements.rubric' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.statements.gross' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.statements.amortProv' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.statements.net' | translate }}</th>
-                  @if (b.priorAsOf || comparative()) { <th class="col-num">{{ 'ledger.statements.netPrior' | translate }}</th> }
-                </tr></thead>
-                <tbody>
-                  @for (l of actif(); track $index) {
-                    <tr [class.fs-section]="l.kind === 'section'" [class.fs-total]="l.kind === 'total'" [class.bg-subtle]="l.kind === 'total'">
-                      @if (l.kind === 'section') {
-                        <td [attr.colspan]="actifCols()" class="text-ink font-medium">{{ l.label }}</td>
-                      } @else {
-                        <td class="min-w-48" [class.ps-6]="l.kind === 'row'">
-                          @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: l.label } }} }
-                          @else if (l.range) {
-                            <button type="button" class="fs-link" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
-                              @if (l.code) { <span class="num text-ink-3 me-1">{{ l.code }}</span> }{{ l.label }}</button>
-                          } @else { @if (l.code) { <span class="num text-ink-3 me-1">{{ l.code }}</span> }{{ l.label }} }
-                        </td>
-                        <td class="col-num num whitespace-nowrap">{{ amount(l.gross) }}</td>
-                        <td class="col-num num whitespace-nowrap">{{ amount(l.amortProv) }}</td>
-                        <td class="col-num num whitespace-nowrap">{{ amount(l.net) }}</td>
-                        @if (b.priorAsOf || comparative()) { <td class="col-num num whitespace-nowrap text-ink-2">{{ amount(l.netPrior) }}</td> }
-                      }
-                    </tr>
-                  }
-                  <tr class="fs-grand bg-subtle">
-                    <td>{{ 'ledger.statements.totalActif' | translate }}</td>
-                    <td class="col-num"></td><td class="col-num"></td>
-                    <td class="col-num num whitespace-nowrap">{{ amount(b.totalActif) }}</td>
-                    @if (b.priorAsOf || comparative()) { <td class="col-num num whitespace-nowrap">{{ amount(b.totalActifPrior) }}</td> }
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <!-- Passif -->
-          <section class="table-card fs-block">
-            <div class="px-5 py-3 border-b border-line flex items-baseline gap-3">
-              <h3 class="card-title">{{ 'ledger.statements.passif' | translate }}</h3>
-              <span class="text-xs text-ink-3 ms-auto">{{ 'ledger.statements.asOfDate' | translate: { date: date(b.asOf) } }} · {{ 'ledger.statements.inMad' | translate }}</span>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="data-table is-dense">
-                <thead><tr>
-                  <th>{{ 'ledger.statements.rubric' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.statements.net' | translate }}</th>
-                  @if (b.priorAsOf || comparative()) { <th class="col-num">{{ 'ledger.statements.netPrior' | translate }}</th> }
-                </tr></thead>
-                <tbody>
-                  @for (l of passif(); track $index) {
-                    <tr [class.fs-section]="l.kind === 'section'" [class.fs-total]="l.kind === 'total'" [class.bg-subtle]="l.kind === 'total'">
-                      @if (l.kind === 'section') {
-                        <td [attr.colspan]="passifCols()" class="text-ink font-medium">{{ l.label }}</td>
-                      } @else {
-                        <td class="min-w-48" [class.ps-6]="l.kind === 'row'">
-                          @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: l.label } }} }
-                          @else if (l.range) {
-                            <button type="button" class="fs-link" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
-                              @if (l.code) { <span class="num text-ink-3 me-1">{{ l.code }}</span> }{{ l.label }}</button>
-                          } @else { @if (l.code) { <span class="num text-ink-3 me-1">{{ l.code }}</span> }{{ l.label }} }
-                        </td>
-                        <td class="col-num num whitespace-nowrap">{{ amount(l.net) }}</td>
-                        @if (b.priorAsOf || comparative()) { <td class="col-num num whitespace-nowrap text-ink-2">{{ amount(l.netPrior) }}</td> }
-                      }
-                    </tr>
-                  }
-                  <tr class="fs-grand bg-subtle">
-                    <td>{{ 'ledger.statements.totalPassif' | translate }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ amount(b.totalPassif) }}</td>
-                    @if (b.priorAsOf || comparative()) { <td class="col-num num whitespace-nowrap">{{ amount(b.totalPassifPrior) }}</td> }
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
         </div>
-      } @else if (kind() === 'cpc' && cpc(); as c) {
-        <section class="table-card fs-block">
-          <div class="px-5 py-3 border-b border-line flex flex-wrap items-baseline gap-3">
-            <h3 class="card-title">{{ 'ledger.statements.cpcTitle' | translate }}</h3>
-            <span class="text-xs text-ink-3 ms-auto">{{ date(c.from) }} – {{ date(c.to) }} · {{ 'ledger.statements.inMad' | translate }}</span>
+      }
+
+      <div class="grid grid-cols-1 items-start gap-2 min-[1760px]:grid-cols-2 print:grid-cols-1">
+        <!-- Actif -->
+        <section class="card break-inside-avoid px-3 pb-4 pt-4">
+          <div class="flex flex-wrap items-baseline gap-3 px-2 pb-3">
+            <h3 class="card-title">{{ 'ledger.statements.actif' | translate }}</h3>
+            <span class="ms-auto text-[12px] text-secondary">{{ 'ledger.statements.asOfDate' | translate: { date: date(b.asOf) } }} · {{ 'ledger.statements.inMad' | translate }}</span>
           </div>
-          <div class="overflow-x-auto">
-            <table class="data-table is-dense">
+          <div class="hscroll">
+            <table class="ptable [&_td]:py-2">
               <thead><tr>
                 <th>{{ 'ledger.statements.rubric' | translate }}</th>
-                <th class="col-num">{{ 'ledger.statements.current' | translate }}</th>
-                @if (showPrior()) { <th class="col-num">{{ 'ledger.statements.prior' | translate }}</th> }
+                <th class="text-end">{{ 'ledger.statements.gross' | translate }}</th>
+                <th class="text-end">{{ 'ledger.statements.amortProv' | translate }}</th>
+                <th class="text-end">{{ 'ledger.statements.net' | translate }}</th>
+                @if (b.priorAsOf || comparative()) { <th class="text-end">{{ 'ledger.statements.netPrior' | translate }}</th> }
               </tr></thead>
               <tbody>
-                @for (l of cpcRows(); track $index) {
-                  <tr [class.fs-section]="l.kind === 'section'" [class.fs-total]="l.kind === 'total'" [class.bg-subtle]="l.kind === 'total'" [class.fs-result]="l.kind === 'result'">
+                @for (l of actif(); track $index) {
+                  <tr [class]="lineClass(l.kind)">
                     @if (l.kind === 'section') {
-                      <td [attr.colspan]="showPrior() ? 3 : 2" class="text-ink font-medium">@if (l.code) { <span class="me-1">{{ l.code }}.</span> }{{ l.label }}</td>
+                      <td [attr.colspan]="actifCols()" class="pt-4 font-medium">{{ l.label }}</td>
                     } @else {
                       <td class="min-w-48" [class.ps-6]="l.kind === 'row'">
-                        @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: (l.code ? l.code + '. ' : '') + l.label } }} }
+                        @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: l.label } }} }
                         @else if (l.range) {
-                          <button type="button" class="fs-link" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
-                            @if (l.code) { <span class="num text-ink-3 me-1">{{ l.code }}</span> }{{ l.label }}</button>
-                        } @else { @if (l.code) { <span class="me-1" [class.num]="l.kind === 'row'" [class.text-ink-3]="l.kind === 'row'">{{ l.code }}@if (l.kind === 'result') {.}</span> }{{ l.label }} }
+                          <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-start hover:underline print:no-underline" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
+                            @if (l.code) { <span class="num me-1 text-secondary">{{ l.code }}</span> }{{ l.label }}</button>
+                        } @else { @if (l.code) { <span class="num me-1 text-secondary">{{ l.code }}</span> }{{ l.label }} }
                       </td>
-                      <td class="col-num num whitespace-nowrap" [class.text-danger-ink]="l.kind === 'result' && (l.current ?? 0) < 0">{{ amount(l.current) }}</td>
-                      @if (showPrior()) { <td class="col-num num whitespace-nowrap text-ink-2">{{ amount(l.prior) }}</td> }
+                      <td class="t-num whitespace-nowrap">{{ amount(l.gross) }}</td>
+                      <td class="t-num whitespace-nowrap">{{ amount(l.amortProv) }}</td>
+                      <td class="t-num whitespace-nowrap">{{ amount(l.net) }}</td>
+                      @if (b.priorAsOf || comparative()) { <td class="t-num t-muted whitespace-nowrap">{{ amount(l.netPrior) }}</td> }
                     }
                   </tr>
                 }
+                <tr class="bg-white font-semibold">
+                  <td>{{ 'ledger.statements.totalActif' | translate }}</td>
+                  <td></td><td></td>
+                  <td class="t-num whitespace-nowrap">{{ amount(b.totalActif) }}</td>
+                  @if (b.priorAsOf || comparative()) { <td class="t-num whitespace-nowrap">{{ amount(b.totalActifPrior) }}</td> }
+                </tr>
               </tbody>
             </table>
           </div>
         </section>
-      } @else {
-        <div class="table-card">
-          <app-empty-state icon="account_balance" [title]="(loading() ? 'ledger.loading' : 'ledger.statements.emptyTitle') | translate"
-                           [text]="loading() ? '' : ('ledger.statements.emptyText' | translate)" />
+
+        <!-- Passif -->
+        <section class="card break-inside-avoid px-3 pb-4 pt-4">
+          <div class="flex flex-wrap items-baseline gap-3 px-2 pb-3">
+            <h3 class="card-title">{{ 'ledger.statements.passif' | translate }}</h3>
+            <span class="ms-auto text-[12px] text-secondary">{{ 'ledger.statements.asOfDate' | translate: { date: date(b.asOf) } }} · {{ 'ledger.statements.inMad' | translate }}</span>
+          </div>
+          <div class="hscroll">
+            <table class="ptable [&_td]:py-2">
+              <thead><tr>
+                <th>{{ 'ledger.statements.rubric' | translate }}</th>
+                <th class="text-end">{{ 'ledger.statements.net' | translate }}</th>
+                @if (b.priorAsOf || comparative()) { <th class="text-end">{{ 'ledger.statements.netPrior' | translate }}</th> }
+              </tr></thead>
+              <tbody>
+                @for (l of passif(); track $index) {
+                  <tr [class]="lineClass(l.kind)">
+                    @if (l.kind === 'section') {
+                      <td [attr.colspan]="passifCols()" class="pt-4 font-medium">{{ l.label }}</td>
+                    } @else {
+                      <td class="min-w-48" [class.ps-6]="l.kind === 'row'">
+                        @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: l.label } }} }
+                        @else if (l.range) {
+                          <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-start hover:underline print:no-underline" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
+                            @if (l.code) { <span class="num me-1 text-secondary">{{ l.code }}</span> }{{ l.label }}</button>
+                        } @else { @if (l.code) { <span class="num me-1 text-secondary">{{ l.code }}</span> }{{ l.label }} }
+                      </td>
+                      <td class="t-num whitespace-nowrap">{{ amount(l.net) }}</td>
+                      @if (b.priorAsOf || comparative()) { <td class="t-num t-muted whitespace-nowrap">{{ amount(l.netPrior) }}</td> }
+                    }
+                  </tr>
+                }
+                <tr class="bg-white font-semibold">
+                  <td>{{ 'ledger.statements.totalPassif' | translate }}</td>
+                  <td class="t-num whitespace-nowrap">{{ amount(b.totalPassif) }}</td>
+                  @if (b.priorAsOf || comparative()) { <td class="t-num whitespace-nowrap">{{ amount(b.totalPassifPrior) }}</td> }
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    } @else if (kind() === 'cpc' && cpc(); as c) {
+      <section class="card break-inside-avoid px-3 pb-4 pt-4">
+        <div class="flex flex-wrap items-baseline gap-3 px-2 pb-3">
+          <h3 class="card-title">{{ 'ledger.statements.cpcTitle' | translate }}</h3>
+          <span class="num ms-auto text-[12px] text-secondary">{{ date(c.from) }} – {{ date(c.to) }} · {{ 'ledger.statements.inMad' | translate }}</span>
         </div>
-      }
-    </div>
+        <div class="hscroll">
+          <table class="ptable [&_td]:py-2">
+            <thead><tr>
+              <th>{{ 'ledger.statements.rubric' | translate }}</th>
+              <th class="text-end">{{ 'ledger.statements.current' | translate }}</th>
+              @if (showPrior()) { <th class="text-end">{{ 'ledger.statements.prior' | translate }}</th> }
+            </tr></thead>
+            <tbody>
+              @for (l of cpcRows(); track $index) {
+                <tr [class]="lineClass(l.kind)">
+                  @if (l.kind === 'section') {
+                    <td [attr.colspan]="showPrior() ? 3 : 2" class="pt-4 font-medium">@if (l.code) { <span class="me-1">{{ l.code }}.</span> }{{ l.label }}</td>
+                  } @else {
+                    <td class="min-w-48" [class.ps-6]="l.kind === 'row'">
+                      @if (l.kind === 'total') { {{ 'ledger.statements.totalOf' | translate: { label: (l.code ? l.code + '. ' : '') + l.label } }} }
+                      @else if (l.range) {
+                        <button type="button" class="cursor-pointer border-0 bg-transparent p-0 text-start hover:underline print:no-underline" (click)="openRange(l.range)" [title]="'ledger.statements.openLedger' | translate">
+                          @if (l.code) { <span class="num me-1 text-secondary">{{ l.code }}</span> }{{ l.label }}</button>
+                      } @else { @if (l.code) { <span class="me-1" [class]="l.kind === 'row' ? 'num text-secondary' : ''">{{ l.code }}@if (l.kind === 'result') {.}</span> }{{ l.label }} }
+                    </td>
+                    <td class="t-num whitespace-nowrap" [class.text-danger]="l.kind === 'result' && (l.current ?? 0) < 0">{{ amount(l.current) }}</td>
+                    @if (showPrior()) { <td class="t-num t-muted whitespace-nowrap">{{ amount(l.prior) }}</td> }
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    } @else {
+      <section class="card px-5 py-4">
+        <app-empty-state icon="account_balance" [title]="(loading() ? 'ledger.loading' : 'ledger.statements.emptyTitle') | translate"
+                         [text]="loading() ? '' : ('ledger.statements.emptyText' | translate)" />
+      </section>
+    }
   `,
 })
 export class LedgerStatementsComponent implements OnInit {
@@ -375,6 +360,7 @@ export class LedgerStatementsComponent implements OnInit {
     const current = fiscalYearOf(today, this.startMonth(), list ?? []);
     this.years.set(yearChoices(list, current));
     this.year.set(current);
+    this.ready.set(true);
     this.load();
   }
 
@@ -454,4 +440,70 @@ export class LedgerStatementsComponent implements OnInit {
   private fail(e: unknown): void {
     this.toast.show(errorDetail(e) || this.i18n.t('ledger.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  kindOptions = computed<SegOption[]>(() => [
+    { value: 'bilan', label: this.i18n.t('ledger.statements.bilan') },
+    { value: 'cpc', label: this.i18n.t('ledger.statements.cpc') },
+  ]);
+
+  /** Section heading, rubric, section total (grey band) or result line (white band). */
+  lineClass(kind: 'section' | 'row' | 'total' | 'result'): string {
+    return kind === 'total' ? 'bg-tile font-semibold' : kind === 'result' ? 'bg-white font-semibold' : '';
+  }
+
+  /** The fiscal years are known: a spoken year can be checked against them. */
+  private ready = signal(false);
+  private async settled(): Promise<void> {
+    for (let waited = 0; (!this.ready() || this.loading()) && waited < 6000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private async show(kind: Kind, year?: unknown): Promise<void> {
+    for (let waited = 0; !this.ready() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const y = Number(year);
+    if (year !== undefined && year !== null && year !== '') {
+      if (!this.years().some(x => x.year === y)) throw new VoiceError('nx.tgc.voice.noYear', { year: String(year) });
+      this.kind.set(kind);
+      this.setYear(y);
+    } else if (kind !== this.kind()) {
+      this.setKind(kind);
+    }
+  }
+  /** "Balance sheet as of last month" / "income statement for last month": the date overrides of the fiscal year holding the period's end. */
+  private async showPeriod(kind: Kind, when: unknown): Promise<void> {
+    for (let waited = 0; !this.ready() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const p = when as VoicePeriod;
+    const end = new Date(p.to);
+    // A period that ends at midnight ends the day before ("last month" stops on the 1st at 00:00).
+    if (end.getHours() + end.getMinutes() + end.getSeconds() + end.getMilliseconds() === 0 && end > p.from) end.setDate(end.getDate() - 1);
+    const from = isoDate(p.from), to = isoDate(end);
+    const y = fiscalYearOf(to, this.startMonth(), this.years());
+    if (!this.years().some(x => x.year === y)) throw new VoiceError('nx.tgc.voice.noYear', { year: String(y) });
+    this.kind.set(kind);
+    this.year.set(y);
+    this.asOf.set(kind === 'bilan' ? to : '');
+    this.cpcFrom.set(kind === 'cpc' ? from : '');
+    this.cpcTo.set(kind === 'cpc' ? to : '');
+    this.load();
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'ledgerClose.statements.show': (kind, year) => this.show(kind === 'cpc' ? 'cpc' : 'bilan', year),
+    'ledgerClose.statements.period': (kind, when) => this.showPeriod(kind === 'cpc' ? 'cpc' : 'bilan', when),
+    'ledgerClose.statements.year': year => this.show(this.kind(), year),
+    'ledgerClose.statements.compare': on => {
+      const next = on !== false;
+      if (next !== this.comparative()) { this.comparative.set(next); this.load(); }
+    },
+    'ledgerClose.statements.excel': async kind => {
+      if (kind) await this.show(kind === 'cpc' ? 'cpc' : 'bilan');
+      await this.settled();
+      if (!this.hasData()) throw new VoiceError('nx.tgc.voice.noStatement');
+      this.downloadExcel();
+    },
+    'ledgerClose.statements.print': async kind => {
+      if (kind) await this.show(kind === 'cpc' ? 'cpc' : 'bilan');
+      await this.settled();
+      if (!this.hasData()) throw new VoiceError('nx.tgc.voice.noStatement');
+      this.print();
+    },
+  }));
 }

@@ -1,55 +1,58 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { errorDetail } from '../../pages/bank/bank-labels';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { isoDate } from '../../shared/practice.util';
+import { HeroComponent } from '../../kit/hero.component';
+import { IconComponent } from '../../kit/icon.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
 import { PortalApi, PortalInvoice, saveBlob } from '../portal-api.service';
 import { invoiceBadge } from '../portal.util';
+import { PortalNoticeComponent, chipOf } from '../portal-ui';
 
-/** The client's invoices: what is owed, the PDF, and a Pay button when the firm takes online payment. */
+/** The client's invoices: what is owed, the PDF, and a Pay button when the firm takes online payment. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-portal-invoices',
-  imports: [MatIconModule, TranslatePipe],
+  imports: [TranslatePipe, HeroComponent, IconComponent, EmptyStateComponent, PortalNoticeComponent],
   template: `
-    <div class="space-y-4">
-      <h1 class="t-title">{{ 'portal.invoices.title' | translate }}</h1>
-      @if (error()) { <div class="alert alert-danger text-sm">{{ error() }}</div> }
+    <div class="grid gap-4">
+      <app-hero [label]="'portal.invoices.title' | translate" [figure]="'' + invoices().length" [loading]="!loaded() && !error()" />
+      @if (error()) { <app-portal-notice tone="danger">{{ error() }}</app-portal-notice> }
 
       @if (loaded() && invoices().length === 0) {
-        <div class="card p-8 text-center text-sm text-ink-3">{{ 'portal.invoices.empty' | translate }}</div>
+        <div class="card px-5"><app-empty-state icon="receipt_long" [title]="'portal.invoices.empty' | translate" /></div>
       }
 
-      <div class="space-y-2">
+      <div class="grid gap-2">
         @for (inv of invoices(); track inv.id) {
-          <div class="card p-4 space-y-3">
+          <section class="card grid gap-3 px-5 py-4">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
-                <div class="text-sm font-medium text-ink truncate">{{ 'portal.invoices.number' | translate: { number: inv.invoiceNumber || '—' } }}</div>
-                <div class="text-xs text-ink-3">
+                <h2 class="truncate text-[14px] font-medium">{{ 'portal.invoices.number' | translate: { number: inv.invoiceNumber || '—' } }}</h2>
+                <p class="num text-[12px] text-secondary">
                   {{ date(inv.invoiceDate) }}
-                  @if (inv.dueDate) { · <span [class.text-danger-ink]="isLate(inv)">{{ 'portal.invoices.due' | translate: { date: date(inv.dueDate) } }}</span> }
-                </div>
+                  @if (inv.dueDate) { · <span [class.text-danger]="isLate(inv)">{{ 'portal.invoices.due' | translate: { date: date(inv.dueDate) } }}</span> }
+                </p>
               </div>
-              <span class="badge shrink-0" [class]="badge(inv)">{{ ('portal.invoiceStatus.' + statusOf(inv)) | translate }}</span>
+              <span class="chip flex-none" [class]="chip(inv)">{{ ('portal.invoiceStatus.' + statusOf(inv)) | translate }}</span>
             </div>
             <div class="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <div class="text-xs text-ink-3">{{ ((inv.owed ?? 0) > 0 ? 'portal.invoices.owed' : 'portal.invoices.total') | translate }}</div>
-                <div class="text-lg text-ink num">{{ money((inv.owed ?? 0) > 0 ? inv.owed : inv.total, inv.currency) }}</div>
+                <p class="text-[12px] text-secondary">{{ ((inv.owed ?? 0) > 0 ? 'portal.invoices.owed' : 'portal.invoices.total') | translate }}</p>
+                <p class="num text-kpi font-medium">{{ money((inv.owed ?? 0) > 0 ? inv.owed : inv.total, inv.currency) }}</p>
                 @if ((inv.owed ?? 0) > 0 && inv.total !== inv.owed) {
-                  <div class="text-xs text-ink-3 num">{{ 'portal.invoices.ofTotal' | translate: { total: money(inv.total, inv.currency) } }}</div>
+                  <p class="num text-[12px] text-secondary">{{ 'portal.invoices.ofTotal' | translate: { total: money(inv.total, inv.currency) } }}</p>
                 }
               </div>
               <div class="flex gap-2">
-                <button class="btn-secondary btn-sm" [disabled]="busy() === inv.id" (click)="pdf(inv)"><mat-icon>download</mat-icon>{{ 'portal.invoices.pdf' | translate }}</button>
+                <button type="button" class="btn btn-white btn-sm" [disabled]="busy() === inv.id" (click)="pdf(inv)"><app-icon name="download" [size]="16" />{{ 'portal.invoices.pdf' | translate }}</button>
                 @if (inv.payUrl) {
-                  <a class="btn-primary btn-sm" [href]="inv.payUrl" target="_blank" rel="noopener"><mat-icon>credit_card</mat-icon>{{ 'portal.invoices.pay' | translate }}</a>
+                  <a class="btn btn-black btn-sm no-underline" [href]="inv.payUrl" target="_blank" rel="noopener"><app-icon name="credit_card" [size]="16" />{{ 'portal.invoices.pay' | translate }}</a>
                 }
               </div>
             </div>
-          </div>
+          </section>
         }
       </div>
     </div>
@@ -99,4 +102,7 @@ export class PortalInvoicesComponent implements OnInit {
   private fail(e: unknown): void {
     this.error.set(errorDetail(e) || this.i18n.t('portal.error'));
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected chip(inv: PortalInvoice): string { return chipOf(this.badge(inv)); }
 }

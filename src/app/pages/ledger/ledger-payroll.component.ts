@@ -1,18 +1,19 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import { ConfirmService } from '../../shared/ui/confirm.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
-import { PayrollApi, PayrollRun, PayrollRunRequest, monthEnd, payrollNet } from '../../services/domains/payroll.service';
+import { PayrollApi, PayrollComputation, PayrollRun, PayrollRunRequest, monthEnd, payrollNet } from '../../services/domains/payroll.service';
 import { round2 } from '../../services/domains/vat';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { errorDetail } from './ledger-labels';
+import { DialogComponent } from '../../kit/dialog.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
 
 interface SplitRow { uid: number; costCenterId: string | null; percent: number | null }
 
@@ -41,189 +42,238 @@ function currentPeriod(): string {
 }
 
 /**
- * General Ledger → Payroll: the month's payroll totals as the payroll provider gives them (no
- * payroll calculation). Each run posts one OD entry: 6171 and 6174 debited (split by cost center
+ * General Ledger → Payroll: the month's payroll totals, typed as the payroll provider gives them or
+ * computed from the employees (GET /payroll-runs/compute, which fills the form). Each run posts one OD entry: 6171 and 6174 debited (split by cost center
  * when asked), 4441, 4452 and 4432 credited. The bank transfers then clear those accounts.
+ * Built but not reachable: the General Ledger page does not list this tab until its API ships.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ledger-payroll',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe, EmptyStateComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, RouterLink, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="block"><span class="field-label">{{ 'ledger.vat.year' | translate }}</span>
-          <select class="input-field" [ngModel]="year()" (ngModelChange)="year.set(+$event); load()">
-            @for (y of yearOptions; track y) { <option [ngValue]="y">{{ y }}</option> }
-          </select></label>
-        @if (canWrite()) {
-          <button class="btn-primary ms-auto" (click)="openForm()"><mat-icon>add</mat-icon>{{ 'ledger.payroll.new' | translate }}</button>
-        }
-      </div>
+    <section class="card flex flex-wrap items-end gap-2 px-5 py-4">
+      <label class="w-full min-w-0 min-[640px]:w-36"><span class="field-label">{{ 'ledger.vat.year' | translate }}</span>
+        <select class="field num" [ngModel]="year()" (ngModelChange)="year.set(+$event); load()">
+          @for (y of yearOptions; track y) { <option [ngValue]="y">{{ y }}</option> }
+        </select></label>
+      @if (canWrite()) {
+        <button type="button" class="btn btn-black ms-auto" (click)="openForm()"><app-icon name="add" [size]="18" />{{ 'ledger.payroll.new' | translate }}</button>
+      }
+    </section>
 
-      <div class="alert alert-info text-sm">
-        <mat-icon>info</mat-icon>
-        <span>{{ 'ledger.payroll.help' | translate }}</span>
-      </div>
+    <p class="tile flex items-start gap-2 px-4 py-3 text-[13px]" role="status"><app-icon name="info" [size]="18" /><span>{{ 'ledger.payroll.help' | translate }}</span></p>
 
-      <div class="table-card">
-        <div class="overflow-x-auto">
-          <table class="data-table">
-            <thead><tr>
-              <th>{{ 'ledger.payroll.period' | translate }}</th>
-              <th class="col-num">{{ 'ledger.payroll.gross' | translate }}</th>
-              <th class="col-num">{{ 'ledger.payroll.net' | translate }}</th>
-              <th class="col-num hidden md:table-cell">{{ 'ledger.payroll.employeeSocial' | translate }}</th>
-              <th class="col-num hidden md:table-cell">{{ 'ledger.payroll.employerSocial' | translate }}</th>
-              <th class="col-num hidden sm:table-cell">{{ 'ledger.payroll.incomeTax' | translate }}</th>
-              <th>{{ 'ledger.payroll.entry' | translate }}</th>
-              <th class="col-actions"></th>
-            </tr></thead>
-            <tbody>
-              @for (r of runs(); track r.id) {
-                <tr>
-                  <td>
-                    <div class="cell-title">{{ periodLabel(r.period) }}</div>
-                    <div class="cell-sub">{{ date(r.date) }}</div>
-                  </td>
-                  <td class="col-num num whitespace-nowrap">{{ money(r.grossSalaries) }}</td>
-                  <td class="col-num num whitespace-nowrap">{{ money(r.netPay) }}</td>
-                  <td class="col-num num whitespace-nowrap hidden md:table-cell">{{ money(r.employeeSocial) }}</td>
-                  <td class="col-num num whitespace-nowrap hidden md:table-cell">{{ money(r.employerSocial) }}</td>
-                  <td class="col-num num whitespace-nowrap hidden sm:table-cell">{{ money(r.incomeTax) }}</td>
-                  <td>
-                    @if (r.entryId) {
-                      <a class="text-accent-ink hover:underline text-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: r.entryId }">{{ 'ledger.payroll.viewEntry' | translate }}</a>
-                    } @else { — }
-                  </td>
-                  <td class="col-actions whitespace-nowrap">
-                    @if (canWrite()) {
-                      <button class="btn-icon btn-sm" (click)="openForm(r)" [attr.aria-label]="'bank.edit' | translate"><mat-icon class="icon-sm">edit</mat-icon></button>
-                      <button class="btn-icon btn-sm" [disabled]="busy()" (click)="remove(r)" [attr.aria-label]="'bank.delete' | translate"><mat-icon class="icon-sm">delete</mat-icon></button>
-                    }
-                  </td>
-                </tr>
-              } @empty {
-                <tr><td colspan="8" class="row-empty">
-                  <app-empty-state icon="badge" [title]="'ledger.payroll.emptyTitle' | translate" [text]="'ledger.payroll.emptyText' | translate" />
-                </td></tr>
-              }
-            </tbody>
-            @if (runs().length) {
-              <tfoot><tr class="font-semibold">
-                <td>{{ 'ledger.payroll.total' | translate }}</td>
-                <td class="col-num num whitespace-nowrap">{{ money(totals().gross) }}</td>
-                <td class="col-num num whitespace-nowrap">{{ money(totals().net) }}</td>
-                <td class="col-num num whitespace-nowrap hidden md:table-cell">{{ money(totals().employeeSocial) }}</td>
-                <td class="col-num num whitespace-nowrap hidden md:table-cell">{{ money(totals().employerSocial) }}</td>
-                <td class="col-num num whitespace-nowrap hidden sm:table-cell">{{ money(totals().incomeTax) }}</td>
-                <td colspan="2"></td>
-              </tr></tfoot>
+    <section class="card px-3 pb-4 pt-4">
+      <div class="hscroll">
+        <table class="ptable">
+          <thead><tr>
+            <th>{{ 'ledger.payroll.period' | translate }}</th>
+            <th class="text-end">{{ 'ledger.payroll.gross' | translate }}</th>
+            <th class="text-end">{{ 'ledger.payroll.net' | translate }}</th>
+            <th class="hidden text-end min-[768px]:table-cell">{{ 'ledger.payroll.employeeSocial' | translate }}</th>
+            <th class="hidden text-end min-[768px]:table-cell">{{ 'ledger.payroll.employerSocial' | translate }}</th>
+            <th class="hidden text-end min-[640px]:table-cell">{{ 'ledger.payroll.incomeTax' | translate }}</th>
+            <th>{{ 'ledger.payroll.entry' | translate }}</th>
+            <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+          </tr></thead>
+          <tbody>
+            @for (r of runs(); track r.id) {
+              <tr>
+                <td>
+                  <div class="font-medium">{{ periodLabel(r.period) }}</div>
+                  <div class="num text-[12px] text-secondary">{{ date(r.date) }}</div>
+                </td>
+                <td class="t-num whitespace-nowrap">{{ money(r.grossSalaries) }}</td>
+                <td class="t-num whitespace-nowrap">{{ money(r.netPay) }}</td>
+                <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(r.employeeSocial) }}</td>
+                <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(r.employerSocial) }}</td>
+                <td class="t-num hidden whitespace-nowrap min-[640px]:table-cell">{{ money(r.incomeTax) }}</td>
+                <td>
+                  @if (r.entryId) {
+                    <a class="font-medium underline" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: r.entryId }">{{ 'ledger.payroll.viewEntry' | translate }}</a>
+                  } @else { — }
+                </td>
+                <td class="whitespace-nowrap text-end">
+                  @if (canWrite()) {
+                    <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="openForm(r)" [attr.aria-label]="'bank.edit' | translate"><app-icon name="edit" [size]="16" /></button>
+                    <button type="button" class="btn btn-white btn-icon btn-sm ms-1 w-8" [disabled]="busy()" (click)="remove(r)" [attr.aria-label]="'bank.delete' | translate"><app-icon name="delete" [size]="16" /></button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8">
+                <app-empty-state icon="badge" [title]="'ledger.payroll.emptyTitle' | translate" [text]="'ledger.payroll.emptyText' | translate" />
+              </td></tr>
             }
-          </table>
-        </div>
+          </tbody>
+          @if (runs().length) {
+            <tfoot><tr class="bg-tile font-semibold">
+              <td>{{ 'ledger.payroll.total' | translate }}</td>
+              <td class="t-num whitespace-nowrap">{{ money(totals().gross) }}</td>
+              <td class="t-num whitespace-nowrap">{{ money(totals().net) }}</td>
+              <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(totals().employeeSocial) }}</td>
+              <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(totals().employerSocial) }}</td>
+              <td class="t-num hidden whitespace-nowrap min-[640px]:table-cell">{{ money(totals().incomeTax) }}</td>
+              <td colspan="2"></td>
+            </tr></tfoot>
+          }
+        </table>
       </div>
-    </div>
+    </section>
 
     @if (form(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="payroll-form-title">
-          <div class="modal-header">
-            <h3 id="payroll-form-title" class="modal-title">{{ (f.id ? 'ledger.payroll.editTitle' : 'ledger.payroll.new') | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="form.set(null)" [attr.aria-label]="'bank.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-
-          <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3" [disabled]="busy()">
+      <app-dialog [open]="true" [title]="(f.id ? 'ledger.payroll.editTitle' : 'ledger.payroll.new') | translate" [width]="760"
+        [closeLabel]="'bank.cancel' | translate" (closed)="form.set(null)">
+        <div class="card grid gap-4 p-4">
+          <fieldset class="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 min-[640px]:grid-cols-2" [disabled]="busy()">
             <label class="block"><span class="field-label">{{ 'ledger.payroll.period' | translate }}</span>
-              <input type="month" class="input-field" [ngModel]="f.period" (ngModelChange)="setPeriod(f, $event)" /></label>
+              <input type="month" class="field num" name="payroll-period" [ngModel]="f.period" (ngModelChange)="setPeriod(f, $event)" /></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.date' | translate }}</span>
-              <input type="date" class="input-field" [ngModel]="f.date" (ngModelChange)="f.date = $event; f.dateManual = true; touch()" /></label>
+              <input type="date" class="field num" name="payroll-date" [ngModel]="f.date" (ngModelChange)="f.date = $event; f.dateManual = true; touch()" /></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.gross' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field num" [ngModel]="f.grossSalaries" (ngModelChange)="f.grossSalaries = num($event); touch()" /></label>
+              <input type="number" min="0" step="0.01" class="field num" name="payroll-gross" [ngModel]="f.grossSalaries" (ngModelChange)="f.grossSalaries = num($event); touch()" /></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.employeeSocial' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field num" [ngModel]="f.employeeSocial" (ngModelChange)="f.employeeSocial = num($event); touch()" />
-              <span class="text-xs text-ink-3">{{ 'ledger.payroll.employeeSocialHint' | translate }}</span></label>
+              <input type="number" min="0" step="0.01" class="field num" name="payroll-employee-social" [ngModel]="f.employeeSocial" (ngModelChange)="f.employeeSocial = num($event); touch()" />
+              <span class="mt-1.5 block text-[12px] text-secondary">{{ 'ledger.payroll.employeeSocialHint' | translate }}</span></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.incomeTax' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field num" [ngModel]="f.incomeTax" (ngModelChange)="f.incomeTax = num($event); touch()" /></label>
+              <input type="number" min="0" step="0.01" class="field num" name="payroll-income-tax" [ngModel]="f.incomeTax" (ngModelChange)="f.incomeTax = num($event); touch()" /></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.otherDeductions' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field num" [ngModel]="f.otherDeductions" (ngModelChange)="f.otherDeductions = num($event); touch()" /></label>
+              <input type="number" min="0" step="0.01" class="field num" name="payroll-other" [ngModel]="f.otherDeductions" (ngModelChange)="f.otherDeductions = num($event); touch()" /></label>
             <label class="block"><span class="field-label">{{ 'ledger.payroll.employerSocial' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field num" [ngModel]="f.employerSocial" (ngModelChange)="f.employerSocial = num($event); touch()" />
-              <span class="text-xs text-ink-3">{{ 'ledger.payroll.employerSocialHint' | translate }}</span></label>
+              <input type="number" min="0" step="0.01" class="field num" name="payroll-employer-social" [ngModel]="f.employerSocial" (ngModelChange)="f.employerSocial = num($event); touch()" />
+              <span class="mt-1.5 block text-[12px] text-secondary">{{ 'ledger.payroll.employerSocialHint' | translate }}</span></label>
             <div class="block">
               <span class="field-label">{{ 'ledger.payroll.net' | translate }}</span>
-              <div class="input-field num bg-subtle" [class.text-danger-ink]="net() < 0">{{ money(net()) }}</div>
-              <span class="text-xs text-ink-3">{{ 'ledger.payroll.netHint' | translate }}</span>
+              <div class="num flex h-[42px] items-center rounded-[10px] bg-tile px-3.5 text-[14px] font-semibold" [class.text-danger]="net() < 0">{{ money(net()) }}</div>
+              <span class="mt-1.5 block text-[12px] text-secondary">{{ 'ledger.payroll.netHint' | translate }}</span>
             </div>
           </fieldset>
-          @if (net() < 0) { <p class="field-error">{{ 'ledger.payroll.negativeNet' | translate }}</p> }
+          @if (net() < 0) { <p class="field-error" role="alert">{{ 'ledger.payroll.negativeNet' | translate }}</p> }
+
+          <!-- Payroll calculation: fills the totals from the employees -->
+          <div class="grid gap-2">
+            <div class="flex flex-wrap items-center gap-2 rounded-[10px] bg-tile px-3.5 py-2.5">
+              <app-icon name="calculate" [size]="18" />
+              <span class="min-w-0 flex-1 text-[13px]">{{ 'nx.prc.hint' | translate }}</span>
+              <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || computing() || !periodOk(f)" (click)="compute(f)">{{ (computing() ? 'nx.prc.computing' : 'nx.prc.compute') | translate }}</button>
+            </div>
+            @if (computation(); as c) {
+              @if (c.payslips.length) {
+                <div class="hscroll">
+                  <table class="ptable [&_td]:py-2">
+                    <thead><tr>
+                      <th>{{ 'nx.prc.col.employee' | translate }}</th>
+                      <th class="text-end">{{ 'ledger.payroll.gross' | translate }}</th>
+                      <th class="hidden text-end min-[640px]:table-cell">{{ 'nx.prc.col.social' | translate }}</th>
+                      <th class="text-end">{{ 'nx.prc.col.ir' | translate }}</th>
+                      <th class="text-end">{{ 'ledger.payroll.net' | translate }}</th>
+                      <th class="hidden text-end min-[768px]:table-cell">{{ 'nx.prc.col.employer' | translate }}</th>
+                    </tr></thead>
+                    <tbody>
+                      @for (p of c.payslips; track p.employeeId) {
+                        <tr>
+                          <td>
+                            <div class="font-medium">{{ p.name }}</div>
+                            <div class="text-[12px] text-secondary">
+                              @if (p.daysEmployed < p.daysInMonth) { {{ 'nx.prc.days' | translate: { n: p.daysEmployed, of: p.daysInMonth } }} · }
+                              {{ 'nx.prc.dependents' | translate: { n: p.dependents } }}
+                              @if (p.note === 'CHECK_EXEMPTION') { · <span class="text-conf-mid">{{ 'nx.prc.checkExemption' | translate }}</span> }
+                            </div>
+                          </td>
+                          <td class="t-num whitespace-nowrap">{{ money(p.gross) }}</td>
+                          <td class="t-num hidden whitespace-nowrap min-[640px]:table-cell" [title]="'nx.prc.socialTitle' | translate: { cnss: money(p.cnssEmployee), amo: money(p.amoEmployee) }">{{ money(p.cnssEmployee + p.amoEmployee) }}</td>
+                          <td class="t-num whitespace-nowrap" [title]="'nx.prc.irTitle' | translate: { taxable: money(p.netTaxable), family: money(p.familyReduction) }">{{ money(p.incomeTax) }}</td>
+                          <td class="t-num whitespace-nowrap font-medium">{{ money(p.netPay) }}</td>
+                          <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(p.employerSocial) }}</td>
+                        </tr>
+                      }
+                      <tr class="bg-tile font-semibold">
+                        <td>{{ 'ledger.payroll.total' | translate }}</td>
+                        <td class="t-num whitespace-nowrap">{{ money(c.grossSalaries) }}</td>
+                        <td class="t-num hidden whitespace-nowrap min-[640px]:table-cell">{{ money(c.employeeSocial) }}</td>
+                        <td class="t-num whitespace-nowrap">{{ money(c.incomeTax) }}</td>
+                        <td class="t-num whitespace-nowrap">{{ money(c.netPay) }}</td>
+                        <td class="t-num hidden whitespace-nowrap min-[768px]:table-cell">{{ money(c.employerSocial) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="text-[12px] text-secondary">{{ 'nx.prc.caveat' | translate: { year: c.rulesYear } }}</p>
+              } @else {
+                <p class="text-[13px] text-secondary" role="status">{{ 'nx.prc.none' | translate: { period: periodLabel(c.period) } }}</p>
+              }
+            }
+          </div>
 
           <!-- Cost center split -->
-          <section class="space-y-2 border-t border-line pt-3">
+          <div class="grid gap-2">
             <div class="flex flex-wrap items-center gap-2">
-              <h4 class="text-sm font-semibold text-ink me-auto">{{ 'ledger.payroll.split' | translate }}</h4>
-              <button class="btn-ghost btn-sm" [disabled]="busy() || !groups.costCenters().length" (click)="addSplit(f)"><mat-icon>add</mat-icon>{{ 'ledger.payroll.addSplit' | translate }}</button>
+              <h4 class="me-auto text-[14px] font-semibold">{{ 'ledger.payroll.split' | translate }}</h4>
+              <button type="button" class="btn btn-white btn-sm" [disabled]="busy() || !groups.costCenters().length" (click)="addSplit(f)"><app-icon name="add" [size]="16" />{{ 'ledger.payroll.addSplit' | translate }}</button>
             </div>
-            <p class="text-xs text-ink-3">{{ 'ledger.payroll.splitHint' | translate }}</p>
+            <p class="text-[12px] text-secondary">{{ 'ledger.payroll.splitHint' | translate }}</p>
             @for (s of f.splits; track s.uid) {
               <div class="flex items-center gap-2">
-                <select class="input-field flex-1 min-w-0" [ngModel]="s.costCenterId" (ngModelChange)="s.costCenterId = $event; touch()" [attr.aria-label]="'ledger.costCenter' | translate">
+                <select class="field min-w-0 flex-1" [name]="'payroll-split-center-' + s.uid" [ngModel]="s.costCenterId" (ngModelChange)="s.costCenterId = $event; touch()" [attr.aria-label]="'ledger.costCenter' | translate">
                   <option [ngValue]="null">{{ 'ledger.payroll.pickCostCenter' | translate }}</option>
                   @for (c of groups.costCenters(); track c.id) { <option [ngValue]="c.id">{{ c.code }} · {{ c.name }}</option> }
                 </select>
-                <input type="number" min="0" max="100" step="0.01" class="input-field w-24 text-end" [ngModel]="s.percent" (ngModelChange)="s.percent = num($event); touch()" [attr.aria-label]="'ledger.payroll.percent' | translate" />
-                <span class="text-sm text-ink-3">%</span>
-                <button class="btn-icon btn-sm" (click)="removeSplit(f, s)" [attr.aria-label]="'ledger.cutoff.remove' | translate"><mat-icon class="icon-sm">delete</mat-icon></button>
+                <input type="number" min="0" max="100" step="0.01" class="field num w-24 text-end" [name]="'payroll-split-percent-' + s.uid" [ngModel]="s.percent" (ngModelChange)="s.percent = num($event); touch()" [attr.aria-label]="'ledger.payroll.percent' | translate" />
+                <span class="text-[13px] text-secondary">%</span>
+                <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="removeSplit(f, s)" [attr.aria-label]="'ledger.cutoff.remove' | translate"><app-icon name="delete" [size]="16" /></button>
               </div>
             }
             @if (f.splits.length) {
-              <p class="text-xs" [class.text-danger-ink]="splitTotal() > 100" [class.text-ink-3]="splitTotal() <= 100">{{ 'ledger.payroll.splitTotal' | translate: { n: splitTotal() } }}</p>
+              <p class="num text-[12px]" [class]="splitTotal() > 100 ? 'text-danger' : 'text-secondary'">{{ 'ledger.payroll.splitTotal' | translate: { n: splitTotal() } }}</p>
             }
-          </section>
+          </div>
 
           <label class="block"><span class="field-label">{{ 'ledger.payroll.notes' | translate }}</span>
-            <textarea class="input-field" rows="2" maxlength="2000" [(ngModel)]="f.notes"></textarea></label>
+            <textarea class="field h-auto py-2.5" name="payroll-notes" rows="2" maxlength="2000" [(ngModel)]="f.notes"></textarea></label>
 
           <!-- Entry preview -->
-          <section class="space-y-2 border-t border-line pt-3">
-            <h4 class="text-sm font-semibold text-ink">{{ 'ledger.payroll.preview' | translate }}</h4>
-            <div class="overflow-x-auto">
-              <table class="data-table is-dense">
+          <div class="grid gap-2">
+            <h4 class="text-[14px] font-semibold">{{ 'ledger.payroll.preview' | translate }}</h4>
+            <div class="hscroll">
+              <table class="ptable [&_td]:py-2">
                 <thead><tr>
                   <th>{{ 'ledger.account' | translate }}</th>
-                  <th class="hidden sm:table-cell">{{ 'ledger.costCenter' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.debit' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.credit' | translate }}</th>
+                  <th class="hidden min-[640px]:table-cell">{{ 'ledger.costCenter' | translate }}</th>
+                  <th class="text-end">{{ 'ledger.debit' | translate }}</th>
+                  <th class="text-end">{{ 'ledger.credit' | translate }}</th>
                 </tr></thead>
                 <tbody>
                   @for (l of preview(); track $index) {
                     <tr>
-                      <td><span class="num">{{ l.account }}</span> <span class="text-ink-2">{{ l.label }}</span></td>
-                      <td class="hidden sm:table-cell cell-muted">{{ l.costCenter || '' }}</td>
-                      <td class="col-num num whitespace-nowrap">{{ l.debit ? money(l.debit) : '' }}</td>
-                      <td class="col-num num whitespace-nowrap">{{ l.credit ? money(l.credit) : '' }}</td>
+                      <td><span class="num font-medium">{{ l.account }}</span> <span class="text-secondary">{{ l.label }}</span></td>
+                      <td class="t-muted hidden min-[640px]:table-cell">{{ l.costCenter || '' }}</td>
+                      <td class="t-num whitespace-nowrap">{{ l.debit ? money(l.debit) : '' }}</td>
+                      <td class="t-num whitespace-nowrap">{{ l.credit ? money(l.credit) : '' }}</td>
                     </tr>
                   } @empty {
-                    <tr><td colspan="4" class="row-empty text-sm text-ink-3">{{ 'ledger.payroll.previewEmpty' | translate }}</td></tr>
+                    <tr><td colspan="4" class="t-muted text-center">{{ 'ledger.payroll.previewEmpty' | translate }}</td></tr>
                   }
                   @if (preview().length) {
-                    <tr class="font-semibold">
+                    <tr class="bg-tile font-semibold">
                       <td>{{ 'ledger.payroll.total' | translate }}</td>
-                      <td class="hidden sm:table-cell"></td>
-                      <td class="col-num num whitespace-nowrap">{{ money(previewTotals().debit) }}</td>
-                      <td class="col-num num whitespace-nowrap">{{ money(previewTotals().credit) }}</td>
+                      <td class="hidden min-[640px]:table-cell"></td>
+                      <td class="t-num whitespace-nowrap">{{ money(previewTotals().debit) }}</td>
+                      <td class="t-num whitespace-nowrap">{{ money(previewTotals().credit) }}</td>
                     </tr>
                   }
                 </tbody>
               </table>
             </div>
-          </section>
-
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="form.set(null)">{{ 'bank.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !valid()" (click)="save(f)">{{ (f.id ? 'ledger.payroll.saveRepost' : 'ledger.payroll.post') | translate }}</button>
           </div>
         </div>
-      </div>
+
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'bank.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !valid()" (click)="save(f)">{{ (f.id ? 'ledger.payroll.saveRepost' : 'ledger.payroll.post') | translate }}</button>
+        </div>
+      </app-dialog>
     }
   `,
 })
@@ -240,6 +290,9 @@ export class LedgerPayrollComponent implements OnInit {
   runs = signal<PayrollRun[]>([]);
   busy = signal(false);
   form = signal<PayrollForm | null>(null);
+  /** The calculation shown in the form; cleared when the period changes. */
+  computation = signal<PayrollComputation | null>(null);
+  computing = signal(false);
   /** Bumped on each form edit, so the computed preview follows the plain form object. */
   private version = signal(0);
 
@@ -325,7 +378,53 @@ export class LedgerPayrollComponent implements OnInit {
       otherDeductions: r?.otherDeductions ?? 0, employerSocial: r?.employerSocial ?? null, notes: r?.notes ?? '',
       splits: (r?.costCenterAllocations ?? []).map(a => ({ uid: ++nextUid, costCenterId: a.costCenterId, percent: a.percent })),
     });
+    this.computation.set(null);
     this.touch();
+  }
+
+  /** Voice: opens the period's run (or a new one) and computes it from the employees. */
+  computeFor(period: string): void {
+    if (!this.canWrite() || !/^\d{4}-\d{2}$/.test(period)) return;
+    const year = Number(period.slice(0, 4));
+    this.year.set(year);
+    this.api.list(year).subscribe({
+      next: list => {
+        this.runs.set([...(list ?? [])].sort((a, b) => a.period.localeCompare(b.period)));
+        const existing = this.runs().find(r => r.period === period);
+        this.openForm(existing);
+        const f = this.form();
+        if (!f) return;
+        if (!existing) this.setPeriod(f, period);
+        this.compute(f);
+      },
+      error: e => this.fail(e),
+    });
+  }
+
+  periodOk(f: PayrollForm): boolean { return /^\d{4}-\d{2}$/.test(f.period); }
+
+  /** Fills the totals and the cost center split from the employees' computed month; other deductions stay. */
+  compute(f: PayrollForm): void {
+    if (!this.periodOk(f)) return;
+    const period = f.period;
+    this.computing.set(true);
+    this.api.compute(period).subscribe({
+      next: c => {
+        this.computing.set(false);
+        if (this.form() !== f || f.period !== period) return;
+        this.computation.set(c);
+        if (!c.payslips.length) return;
+        f.grossSalaries = c.grossSalaries;
+        f.employeeSocial = c.employeeSocial;
+        f.incomeTax = c.incomeTax;
+        f.employerSocial = c.employerSocial;
+        if (c.costCenterAllocations.length) {
+          f.splits = c.costCenterAllocations.map(a => ({ uid: ++nextUid, costCenterId: a.costCenterId, percent: a.percent }));
+        }
+        this.touch();
+      },
+      error: e => { this.computing.set(false); this.fail(e); },
+    });
   }
 
   /** The month after the last run of the year shown, or this month. */
@@ -339,6 +438,7 @@ export class LedgerPayrollComponent implements OnInit {
   setPeriod(f: PayrollForm, period: string): void {
     f.period = period;
     if (!f.dateManual && period) f.date = monthEnd(period);
+    this.computation.set(null);
     this.touch();
   }
 

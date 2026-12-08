@@ -1,814 +1,454 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, inject, signal, computed, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { CrmStateService, Deal, Meeting } from '../services/crm-state.service';
 import { ApiService } from '../services/api.service';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
+import { TranslationService } from '../services/translation.service';
 import { AttachmentsComponent } from '../shared/attachments.component';
 import { UserPickerComponent } from '../shared/user-picker.component';
 import { ConfirmService } from '../shared/ui/confirm.service';
 import { AdvancesPanelComponent } from './advances/advances-panel.component';
 import { DealMissionsPanelComponent } from './missions/deal-missions-panel.component';
 import { DeliveryNotesPanelComponent } from './delivery-notes/delivery-notes-panel.component';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
 
+type ActivityKind = 'calls' | 'emails' | 'meetings' | 'recordings' | 'notes' | 'followups';
+interface DealFact { label: string; value: string; chip?: boolean; wide?: boolean; num?: boolean }
+interface DealFactBlock { title: string; rows: DealFact[] }
+
+/** One deal on its own page: header, figures, the four read-only blocks, the activity hub, advances, missions, delivery notes. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-deal-detail',
-  imports: [CommonModule, FormsModule, MatIconModule, RouterLink, CreatedByBadgeComponent, AttachmentsComponent, UserPickerComponent, AdvancesPanelComponent, DealMissionsPanelComponent, DeliveryNotesPanelComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, AvatarComponent, IconComponent, DialogComponent, EmptyStateComponent, SegmentedComponent,
+    AttachmentsComponent, UserPickerComponent, AdvancesPanelComponent, DealMissionsPanelComponent, DeliveryNotesPanelComponent],
   template: `
-    <div class="page max-w-5xl mx-auto">
-      <a routerLink="/sales" class="page-back">
-        <mat-icon class="icon-sm">arrow_back</mat-icon>
-        Back to Sales
-      </a>
+    @if (deal(); as deal) {
+      <app-page [label]="deal.title" [figure]="amountFigure(deal.amount)" [trailing]="' ' + amountUnit(deal.amount)"
+        [action]="deal.stage === 'New' && canWriteDeal() ? ('nx.tdl.confirm' | translate) : ''" (act)="state.updateDealStage(deal.id, 'Confirmed')">
+        <a routerLink="/sales" class="btn btn-white btn-sm mb-2 self-start"><app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'nx.tdl.back' | translate }}</a>
 
-      @if (deal(); as deal) {
         <!-- Header -->
-        <div class="card p-5">
-          <div class="flex justify-between items-start">
-            <div>
-              <h1 class="t-title">{{deal.title}}</h1>
-              <p class="text-sm text-ink-3 mt-1">Client: {{getPartnerName(deal.partnerId)}} · {{deal.dealNumber || 'No deal number'}}</p>
-              <div class="mt-2">
-                <app-created-by-badge [createdBy]="deal.createdBy" [createdAt]="deal.createdAt" />
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="badge badge-neutral">
-                {{deal.stage}}
-              </span>
-              @if (state.currentUserPermissions().canDeleteRecords) {
-                <button (click)="deleteDeal(deal)" title="Delete deal" class="btn-icon btn-sm btn-danger-hover">
-  <mat-icon class="icon-sm">delete</mat-icon>
-</button>
-              }
-            </div>
+        <section class="card flex flex-wrap items-center gap-3 px-5 py-4">
+          <app-avatar [name]="getPartnerName(deal.partnerId)" [size]="52" [square]="true" tone="dark" />
+          <div class="min-w-0 flex-1">
+            <h2 class="card-title truncate">{{ deal.title }}</h2>
+            <p class="card-desc truncate">{{ 'nx.tdl.client' | translate }}: {{ getPartnerName(deal.partnerId) }} · <span class="num">{{ deal.dealNumber || ('nx.tdl.noNumber' | translate) }}</span></p>
+            <p class="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span class="chip chip-neutral">{{ enumLabel('dealStage', deal.stage) }}</span>
+              @if (deal.createdBy && deal.createdAt) { <span class="text-[12px] text-secondary">{{ createdLine(deal) }}</span> }
+            </p>
+          </div>
+          @if (!hasPOForDeal(deal.id) && canCreatePO()) {
+            <button type="button" class="btn btn-white" (click)="openCreatePOModal(deal)"><app-icon name="add_shopping_cart" [size]="18" /> {{ 'nx.tdl.createPo' | translate }}</button>
+          }
+          @if (canCreateTask()) {
+            <button type="button" class="btn btn-white" (click)="openAssignTaskModal(deal.id, deal.title)"><app-icon name="assignment" [size]="18" /> {{ 'nx.tdl.assignTask' | translate }}</button>
+          }
+          @if (state.currentUserPermissions().canDeleteRecords) {
+            <button type="button" class="btn btn-white btn-icon text-danger" (click)="deleteDeal(deal)" [attr.aria-label]="'nx.tdl.del.button' | translate" [title]="'nx.tdl.del.button' | translate"><app-icon name="delete" [size]="18" /></button>
+          }
+        </section>
+
+        <!-- General info & amounts -->
+        <div class="mt-2 grid grid-cols-1 gap-2 min-[768px]:grid-cols-3">
+          <div class="card flex min-h-[78px] flex-col justify-between gap-1 px-5 py-3.5">
+            <span class="flex flex-wrap items-baseline gap-2"><span class="num text-kpi font-medium">{{ formatCurrency(deal.amount) }}</span>
+              @if (deal.discount) { <span class="num text-[12px] font-semibold">{{ 'nx.tdl.discount' | translate: { n: deal.discount } }}</span> }</span>
+            <span class="text-[12px] text-secondary">{{ 'nx.tdl.amountDetails' | translate }}</span>
+          </div>
+          <div class="card flex min-h-[78px] flex-col justify-between gap-1 px-5 py-3.5">
+            <span class="text-[14px] font-medium"><span class="num">#{{ deal.proposalId || ('nx.tdl.na' | translate) }}</span> - {{ getProposalTitle(deal.proposalId) }}</span>
+            <span class="text-[12px] text-secondary">{{ 'nx.tdl.proposal' | translate }}</span>
+          </div>
+          <div class="card flex min-h-[78px] flex-col justify-between gap-1 px-5 py-3.5">
+            <span class="num text-kpi font-medium">{{ deal.orderLines?.length || 0 }}</span>
+            <span class="text-[12px] text-secondary">{{ 'nx.tdl.lines' | translate }}</span>
           </div>
         </div>
+        <section class="card mt-2 px-5 py-4">
+          <h3 class="text-[13px] font-semibold">{{ 'nx.tdl.comments' | translate }}</h3>
+          <p class="mt-1 whitespace-pre-wrap text-[13px] text-secondary">{{ deal.comments || ('nx.tdl.noComments' | translate) }}</p>
+        </section>
 
-        <!-- General Info & Amounts -->
-        <div class="card p-5">
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div>
-              <span class="eyebrow">Amount Details</span>
-              <div class="mt-1">
-                <span class="text-xl font-semibold text-ink">{{formatCurrency(deal.amount)}}</span>
-                @if (deal.discount) {
-                  <span class="text-xs text-ink font-semibold ml-2">({{deal.discount}}% Discount applied)</span>
-                }
-              </div>
-            </div>
-            <div>
-              <span class="eyebrow">Comments / Notes</span>
-              <p class="text-xs text-ink-2 mt-1">{{deal.comments || 'No comments.'}}</p>
-            </div>
-            <div>
-              <span class="eyebrow">Attached Proposal</span>
-              <div class="text-xs text-ink-2 mt-1">#{{deal.proposalId || 'N/A'}} - {{ getProposalTitle(deal.proposalId) }}</div>
-            </div>
+        <!-- Detail grids -->
+        <section class="card mt-2 p-3">
+          <div class="grid gap-2 min-[1024px]:grid-cols-2">
+            @for (block of facts(deal); track block.title) {
+              <section class="card-white rounded-[14px] px-5 py-4">
+                <h3 class="text-[13px] font-semibold">{{ block.title | translate }}</h3>
+                <dl class="mt-2 grid gap-x-6 gap-y-2 min-[560px]:grid-cols-2">
+                  @for (f of block.rows; track f.label) {
+                    <div class="min-w-0" [class]="f.wide ? 'min-[560px]:col-span-2' : ''"><dt class="text-[11px] text-secondary">{{ f.label | translate }}</dt>
+                      <dd class="truncate text-[13px]" [class.num]="f.num" [title]="f.value">@if (f.chip) { <span class="chip chip-neutral">{{ f.value }}</span> } @else { {{ f.value }} }</dd></div>
+                  }
+                </dl>
+              </section>
+            }
           </div>
-        </div>
+        </section>
 
-        <!-- Detail Grids -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 card p-5 text-sm">
-          <!-- Identification & Dates -->
-          <div class="space-y-2">
-            <span class="eyebrow block border-b border-line pb-1.5">1. Identification & Dates</span>
-            <div class="grid grid-cols-2 gap-y-1.5 text-ink-2">
-              <span class="font-medium">Order Number:</span> <span class="text-ink font-semibold">{{ deal.orderNumber || 'N/A' }}</span>
-              <span class="font-medium">Deal Number:</span> <span class="text-ink font-semibold">{{ deal.dealNumber || 'N/A' }}</span>
-              <span class="font-medium">Order Date:</span> <span class="text-ink">{{ deal.orderDate || 'N/A' }}</span>
-              <span class="font-medium">Req. Delivery:</span> <span class="text-ink">{{ deal.requestedDeliveryDate || 'N/A' }}</span>
-              <span class="font-medium">Order Status:</span>
-              <span><span class="badge badge-neutral">{{ deal.orderStatus || 'N/A' }}</span></span>
-            </div>
-          </div>
-
-          <!-- Customer & Delivery -->
-          <div class="space-y-2">
-            <span class="eyebrow block border-b border-line pb-1.5">2. Customer & Delivery</span>
-            <div class="grid grid-cols-3 gap-y-1.5 text-ink-2">
-              <span class="font-medium col-span-1">Account:</span> <span class="col-span-2 text-ink">{{ deal.customerAccount || 'N/A' }}</span>
-              <span class="font-medium col-span-1">Contact:</span> <span class="col-span-2 text-ink font-medium">{{ deal.contactPerson || 'N/A' }}</span>
-              <span class="font-medium col-span-1">Email:</span> <span class="col-span-2 text-ink truncate" [title]="deal.contactEmail">{{ deal.contactEmail || 'N/A' }}</span>
-              <span class="font-medium col-span-1">Phone:</span> <span class="col-span-2 text-ink">{{ deal.contactPhone || 'N/A' }}</span>
-            </div>
-            <div class="mt-1.5 pt-1.5 border-t border-line text-meta text-ink-2 space-y-1">
-              <div><strong class="text-ink-2">Billing:</strong> {{ deal.billingAddress || 'N/A' }}</div>
-              <div><strong class="text-ink-2">Delivery:</strong> {{ deal.deliveryAddress || 'N/A' }}</div>
-            </div>
-          </div>
-
-          <!-- Sales & Commercial -->
-          <div class="space-y-2">
-            <span class="eyebrow block border-b border-line pb-1.5">3. Sales & Commercial</span>
-            <div class="grid grid-cols-2 gap-y-1.5 text-ink-2">
-              <span class="font-medium">Sales Person:</span> <span class="text-ink font-medium">{{ deal.salesPerson || 'N/A' }}</span>
-              <span class="font-medium">Region:</span> <span class="text-ink">{{ deal.salesRegion || 'N/A' }}</span>
-              <span class="font-medium">Currency:</span> <span class="text-ink font-semibold">{{ deal.currency || 'MAD' }}</span>
-              <span class="font-medium">Payment Terms:</span> <span class="text-ink">{{ deal.paymentTerms || 'N/A' }}</span>
-              <span class="font-medium">Total Amount:</span> <span class="text-ink font-semibold">{{ formatCurrency(deal.orderTotalAmount || deal.amount) }}</span>
-            </div>
-          </div>
-
-          <!-- Vendor & Logistics -->
-          <div class="space-y-2">
-            <span class="eyebrow block border-b border-line pb-1.5">4. Vendor & Logistics</span>
-            <div class="grid grid-cols-2 gap-y-1.5 text-ink-2">
-              <span class="font-medium">Vendor Account:</span> <span class="text-ink font-semibold">{{ deal.vendorAccount || 'N/A' }}</span>
-              <span class="font-medium">PO Reference:</span> <span class="text-ink font-semibold">{{ deal.purchaseOrderRef || 'N/A' }}</span>
-              <span class="font-medium">Warehouse:</span> <span class="text-ink">{{ deal.warehouseAddress || 'N/A' }}</span>
-              <span class="font-medium">Transport:</span> <span class="text-ink">{{ deal.transportationService || 'N/A' }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Email Exchange Log -->
+        <!-- Email exchange log -->
         @if (deal.emailExchange) {
-          <div class="card p-4 text-sm space-y-1.5">
-            <div class="text-ink-3 font-semibold flex items-center gap-1 mb-1">
-              <mat-icon class="icon-xs">email</mat-icon> Email Exchange & Confirmation Logs
-            </div>
-            <pre class="whitespace-pre-wrap text-meta text-ink-2 leading-relaxed">{{deal.emailExchange}}</pre>
-          </div>
+          <section class="card mt-2 px-5 py-4">
+            <h3 class="flex items-center gap-1.5 text-[13px] font-semibold"><app-icon name="mail" [size]="16" /> {{ 'nx.tdl.emailLog' | translate }}</h3>
+            <pre class="mt-2 whitespace-pre-wrap font-sans text-[12px] leading-relaxed text-secondary">{{ deal.emailExchange }}</pre>
+          </section>
         }
 
-        <!-- Activity Hub -->
-        <div class="card p-5">
-          <h5 class="text-xs font-semibold text-ink-3 mb-3 flex items-center gap-1.5">
-            <mat-icon class="text-ink icon-sm">forum</mat-icon> Deal Activity Hub
-          </h5>
+        <!-- Activity hub -->
+        <section class="card mt-2 p-3">
+          <h3 class="flex items-center gap-1.5 px-2 pb-2 pt-1 text-[13px] font-semibold"><app-icon name="forum" [size]="16" /> {{ 'nx.tdl.hub' | translate }}</h3>
+          <app-segmented [options]="hubTabs()" [value]="getDealTab(deal.id)" (valueChange)="setDealTab(deal.id, $event)" />
 
-          <!-- Tabs Header -->
-          <div class="flex flex-wrap gap-3 sm:gap-4 border-b border-line mb-4">
-            <button type="button" (click)="setDealTab(deal.id, 'calls')"
-              [class.is-active]="getDealTab(deal.id) === 'calls'"
-              class="tab">
-              <mat-icon class="icon-xs">call</mat-icon>
-              Calls
-              <span class="text-meta">{{ deal.activityLog?.calls?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'emails')"
-              [class.is-active]="getDealTab(deal.id) === 'emails'"
-              class="tab">
-              <mat-icon class="icon-xs">email</mat-icon>
-              Emails
-              <span class="text-meta">{{ deal.activityLog?.emails?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'meetings')"
-              [class.is-active]="getDealTab(deal.id) === 'meetings'"
-              class="tab">
-              <mat-icon class="icon-xs">groups</mat-icon>
-              Meetings
-              <span class="text-meta">{{ deal.activityLog?.meetings?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'recordings')"
-              [class.is-active]="getDealTab(deal.id) === 'recordings'"
-              class="tab">
-              <mat-icon class="icon-xs">videocam</mat-icon>
-              Recordings
-              <span class="text-meta">{{ deal.activityLog?.recordings?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'notes')"
-              [class.is-active]="getDealTab(deal.id) === 'notes'"
-              class="tab">
-              <mat-icon class="icon-xs">note_alt</mat-icon>
-              Notes
-              <span class="text-meta">{{ deal.activityLog?.notes?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'followups')"
-              [class.is-active]="getDealTab(deal.id) === 'followups'"
-              class="tab">
-              <mat-icon class="icon-xs">notification_important</mat-icon>
-              Follow-ups
-              <span class="text-meta">{{ deal.activityLog?.followUps?.length || 0 }}</span>
-            </button>
-            <button type="button" (click)="setDealTab(deal.id, 'calendar')"
-              [class.is-active]="getDealTab(deal.id) === 'calendar'"
-              class="tab">
-              <mat-icon class="icon-xs">calendar_month</mat-icon>
-              Calendar
-            </button>
-          </div>
-
-          <!-- Active Tab Panel -->
-          <div class="bg-subtle border border-line rounded-xl p-4 min-h-[180px]">
-
-            <!-- CALLS TAB -->
-            @if (getDealTab(deal.id) === 'calls') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Phone Calls History</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'calls')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Log Call
-                  </button>
+          @switch (getDealTab(deal.id)) {
+            @case ('calls') {
+              <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+                <div class="flex items-center justify-between gap-2 px-2 pb-1">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.calls.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'calls')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.calls.add' | translate }}</button>
                 </div>
-                <div class="space-y-3">
-                  @for (call of deal.activityLog?.calls; track call.id) {
-                    <div class="bg-surface border border-line-soft rounded-lg p-3 shadow-xs space-y-1.5">
-                      <div class="flex justify-between items-start">
-                        <div class="flex items-center gap-2">
-                          <span class="font-semibold text-ink">{{ call.callerName }}</span>
-                          <span class="text-ink-3 text-meta">{{ call.date }} ({{ call.duration }} min)</span>
-                        </div>
-                        <span [class]="call.outcome === 'Interested' ? 'badge-success' : call.outcome === 'Follow-up' ? 'badge-warning' : 'bg-muted text-ink-2 border-line'"
-                              class="badge">{{ call.outcome }}</span>
-                      </div>
-                      <p class="text-meta text-ink-2 leading-relaxed">{{ call.summary }}</p>
-                    </div>
-                  } @empty {
-                    <div class="text-center py-6 text-ink-3 text-xs">No calls logged yet.</div>
-                  }
-                </div>
-              </div>
+                @for (call of deal.activityLog?.calls; track call.id) {
+                  <div class="arow"><span class="arow-icon"><app-icon name="call" [size]="18" /></span>
+                    <div class="min-w-0 flex-1"><p class="arow-title">{{ call.callerName }}</p><p class="arow-sub whitespace-pre-wrap">{{ call.summary }}</p></div>
+                    <div class="text-end"><span class="chip" [class]="outcomeTone(call.outcome)">{{ enumLabel('callOutcome', call.outcome) }}</span>
+                      <p class="arow-age num mt-1">{{ call.date }} ({{ 'nx.tdl.calls.min' | translate: { n: call.duration } }})</p></div></div>
+                } @empty { <app-empty-state icon="call" [onWhite]="true" [compact]="true" [title]="'nx.tdl.calls.none' | translate" /> }
+              </section>
             }
-
-            <!-- EMAILS TAB -->
-            @if (getDealTab(deal.id) === 'emails') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Email Correspondence Thread</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'emails')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Log Email
-                  </button>
+            @case ('emails') {
+              <section class="card-white mt-2 rounded-[14px] px-5 py-4">
+                <div class="flex items-center justify-between gap-2 pb-2">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.emails.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'emails')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.emails.add' | translate }}</button>
                 </div>
-                <div class="space-y-3">
+                <div class="grid gap-2">
                   @for (email of deal.activityLog?.emails; track email.id) {
-                    <div [class]="email.direction === 'sent' ? 'bg-muted border-line ml-6' : 'bg-surface border-line-soft mr-6'"
-                         class="border rounded-lg p-3 shadow-xs space-y-1.5 transition">
-                      <div class="flex justify-between items-start">
-                        <div>
-                          <span class="font-semibold text-ink text-xs">{{ email.subject }}</span>
-                          <div class="text-meta text-ink-3 mt-0.5">From: {{ email.from }} | To: {{ email.to }}</div>
-                        </div>
-                        <span class="text-meta text-ink-3">{{ email.date }}</span>
+                    <div class="rounded-[14px] px-4 py-3" [class]="email.direction === 'sent' ? 'ms-6 bg-tile' : 'me-6 bg-surface'">
+                      <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0"><p class="text-[13px] font-semibold">{{ email.subject }}</p>
+                          <p class="text-[11px] text-secondary">{{ 'nx.tdl.emails.from' | translate }}: {{ email.from }} | {{ 'nx.tdl.emails.to' | translate }}: {{ email.to }}</p></div>
+                        <span class="arow-age num">{{ email.date }}</span>
                       </div>
-                      <p class="text-meta text-ink-2 leading-relaxed whitespace-pre-wrap">{{ email.body }}</p>
+                      <p class="mt-1.5 whitespace-pre-wrap text-[12px] leading-relaxed text-secondary">{{ email.body }}</p>
                     </div>
                   }
                   @if (deal.emailExchange && (!deal.activityLog || deal.activityLog.emails.length === 0)) {
-                    <div class="bg-surface border border-line-soft rounded-lg p-3 shadow-xs text-meta text-ink-2 leading-relaxed">
-                      <div class="text-ink-3 font-semibold flex items-center gap-1 mb-2">
-                        <mat-icon class="icon-xs">history</mat-icon> Imported Exchange Logs
-                      </div>
-                      <pre class="whitespace-pre-wrap text-meta leading-relaxed">{{ deal.emailExchange }}</pre>
+                    <div class="rounded-[14px] bg-surface px-4 py-3">
+                      <p class="flex items-center gap-1.5 text-[12px] font-semibold text-secondary"><app-icon name="history" [size]="16" /> {{ 'nx.tdl.emails.imported' | translate }}</p>
+                      <pre class="mt-1.5 whitespace-pre-wrap font-sans text-[12px] leading-relaxed text-secondary">{{ deal.emailExchange }}</pre>
                     </div>
                   }
                   @if (!deal.emailExchange && (!deal.activityLog || deal.activityLog.emails.length === 0)) {
-                    <div class="text-center py-6 text-ink-3 text-xs">No email exchanges logged yet.</div>
+                    <app-empty-state icon="mail" [onWhite]="true" [compact]="true" [title]="'nx.tdl.emails.none' | translate" />
                   }
                 </div>
-              </div>
+              </section>
             }
-
-            <!-- MEETINGS TAB -->
-            @if (getDealTab(deal.id) === 'meetings') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Meetings & Technical Demos</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'meetings')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Log Meeting
-                  </button>
+            @case ('meetings') {
+              <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+                <div class="flex items-center justify-between gap-2 px-2 pb-1">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.meetings.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'meetings')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.meetings.add' | translate }}</button>
                 </div>
-                <div class="space-y-3">
-                  @for (meeting of deal.activityLog?.meetings; track meeting.id) {
-                    <div class="bg-surface border border-line-soft rounded-lg p-3 shadow-xs space-y-2">
-                      <div class="flex justify-between items-start">
-                        <div class="flex items-center gap-2">
-                          <span class="font-semibold text-ink text-xs">{{ meeting.title }}</span>
-                          <span [class]="meeting.type === 'teams' ? 'bg-muted text-ink border-line' : meeting.type === 'demo' ? 'bg-muted text-ink border-line' : 'bg-subtle text-ink-2 border-line'"
-                                class="px-1.5 py-0.2 rounded-sm text-meta font-semibold border">{{ meeting.type }}</span>
-                        </div>
-                        <span class="text-meta text-ink-3">{{ meeting.date }} à {{ meeting.time }}</span>
-                      </div>
-                      <div class="text-meta text-ink-3">
-                        <strong>Location:</strong> {{ meeting.location }} |
-                        <strong>Attendees:</strong>
-                        @for (att of meeting.attendees; track $index) {
-                          <span class="inline-block bg-muted text-ink-2 px-1.5 py-0.2 rounded-full mx-0.5">{{ att }}</span>
-                        }
-                      </div>
-                      <p class="text-meta text-ink-2 leading-relaxed border-t border-line-soft pt-1.5">{{ meeting.summary }}</p>
+                @for (meeting of deal.activityLog?.meetings; track meeting.id) {
+                  <div class="arow"><span class="arow-icon"><app-icon name="groups" [size]="18" /></span>
+                    <div class="min-w-0 flex-1">
+                      <p class="arow-title flex flex-wrap items-center gap-1.5">{{ meeting.title }} <span class="chip chip-neutral">{{ enumLabel('meetingType', meeting.type) }}</span></p>
+                      <p class="arow-sub mt-1 flex flex-wrap items-center gap-1">{{ 'nx.tdl.meetings.location' | translate }}: {{ meeting.location }} | {{ 'nx.tdl.meetings.attendees' | translate }}:
+                        @for (att of meeting.attendees; track $index) { <span class="chip chip-neutral">{{ att }}</span> }</p>
+                      <p class="arow-sub mt-1.5 whitespace-pre-wrap border-t border-line pt-1.5">{{ meeting.summary }}</p>
                     </div>
-                  } @empty {
-                    <div class="text-center py-6 text-ink-3 text-xs">No meetings logged yet.</div>
-                  }
-                </div>
-              </div>
+                    <span class="arow-age num">{{ meeting.date }} · {{ meeting.time }}</span></div>
+                } @empty { <app-empty-state icon="groups" [onWhite]="true" [compact]="true" [title]="'nx.tdl.meetings.none' | translate" /> }
+              </section>
             }
-
-            <!-- RECORDINGS TAB -->
-            @if (getDealTab(deal.id) === 'recordings') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Teams Meeting Records</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'recordings')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Add Link
-                  </button>
+            @case ('recordings') {
+              <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+                <div class="flex items-center justify-between gap-2 px-2 pb-1">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.rec.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'recordings')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.rec.add' | translate }}</button>
                 </div>
-                <div class="space-y-2">
-                  @for (rec of deal.activityLog?.recordings; track rec.id) {
-                    <div class="bg-surface border border-line-soft rounded-lg p-3 shadow-xs flex items-center justify-between gap-4">
-                      <div class="flex items-center gap-3">
-                        <div class="w-8 h-8 rounded-lg bg-muted text-ink flex items-center justify-center shrink-0 border border-line">
-                          <mat-icon class="icon-md">videocam</mat-icon>
-                        </div>
-                        <div>
-                          <span class="font-semibold text-ink text-xs block">{{ rec.title }}</span>
-                          <span class="text-meta text-ink-3">{{ rec.date }} | Duration: {{ rec.duration }}</span>
-                        </div>
-                      </div>
-                      <div class="flex gap-2">
-                        <a [href]="rec.meetingLink" target="_blank" class="btn-secondary btn-sm">
-                          <mat-icon class="icon-xs">link</mat-icon> Teams
-                        </a>
-                        <a [href]="rec.recordingLink" target="_blank" class="btn-secondary btn-sm">
-                          <mat-icon class="icon-xs">play_arrow</mat-icon> Record
-                        </a>
-                      </div>
-                    </div>
-                  } @empty {
-                    <div class="text-center py-6 text-ink-3 text-xs">No recording links added yet.</div>
-                  }
-                </div>
-              </div>
+                @for (rec of deal.activityLog?.recordings; track rec.id) {
+                  <div class="arow items-center"><span class="arow-icon"><app-icon name="videocam" [size]="18" /></span>
+                    <div class="min-w-0 flex-1"><p class="arow-title truncate">{{ rec.title }}</p>
+                      <p class="arow-sub num">{{ rec.date }} | {{ 'nx.tdl.rec.duration' | translate }}: {{ rec.duration }}</p></div>
+                    <a [href]="rec.meetingLink" target="_blank" rel="noopener" class="btn btn-surface btn-sm"><app-icon name="link" [size]="16" /> {{ 'nx.tdl.rec.teams' | translate }}</a>
+                    <a [href]="rec.recordingLink" target="_blank" rel="noopener" class="btn btn-surface btn-sm"><app-icon name="play_arrow" [size]="16" /> {{ 'nx.tdl.rec.record' | translate }}</a></div>
+                } @empty { <app-empty-state icon="videocam" [onWhite]="true" [compact]="true" [title]="'nx.tdl.rec.none' | translate" /> }
+              </section>
             }
-
-            <!-- NOTES TAB -->
-            @if (getDealTab(deal.id) === 'notes') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Sales Notes & Comments</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'notes')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Add Note
-                  </button>
+            @case ('notes') {
+              <section class="card-white mt-2 rounded-[14px] px-5 py-4">
+                <div class="flex items-center justify-between gap-2 pb-2">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.notes.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'notes')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.notes.add' | translate }}</button>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="grid gap-2 min-[768px]:grid-cols-2">
                   @for (note of deal.activityLog?.notes; track note.id) {
-                    <div class="bg-muted border border-line rounded-lg p-3 shadow-xs space-y-1.5 relative overflow-hidden">
-                      <div class="absolute top-0 left-0 w-1 h-full bg-ink-3"></div>
-                      <div class="flex justify-between items-center text-meta text-ink-3">
-                        <span>By: {{ note.author }}</span>
-                        <span>{{ note.date }}</span>
-                      </div>
-                      <p class="text-meta text-ink-2 leading-relaxed">{{ note.content }}</p>
+                    <div class="rounded-[14px] border-s-4 border-line bg-surface px-4 py-3">
+                      <p class="flex items-center justify-between gap-2 text-[11px] text-secondary"><span>{{ 'nx.tdl.notes.by' | translate }}: {{ note.author }}</span><span class="num">{{ note.date }}</span></p>
+                      <p class="mt-1.5 whitespace-pre-wrap text-[12px] leading-relaxed">{{ note.content }}</p>
                     </div>
-                  } @empty {
-                    <div class="col-span-2 text-center py-6 text-ink-3 text-xs">No notes added yet.</div>
-                  }
+                  } @empty { <app-empty-state class="min-[768px]:col-span-2" icon="sticky_note_2" [onWhite]="true" [compact]="true" [title]="'nx.tdl.notes.none' | translate" /> }
                 </div>
-              </div>
+              </section>
             }
-
-            <!-- FOLLOW-UPS TAB -->
-            @if (getDealTab(deal.id) === 'followups') {
-              <div class="space-y-4">
-                <div class="flex justify-between items-center">
-                  <span class="eyebrow">Upcoming Alerts & Action Reminders</span>
-                  <button type="button" (click)="openAddActivityModal(deal.id, 'followups')" class="text-ink hover:text-ink text-xs font-semibold flex items-center gap-0.5">
-                    <mat-icon class="icon-sm">add</mat-icon> Add Follow-up
-                  </button>
+            @case ('followups') {
+              <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+                <div class="flex items-center justify-between gap-2 px-2 pb-1">
+                  <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.fu.title' | translate }}</h4>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="openAddActivityModal(deal.id, 'followups')"><app-icon name="add" [size]="16" /> {{ 'nx.tdl.fu.add' | translate }}</button>
                 </div>
-                <div class="space-y-2">
-                  @for (f of deal.activityLog?.followUps; track f.id) {
-                    <div class="bg-surface border border-line-soft rounded-lg p-3 shadow-xs flex items-center justify-between gap-4">
-                      <div class="flex items-center gap-3">
-                        <button type="button" (click)="toggleFollowUpStatus(deal.id, f.id, f.status)" class="btn-icon btn-sm">
-                          <mat-icon class="icon-sm">{{ f.status === 'done' ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
-                        </button>
-                        <div>
-                          <span [class.line-through]="f.status === 'done'" [class.text-ink-3]="f.status === 'done'" class="font-semibold text-ink text-xs block">{{ f.title }}</span>
-                          <span class="text-meta text-ink-3">Due date: {{ f.dueDate }} | Owner: {{ f.assignedTo }}</span>
-                        </div>
-                      </div>
-                      <span [class]="f.status === 'done' ? 'badge-success' : 'badge-warning'" class="badge">
-                        {{ f.status === 'done' ? 'Completed' : 'Pending' }}
-                      </span>
-                    </div>
-                  } @empty {
-                    <div class="text-center py-6 text-ink-3 text-xs">No follow-ups scheduled yet.</div>
-                  }
-                </div>
-              </div>
+                @for (f of deal.activityLog?.followUps; track f.id) {
+                  <div class="arow items-center">
+                    <button type="button" class="btn btn-surface btn-icon btn-sm w-9" (click)="toggleFollowUpStatus(deal.id, f.id, f.status)" [attr.aria-pressed]="f.status === 'done'"
+                      [attr.aria-label]="(f.status === 'done' ? 'nx.tdl.fu.markPending' : 'nx.tdl.fu.markDone') | translate"><app-icon [name]="f.status === 'done' ? 'check_circle' : 'radio_button_unchecked'" [size]="18" /></button>
+                    <div class="min-w-0 flex-1"><p class="arow-title" [class.line-through]="f.status === 'done'" [class.text-faint]="f.status === 'done'">{{ f.title }}</p>
+                      <p class="arow-sub">{{ 'nx.tdl.fu.due' | translate }}: <span class="num">{{ f.dueDate }}</span> | {{ 'nx.tdl.fu.owner' | translate }}: {{ f.assignedTo }}</p></div>
+                    <span class="chip" [class]="f.status === 'done' ? 'chip-pos' : 'chip-neutral text-conf-mid'">{{ (f.status === 'done' ? 'nx.tdl.fu.completed' : 'nx.tdl.fu.pending') | translate }}</span></div>
+                } @empty { <app-empty-state icon="notification_important" [onWhite]="true" [compact]="true" [title]="'nx.tdl.fu.none' | translate" /> }
+              </section>
             }
-
-            <!-- CALENDAR TAB -->
-            @if (getDealTab(deal.id) === 'calendar') {
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <div class="flex justify-between items-center mb-2 px-1">
-                    <span class="eyebrow">Juin 2026</span>
-                    <span class="text-meta text-ink-3 flex items-center gap-0.5 font-semibold">
-                      <span class="w-1.5 h-1.5 bg-primary rounded-full inline-block"></span> Outlook Sync TBD
-                    </span>
+            @case ('calendar') {
+              <div class="mt-2 grid gap-2 min-[768px]:grid-cols-2">
+                <section class="card-white rounded-[14px] px-5 py-4">
+                  <div class="flex items-center justify-between gap-2 pb-2">
+                    <h4 class="text-[13px] font-semibold">{{ 'nx.tdl.cal.month' | translate }}</h4>
+                    <span class="flex items-center gap-1.5 text-[11px] font-medium text-secondary"><span class="size-1.5 rounded-full bg-primary"></span> {{ 'nx.tdl.cal.sync' | translate }}</span>
                   </div>
-                  <div class="card p-2.5">
-                    <div class="grid grid-cols-7 gap-1 text-center font-semibold text-meta text-ink-3 mb-1 border-b border-line-soft pb-1">
-                      @for (h of calendarHeaders; track h) { <div>{{ h }}</div> }
-                    </div>
-                    <div class="grid grid-cols-7 gap-1.5">
-                      @for (day of calendarDays; track day) {
-                        <button type="button" (click)="selectCalendarDay(deal.id, day)"
-                                [class]="isSelectedCalendarDay(deal.id, day) ? 'bg-primary text-on-primary font-semibold' : hasEventsOnDay(deal, day) ? 'bg-muted text-ink font-semibold border-line-strong' : 'bg-subtle text-ink-2 hover:bg-muted border-line-soft border-line-soft'"
-                                class="w-full aspect-square rounded-lg text-meta font-semibold border flex flex-col items-center justify-center relative transition">
-                          {{ day }}
-                          @if (hasEventsOnDay(deal, day) && !isSelectedCalendarDay(deal.id, day)) {
-                            <span class="absolute bottom-1 w-1.5 h-1.5 bg-primary rounded-full"></span>
-                          }
-                        </button>
-                      }
-                    </div>
+                  <div class="grid grid-cols-7 gap-1 border-b border-line pb-1 text-center text-[11px] font-semibold text-secondary">
+                    @for (h of calendarHeaders; track h) { <div>{{ h | translate }}</div> }
                   </div>
-                </div>
-                <div class="flex flex-col justify-between">
-                  <div class="space-y-2">
-                    <span class="eyebrow block mb-2">
-                      Events: {{ getSelectedCalendarDay(deal.id) ? 'Day ' + getSelectedCalendarDay(deal.id) + ' June' : 'Select a day' }}
-                    </span>
-                    <div class="space-y-2">
+                  <div class="mt-1.5 grid grid-cols-7 gap-1.5">
+                    @for (day of calendarDays; track day) {
+                      <button type="button" (click)="selectCalendarDay(deal.id, day)" [attr.aria-pressed]="isSelectedCalendarDay(deal.id, day)"
+                        class="num relative grid aspect-square w-full place-items-center rounded-[10px] border-0 text-[12px] font-semibold transition-colors"
+                        [class]="isSelectedCalendarDay(deal.id, day) ? 'bg-black text-white' : hasEventsOnDay(deal, day) ? 'bg-tile text-black' : 'bg-surface text-secondary'">
+                        {{ day }}
+                        @if (hasEventsOnDay(deal, day) && !isSelectedCalendarDay(deal.id, day)) { <span class="absolute bottom-1 size-1.5 rounded-full bg-primary"></span> }
+                      </button>
+                    }
+                  </div>
+                </section>
+                <section class="card-white flex flex-col justify-between rounded-[14px] px-5 py-4">
+                  <div>
+                    <h4 class="pb-2 text-[13px] font-semibold">{{ 'nx.tdl.cal.events' | translate }}:
+                      {{ getSelectedCalendarDay(deal.id) ? ('nx.tdl.cal.day' | translate: { n: getSelectedCalendarDay(deal.id) }) : ('nx.tdl.cal.select' | translate) }}</h4>
+                    <div class="grid gap-2">
                       @for (m of getEventsOnDay(deal, getSelectedCalendarDay(deal.id) || 15); track m.id) {
-                        <div class="bg-surface border border-line rounded-lg p-2.5 shadow-xs">
-                          <div class="flex justify-between items-center mb-1">
-                            <span class="font-semibold text-ink text-xs">{{ m.title }}</span>
-                            <span class="text-meta text-ink-3">{{ m.time }}</span>
-                          </div>
-                          <div class="text-meta text-ink-3 mb-1">Type: {{ m.type }} | Location: {{ m.location }}</div>
-                          <p class="text-meta text-ink-2 line-clamp-2 leading-relaxed">{{ m.summary }}</p>
+                        <div class="rounded-[14px] bg-surface px-4 py-3">
+                          <p class="flex items-center justify-between gap-2"><span class="text-[13px] font-semibold">{{ m.title }}</span><span class="arow-age num">{{ m.time }}</span></p>
+                          <p class="text-[11px] text-secondary">{{ 'nx.col.type' | translate }}: {{ enumLabel('meetingType', m.type) }} | {{ 'nx.tdl.meetings.location' | translate }}: {{ m.location }}</p>
+                          <p class="mt-1 line-clamp-2 text-[12px] leading-relaxed text-secondary">{{ m.summary }}</p>
                         </div>
-                      } @empty {
-                        <div class="text-center py-8 text-ink-3 text-meta bg-surface border border-line-soft rounded-xl">No meetings scheduled on this day.</div>
-                      }
+                      } @empty { <app-empty-state icon="event_busy" [onWhite]="true" [compact]="true" [title]="'nx.tdl.cal.none' | translate" /> }
                     </div>
                   </div>
-                  <div class="text-meta bg-muted text-ink-3 rounded-lg p-2.5 border border-line-soft mt-4 leading-relaxed">
-                    Tip: Meetings logged in the Meetings tab automatically populate this calendar view.
-                  </div>
-                </div>
+                  <p class="mt-4 rounded-[10px] bg-surface px-3 py-2.5 text-[11px] leading-relaxed text-secondary">{{ 'nx.tdl.cal.tip' | translate }}</p>
+                </section>
               </div>
             }
+          }
 
-            <div class="mt-6 pt-4 border-t border-line-soft">
-              <app-attachments ownerEntityType="DEAL" [ownerEntityId]="deal.id" [canWrite]="canWriteDeal()" />
-            </div>
-
+          <div class="card-white mt-2 rounded-[14px] px-5 py-4">
+            <app-attachments ownerEntityType="DEAL" [ownerEntityId]="deal.id" [canWrite]="canWriteDeal()" />
           </div>
-        </div>
+        </section>
 
         <!-- Advance invoices (acomptes) of this deal -->
-        <div class="card p-5">
+        <div class="mt-2 grid gap-2">
           <app-advances-panel [partnerId]="deal.partnerId" [dealId]="deal.id" [baseAmount]="deal.amount || 0"
                               [sourceLabel]="(deal.dealNumber || deal.title) + ' · ' + getPartnerName(deal.partnerId)" />
         </div>
 
         <!-- Mission(s) of this deal, and its delivery slips (phase 3C) -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="card p-5"><app-deal-missions-panel [dealId]="deal.id" /></div>
-          <div class="card p-5"><app-delivery-notes-panel [dealId]="deal.id" /></div>
+        <div class="mt-2 grid grid-cols-1 items-start gap-2 min-[1024px]:grid-cols-2">
+          <app-deal-missions-panel [dealId]="deal.id" />
+          <app-delivery-notes-panel [dealId]="deal.id" />
         </div>
-
-        <!-- Footer Actions -->
-        <div class="card p-4 flex justify-between items-center">
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-ink-3">Lines: {{ deal.orderLines?.length || 0 }} items</span>
-          </div>
-          <div class="flex gap-2">
-            @if (!hasPOForDeal(deal.id) && canCreatePO()) {
-              <button (click)="openCreatePOModal(deal)" class="btn-secondary btn-sm">
-                <mat-icon class="mr-1 icon-sm">add_shopping_cart</mat-icon> Create PO (Operations)
-              </button>
-            }
-            @if (canCreateTask()) {
-              <button (click)="openAssignTaskModal(deal.id, deal.title)" class="btn-secondary btn-sm">
-                <mat-icon class="icon-sm">assignment</mat-icon> Assign Task
-              </button>
-            }
-            @if (deal.stage === 'New' && canWriteDeal()) {
-              <button (click)="state.updateDealStage(deal.id, 'Confirmed')" class="btn-primary btn-sm">
-                <mat-icon class="mr-1 icon-sm">check</mat-icon> Confirm Deal
-              </button>
-            }
-          </div>
-        </div>
-      } @else {
-        <div class="bg-surface border border-line rounded-2xl p-16 text-center space-y-3">
-          <div class="w-16 h-16 bg-muted text-ink-3 rounded-full flex items-center justify-center mx-auto">
-            <mat-icon>error_outline</mat-icon>
-          </div>
-          <h2 class="card-title">Deal not found</h2>
-          <p class="text-xs text-ink-3 max-w-xs mx-auto">The requested deal does not exist or may have been deleted.</p>
-          <a routerLink="/sales" class="inline-block bg-muted text-ink border border-line px-4 py-2 rounded-xl text-xs font-semibold transition shadow-xs">Return to Sales</a>
-        </div>
-      }
-    </div>
+      </app-page>
+    } @else {
+      <app-page [label]="'nx.pill.deals' | translate" figure="—">
+        <a routerLink="/sales" class="btn btn-white btn-sm mb-2 self-start"><app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'nx.tdl.back' | translate }}</a>
+        <section class="card px-6">
+          <app-empty-state icon="error" [title]="'nx.tdl.notFound' | translate" [text]="'nx.tdl.notFoundText' | translate">
+            <a routerLink="/sales" class="btn btn-black btn-sm">{{ 'nx.tdl.return' | translate }}</a>
+          </app-empty-state>
+        </section>
+      </app-page>
+    }
 
     <!-- Add Activity Modal -->
     @if (addActivityModalOpen(); as modal) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg">
-          <div class="flex items-center justify-between">
-            <h3 class="modal-title capitalize">{{ modal.type }} Log</h3>
-            <button type="button" (click)="addActivityModalOpen.set(null)" class="btn-icon btn-sm">
-              <mat-icon class="icon-sm">close</mat-icon>
-            </button>
-          </div>
-
+      <app-dialog [open]="true" [width]="640" [title]="('nx.tdl.act.title.' + modal.type) | translate" [closeLabel]="'nx.common.close' | translate" (closed)="addActivityModalOpen.set(null)">
+        <div class="card grid gap-3 p-4">
           @if (modal.type === 'calls') {
-            <div class="space-y-3">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="date" class="field-label mb-1.5">Date</label>
-                  <input id="date" [(ngModel)]="newActivityInput.calls.date" type="date" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="duration_min" class="field-label mb-1.5">Duration (min)</label>
-                  <input id="duration_min" [(ngModel)]="newActivityInput.calls.duration" type="number" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="caller_name" class="field-label mb-1.5">Caller Name</label>
-                <input id="caller_name" [(ngModel)]="newActivityInput.calls.callerName" type="text" class="input-field w-full">
-              </div>
-              <div>
-                <label for="summary" class="field-label mb-1.5">Summary</label>
-                <textarea id="summary" [(ngModel)]="newActivityInput.calls.summary" rows="3" class="input-field w-full"></textarea>
-              </div>
-              <div>
-                <label for="outcome" class="field-label mb-1.5">Outcome</label>
-                <select id="outcome" [(ngModel)]="newActivityInput.calls.outcome" class="input-field w-full">
-                  <option value="Interested">Interested</option>
-                  <option value="Follow-up">Follow-up</option>
-                  <option value="Not Interested">Not Interested</option>
-                </select>
-              </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.date' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.calls.date" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.f.durationMin' | translate }}</span><input class="field num" type="number" [(ngModel)]="newActivityInput.calls.duration" /></label>
             </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.caller' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.calls.callerName" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.summary' | translate }}</span><textarea class="field" rows="3" [(ngModel)]="newActivityInput.calls.summary"></textarea></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.outcome' | translate }}</span>
+              <select class="field" [(ngModel)]="newActivityInput.calls.outcome">
+                @for (o of callOutcomes; track o) { <option [value]="o">{{ enumLabel('callOutcome', o) }}</option> }
+              </select></label>
           }
-
           @if (modal.type === 'emails') {
-            <div class="space-y-3">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="date" class="field-label mb-1.5">Date</label>
-                  <input id="date" [(ngModel)]="newActivityInput.emails.date" type="date" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="direction" class="field-label mb-1.5">Direction</label>
-                  <select id="direction" [(ngModel)]="newActivityInput.emails.direction" class="input-field w-full">
-                    <option value="sent">Sent</option>
-                    <option value="received">Received</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label for="subject" class="field-label mb-1.5">Subject</label>
-                <input id="subject" [(ngModel)]="newActivityInput.emails.subject" type="text" class="input-field w-full">
-              </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="from" class="field-label mb-1.5">From</label>
-                  <input id="from" [(ngModel)]="newActivityInput.emails.from" type="text" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="to" class="field-label mb-1.5">To</label>
-                  <input id="to" [(ngModel)]="newActivityInput.emails.to" type="text" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="body" class="field-label mb-1.5">Body</label>
-                <textarea id="body" [(ngModel)]="newActivityInput.emails.body" rows="3" class="input-field w-full"></textarea>
-              </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.date' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.emails.date" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.f.direction' | translate }}</span>
+                <select class="field" [(ngModel)]="newActivityInput.emails.direction">
+                  <option value="sent">{{ 'nx.e.emailDir.sent' | translate }}</option>
+                  <option value="received">{{ 'nx.e.emailDir.received' | translate }}</option>
+                </select></label>
             </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.subject' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.emails.subject" /></label>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.tdl.emails.from' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.emails.from" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.emails.to' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.emails.to" /></label>
+            </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.body' | translate }}</span><textarea class="field" rows="3" [(ngModel)]="newActivityInput.emails.body"></textarea></label>
           }
-
           @if (modal.type === 'meetings') {
-            <div class="space-y-3">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="date" class="field-label mb-1.5">Date</label>
-                  <input id="date" [(ngModel)]="newActivityInput.meetings.date" type="date" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="time" class="field-label mb-1.5">Time</label>
-                  <input id="time" [(ngModel)]="newActivityInput.meetings.time" type="text" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="title" class="field-label mb-1.5">Title</label>
-                <input id="title" [(ngModel)]="newActivityInput.meetings.title" type="text" class="input-field w-full">
-              </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="type" class="field-label mb-1.5">Type</label>
-                  <select id="type" [(ngModel)]="newActivityInput.meetings.type" class="input-field w-full">
-                    <option value="teams">Teams</option>
-                    <option value="demo">Demo</option>
-                    <option value="physical">Physical</option>
-                  </select>
-                </div>
-                <div>
-                  <label for="location" class="field-label mb-1.5">Location</label>
-                  <input id="location" [(ngModel)]="newActivityInput.meetings.location" type="text" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="attendees_comma_sepa" class="field-label mb-1.5">Attendees (comma separated)</label>
-                <input id="attendees_comma_sepa" [(ngModel)]="newActivityInput.meetings.attendees" type="text" class="input-field w-full">
-              </div>
-              <div>
-                <label for="summary" class="field-label mb-1.5">Summary</label>
-                <textarea id="summary" [(ngModel)]="newActivityInput.meetings.summary" rows="2" class="input-field w-full"></textarea>
-              </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.date' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.meetings.date" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.f.time' | translate }}</span><input class="field num" type="text" [(ngModel)]="newActivityInput.meetings.time" /></label>
             </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.title' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.meetings.title" /></label>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.type' | translate }}</span>
+                <select class="field" [(ngModel)]="newActivityInput.meetings.type">
+                  @for (m of meetingTypes; track m) { <option [value]="m">{{ enumLabel('meetingType', m) }}</option> }
+                </select></label>
+              <label><span class="field-label">{{ 'nx.tdl.meetings.location' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.meetings.location" /></label>
+            </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.attendees' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.meetings.attendees" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.summary' | translate }}</span><textarea class="field" rows="2" [(ngModel)]="newActivityInput.meetings.summary"></textarea></label>
           }
-
           @if (modal.type === 'recordings') {
-            <div class="space-y-3">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="date" class="field-label mb-1.5">Date</label>
-                  <input id="date" [(ngModel)]="newActivityInput.recordings.date" type="date" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="duration" class="field-label mb-1.5">Duration</label>
-                  <input id="duration" [(ngModel)]="newActivityInput.recordings.duration" type="text" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="title" class="field-label mb-1.5">Title</label>
-                <input id="title" [(ngModel)]="newActivityInput.recordings.title" type="text" class="input-field w-full">
-              </div>
-              <div>
-                <label for="meeting_link" class="field-label mb-1.5">Meeting Link</label>
-                <input id="meeting_link" [(ngModel)]="newActivityInput.recordings.meetingLink" type="text" class="input-field w-full">
-              </div>
-              <div>
-                <label for="recording_link" class="field-label mb-1.5">Recording Link</label>
-                <input id="recording_link" [(ngModel)]="newActivityInput.recordings.recordingLink" type="text" class="input-field w-full">
-              </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.date' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.recordings.date" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.rec.duration' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.recordings.duration" /></label>
             </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.title' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.recordings.title" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.meetingLink' | translate }}</span><input class="field" type="text" dir="ltr" [(ngModel)]="newActivityInput.recordings.meetingLink" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.recordingLink' | translate }}</span><input class="field" type="text" dir="ltr" [(ngModel)]="newActivityInput.recordings.recordingLink" /></label>
           }
-
           @if (modal.type === 'notes') {
-            <div class="space-y-3">
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="date" class="field-label mb-1.5">Date</label>
-                  <input id="date" [(ngModel)]="newActivityInput.notes.date" type="date" class="input-field w-full">
-                </div>
-                <div>
-                  <label for="author" class="field-label mb-1.5">Author</label>
-                  <input id="author" [(ngModel)]="newActivityInput.notes.author" type="text" class="input-field w-full">
-                </div>
-              </div>
-              <div>
-                <label for="content" class="field-label mb-1.5">Content</label>
-                <textarea id="content" [(ngModel)]="newActivityInput.notes.content" rows="4" class="input-field w-full"></textarea>
-              </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label><span class="field-label">{{ 'nx.col.date' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.notes.date" /></label>
+              <label><span class="field-label">{{ 'nx.tdl.f.author' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.notes.author" /></label>
             </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.content' | translate }}</span><textarea class="field" rows="4" [(ngModel)]="newActivityInput.notes.content"></textarea></label>
           }
-
           @if (modal.type === 'followups') {
-            <div class="space-y-3">
-              <div>
-                <label for="due_date" class="field-label mb-1.5">Due Date</label>
-                <input id="due_date" [(ngModel)]="newActivityInput.followups.dueDate" type="date" class="input-field w-full">
-              </div>
-              <div>
-                <label for="title" class="field-label mb-1.5">Title</label>
-                <input id="title" [(ngModel)]="newActivityInput.followups.title" type="text" placeholder="e.g. Send quotation" class="input-field w-full">
-              </div>
-              <div>
-                <label for="assigned_to" class="field-label mb-1.5">Assigned To</label>
-                <input id="assigned_to" [(ngModel)]="newActivityInput.followups.assignedTo" type="text" class="input-field w-full">
-              </div>
-            </div>
+            <label><span class="field-label">{{ 'nx.tdl.f.dueDate' | translate }}</span><input class="field num" type="date" [(ngModel)]="newActivityInput.followups.dueDate" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.title' | translate }}</span><input class="field" type="text" [placeholder]="'nx.tdl.f.fuPlaceholder' | translate" [(ngModel)]="newActivityInput.followups.title" /></label>
+            <label><span class="field-label">{{ 'nx.tdl.f.assignedTo' | translate }}</span><input class="field" type="text" [(ngModel)]="newActivityInput.followups.assignedTo" /></label>
           }
-
-          <div class="flex justify-end gap-2 pt-2 border-t border-line-soft">
-            <button (click)="addActivityModalOpen.set(null)" class="btn-secondary">Cancel</button>
-            <button (click)="saveActivityEntry()" class="btn-primary">Save</button>
-          </div>
         </div>
-      </div>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="btn btn-surface" (click)="addActivityModalOpen.set(null)">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="saveActivityEntry()">{{ 'nx.common.save' | translate }}</button>
+        </div>
+      </app-dialog>
     }
 
     <!-- Create PO Modal -->
     @if (poModalOpen()) {
-      <div class="modal-backdrop">
-        <div class="modal modal-xl">
-          <h3 class="modal-title shrink-0">Create Purchase Order</h3>
-          <p class="text-xs text-ink-3 shrink-0">Creating Purchase Order linked to: <strong>{{selectedDealForPO()?.title}}</strong></p>
-
-          <div class="space-y-4 overflow-y-auto pr-1 flex-1">
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label for="vendor" class="field-label">Vendor</label>
-                <button (click)="showNewVendorForm.set(!showNewVendorForm())" class="text-ink hover:text-ink text-meta font-semibold">
-                  {{ showNewVendorForm() ? 'Select Existing' : '+ Create New Vendor Inline' }}
-                </button>
-              </div>
-              @if (showNewVendorForm()) {
-                <div class="grid grid-cols-2 gap-3">
-                  <input [(ngModel)]="newVendorData.name" type="text" placeholder="Vendor name" class="input-field">
-                  <input [(ngModel)]="newVendorData.email" type="email" placeholder="Email" class="input-field">
-                  <input [(ngModel)]="newVendorData.phone" type="text" placeholder="Phone" class="input-field">
-                  <input [(ngModel)]="newVendorData.city" type="text" placeholder="City" class="input-field">
-                </div>
-              } @else {
-                <select [(ngModel)]="selectedVendorId" class="input-field w-full">
-                  @for (v of state.vendors(); track v.id) {
-                    <option [value]="v.id">{{ v.name }}</option>
-                  }
-                </select>
-              }
-            </div>
-
-            <div>
-              <label for="delivery_date" class="field-label mb-1.5">Delivery Date</label>
-              <input id="delivery_date" [(ngModel)]="newPoDeliveryDate" type="date" class="input-field w-full">
-            </div>
-
-            <div class="space-y-2">
-              <label for="line_items" class="field-label">Line Items</label>
-              <div class="space-y-2">
-                @for (line of poLines(); track $index) {
-                  <div class="grid grid-cols-12 gap-2 items-center">
-                    <input [(ngModel)]="line.item" placeholder="Item name" class="input-field col-span-4">
-                    <input [(ngModel)]="line.qty" type="number" class="input-field col-span-2 text-center" placeholder="Qty">
-                    <input [(ngModel)]="line.unitPrice" type="number" class="input-field col-span-3 text-right" placeholder="Unit price">
-                    <select [(ngModel)]="line.type" class="input-field col-span-2">
-                      <option value="software">Software</option>
-                      <option value="hardware">Hardware</option>
-                      <option value="service">Service</option>
-                    </select>
-                    <button type="button" (click)="removePoLine($index)" class="btn-icon btn-sm">
-                      <mat-icon class="icon-sm">delete</mat-icon>
-                    </button>
-                  </div>
-                }
-              </div>
-              <button (click)="addPoLineItem()" class="text-ink hover:text-ink text-xs font-semibold flex items-center mt-1">
-                <mat-icon class="icon-sm">add_circle</mat-icon> Add Line Item
+      <app-dialog [open]="true" [width]="860" [title]="'nx.tdl.po.title' | translate" [subtitle]="('nx.tdl.po.linked' | translate) + ' ' + (selectedDealForPO()?.title || '')"
+        [closeLabel]="'nx.common.close' | translate" (closed)="poModalOpen.set(false); clearPoLocalState()">
+        <div class="card grid gap-4 p-4">
+          <div>
+            <div class="mb-1.5 flex items-center justify-between gap-2">
+              <span class="field-label mb-0" id="tdl-po-vendor">{{ 'nx.tdl.po.vendor' | translate }}</span>
+              <button type="button" class="btn btn-white btn-sm" (click)="showNewVendorForm.set(!showNewVendorForm())">
+                {{ (showNewVendorForm() ? 'nx.tdl.po.selectExisting' : 'nx.tdl.po.newVendor') | translate }}
               </button>
             </div>
+            @if (showNewVendorForm()) {
+              <div class="grid grid-cols-2 gap-3">
+                <input class="field" type="text" [(ngModel)]="newVendorData.name" [placeholder]="'nx.tdl.po.vendorName' | translate" [attr.aria-label]="'nx.tdl.po.vendorName' | translate" />
+                <input class="field" type="email" dir="ltr" [(ngModel)]="newVendorData.email" [placeholder]="'nx.col.email' | translate" [attr.aria-label]="'nx.col.email' | translate" />
+                <input class="field num" type="text" dir="ltr" [(ngModel)]="newVendorData.phone" [placeholder]="'nx.col.phone' | translate" [attr.aria-label]="'nx.col.phone' | translate" />
+                <input class="field" type="text" [(ngModel)]="newVendorData.city" [placeholder]="'nx.col.city' | translate" [attr.aria-label]="'nx.col.city' | translate" />
+              </div>
+            } @else {
+              <select class="field" aria-labelledby="tdl-po-vendor" [ngModel]="selectedVendorId()" (ngModelChange)="selectedVendorId.set($event)">
+                @for (v of state.vendors(); track v.id) {
+                  <option [value]="v.id">{{ v.name }}</option>
+                }
+              </select>
+            }
           </div>
 
-          <div class="flex justify-between items-center border-t border-line-soft pt-4 shrink-0">
-            <span class="text-sm text-ink-3">Total: <strong class="text-ink">{{ formatCurrency(getPoTotal()) }}</strong></span>
-            <div class="flex gap-2">
-              <button (click)="poModalOpen.set(false); clearPoLocalState()" class="btn-secondary">Cancel</button>
-              <button (click)="saveDraftPO()" class="btn-secondary">Save as Draft</button>
-              <button (click)="savePurchaseOrder()" class="btn-primary">Create & Send PO</button>
+          <label><span class="field-label">{{ 'nx.tdl.po.deliveryDate' | translate }}</span><input class="field num" type="date" [(ngModel)]="newPoDeliveryDate" /></label>
+
+          <div>
+            <span class="field-label">{{ 'nx.tdl.po.lineItems' | translate }}</span>
+            <div class="grid gap-2">
+              @for (line of poLines(); track $index) {
+                <div class="grid grid-cols-12 items-center gap-2">
+                  <input class="field col-span-12 min-[768px]:col-span-4" [(ngModel)]="line.item" [placeholder]="'nx.tdl.po.item' | translate" [attr.aria-label]="'nx.tdl.po.item' | translate" />
+                  <input class="field num col-span-3 text-center min-[768px]:col-span-2" type="number" [(ngModel)]="line.qty" [placeholder]="'nx.tdl.po.qty' | translate" [attr.aria-label]="'nx.tdl.po.qty' | translate" />
+                  <input class="field num col-span-4 text-end min-[768px]:col-span-3" type="number" [(ngModel)]="line.unitPrice" [placeholder]="'nx.tdl.po.unitPrice' | translate" [attr.aria-label]="'nx.tdl.po.unitPrice' | translate" />
+                  <select class="field col-span-4 min-[768px]:col-span-2" [(ngModel)]="line.type" [attr.aria-label]="'nx.col.type' | translate">
+                    @for (t of poLineTypes; track t) { <option [value]="t">{{ enumLabel('poLineType', t) }}</option> }
+                  </select>
+                  <button type="button" class="btn btn-white btn-icon btn-sm col-span-1 w-8" (click)="removePoLine($index)" [attr.aria-label]="'nx.tdl.po.removeLine' | translate"><app-icon name="delete" [size]="16" /></button>
+                </div>
+              }
             </div>
+            <button type="button" class="btn btn-white btn-sm mt-2" (click)="addPoLineItem()"><app-icon name="add_circle" [size]="16" /> {{ 'nx.tdl.po.addLine' | translate }}</button>
           </div>
         </div>
-      </div>
+
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[13px] text-secondary">{{ 'nx.tdl.po.total' | translate }}: <strong class="num text-black">{{ formatCurrency(getPoTotal()) }}</strong></span>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-surface" (click)="poModalOpen.set(false); clearPoLocalState()">{{ 'nx.common.cancel' | translate }}</button>
+            <button type="button" class="btn btn-surface" (click)="saveDraftPO()">{{ 'nx.tdl.po.saveDraft' | translate }}</button>
+            <button type="button" class="btn btn-black" (click)="savePurchaseOrder()">{{ 'nx.tdl.po.send' | translate }}</button>
+          </div>
+        </div>
+      </app-dialog>
     }
 
     <!-- Assign Task Modal -->
     @if (assignTaskModalOpen(); as ctx) {
-      <div class="modal-backdrop">
-        <div class="modal modal-md">
-          <div class="flex items-center justify-between">
-            <h3 class="modal-title">Assign Task</h3>
-            <button (click)="assignTaskModalOpen.set(null)" class="btn-icon btn-sm">
-              <mat-icon class="icon-sm">close</mat-icon>
-            </button>
-          </div>
-          <p class="text-xs text-ink-3">For: <strong>{{ ctx.entityTitle }}</strong></p>
-
-          <div class="space-y-3">
-            <div>
-              <label for="task_title" class="field-label mb-1.5">Task Title</label>
-              <input id="task_title" [(ngModel)]="assignTaskData.title" type="text" placeholder="e.g. Review deal terms" class="input-field w-full">
-            </div>
-            <div>
-              <label for="description" class="field-label mb-1.5">Description</label>
-              <textarea id="description" [(ngModel)]="assignTaskData.description" rows="2" class="input-field w-full"></textarea>
-            </div>
-            <div>
-              <label for="assigned_team" class="field-label mb-1.5">Assigned Team</label>
-              <select id="assigned_team" [(ngModel)]="assignTaskData.assignedTeamId" class="input-field w-full">
-                <option value="">Unassigned</option>
-                @for (team of state.teams(); track team.id) {
-                  <option [value]="team.id">{{ team.name }}</option>
-                }
-              </select>
-            </div>
-            <div>
-              <span class="block text-xs font-semibold text-ink-3 mb-1">Assigned To</span>
-              <app-user-picker [(value)]="assignTaskData.assignedToUserId" placeholder="— Select —" />
-            </div>
-          </div>
-
-          <div class="flex justify-end gap-2 pt-2 border-t border-line-soft">
-            <button (click)="assignTaskModalOpen.set(null)" class="btn-secondary">Cancel</button>
-            <button (click)="saveAssignTask()" class="btn-primary">Create Task</button>
+      <app-dialog [open]="true" [width]="520" [title]="'nx.tdl.assignTask' | translate" [subtitle]="('nx.tdl.task.for' | translate) + ' ' + ctx.entityTitle"
+        [closeLabel]="'nx.common.close' | translate" (closed)="assignTaskModalOpen.set(null)">
+        <div class="card grid gap-3 p-4">
+          <label><span class="field-label">{{ 'nx.tdl.task.title' | translate }}</span><input class="field" type="text" [(ngModel)]="assignTaskData.title" [placeholder]="'nx.tdl.task.titlePlaceholder' | translate" /></label>
+          <label><span class="field-label">{{ 'nx.col.description' | translate }}</span><textarea class="field" rows="2" [(ngModel)]="assignTaskData.description"></textarea></label>
+          <label><span class="field-label">{{ 'nx.tdl.task.team' | translate }}</span>
+            <select class="field" [(ngModel)]="assignTaskData.assignedTeamId">
+              <option value="">{{ 'nx.tdl.task.unassigned' | translate }}</option>
+              @for (team of state.teams(); track team.id) {
+                <option [value]="team.id">{{ team.name }}</option>
+              }
+            </select></label>
+          <div>
+            <span class="field-label">{{ 'nx.tdl.f.assignedTo' | translate }}</span>
+            <app-user-picker [(value)]="assignTaskData.assignedToUserId" [placeholder]="'nx.tdl.task.select' | translate" />
           </div>
         </div>
-      </div>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="btn btn-surface" (click)="assignTaskModalOpen.set(null)">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="saveAssignTask()">{{ 'nx.tdl.task.create' | translate }}</button>
+        </div>
+      </app-dialog>
     }
-  `
+  `,
 })
 export class DealDetailComponent {
   private confirmDialog = inject(ConfirmService);
@@ -816,6 +456,7 @@ export class DealDetailComponent {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private api = inject(ApiService);
+  private i18n = inject(TranslationService);
 
   canWriteDeal(): boolean { return this.state.hasAuthority('DEALS_WRITE'); }
   canCreatePO(): boolean { return this.state.hasAuthority('PURCHASE_ORDERS_CREATE'); }
@@ -834,7 +475,7 @@ export class DealDetailComponent {
 
   async deleteDeal(deal: Deal) {
     if (!this.state.hasAuthority('DEALS_DELETE')) return;
-    if (await this.confirmDialog.ask({ title: 'Delete deal?', message: `"${deal.title}" will be permanently deleted. This cannot be undone.`, confirmLabel: 'Delete deal', danger: true })) {
+    if (await this.confirmDialog.ask({ title: this.i18n.t('nx.tdl.del.title'), message: this.i18n.t('nx.tdl.del.message', { title: deal.title }), confirmLabel: this.i18n.t('nx.tdl.del.button'), danger: true })) {
       this.state.deleteDeal(deal.id);
       this.router.navigate(['/sales']);
     }
@@ -846,15 +487,15 @@ export class DealDetailComponent {
   selectedCalendarDay = signal<Record<string, number>>({});
 
   calendarDays = Array.from({ length: 30 }, (_, i) => i + 1);
-  calendarHeaders = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  calendarHeaders = ['nx.tdl.cal.mon', 'nx.tdl.cal.tue', 'nx.tdl.cal.wed', 'nx.tdl.cal.thu', 'nx.tdl.cal.fri', 'nx.tdl.cal.sat', 'nx.tdl.cal.sun'];
 
   private todayStr = new Date().toISOString().split('T')[0];
 
   newActivityInput = {
     calls: { date: this.todayStr, duration: 15, callerName: '', summary: '', outcome: 'Interested' },
     emails: { date: this.todayStr, from: '', to: '', subject: '', body: '', direction: 'sent' as const },
-    meetings: { date: this.todayStr, time: '10:00', title: '', type: 'teams' as const, attendees: '', location: 'Teams Meeting', summary: '' },
-    recordings: { date: this.todayStr, title: '', meetingLink: '', recordingLink: '', duration: '30 mins' },
+    meetings: { date: this.todayStr, time: '10:00', title: '', type: 'teams' as const, attendees: '', location: this.i18n.t('nx.tdl.d.teamsMeeting'), summary: '' },
+    recordings: { date: this.todayStr, title: '', meetingLink: '', recordingLink: '', duration: this.i18n.t('nx.tdl.d.duration') },
     notes: { date: this.todayStr, author: '', content: '' },
     followups: { dueDate: this.todayStr, title: '', assignedTo: '' }
   };
@@ -885,7 +526,7 @@ export class DealDetailComponent {
       if (id) {
         this.api.getDeal(id).subscribe({
           next: (d) => this.fetchedDeal.set(d),
-          error: () => {}
+          error: () => { /* the not-found state shows */ }
         });
       }
     });
@@ -896,11 +537,11 @@ export class DealDetailComponent {
   }
 
   getPartnerName(id: string) {
-    return this.state.partners().find(p => p.id === id)?.name || 'Unknown';
+    return this.state.partners().find(p => p.id === id)?.name || this.t('nx.tdl.unknown');
   }
 
   getProposalTitle(id?: string) {
-    return this.state.proposals().find(p => p.id === id)?.title || 'N/A';
+    return this.state.proposals().find(p => p.id === id)?.title || this.t('nx.tdl.na');
   }
 
   formatCurrency(value: number) {
@@ -929,7 +570,7 @@ export class DealDetailComponent {
   openAddActivityModal(dealId: string, type: 'calls' | 'emails' | 'meetings' | 'recordings' | 'notes' | 'followups') {
     if (!this.canCreateDealActivity()) return;
     this.addActivityModalOpen.set({ dealId, type });
-    const me = this.state.currentUser()?.name || this.state.users().find(u => u.team === 'Sales')?.name || 'Current User';
+    const me = this.state.currentUser()?.name || this.state.users().find(u => u.team === 'Sales')?.name || this.i18n.t('nx.tdl.d.currentUser');
     const myEmail = this.state.currentUser()?.email || '';
     const currentDeal = this.deal();
     const clientEmail = currentDeal?.contactEmail || '';
@@ -937,9 +578,9 @@ export class DealDetailComponent {
 
     this.newActivityInput = {
       calls: { date: today, duration: 15, callerName: me, summary: '', outcome: 'Interested' },
-      emails: { date: today, from: myEmail, to: clientEmail, subject: 'Follow up: ' + (currentDeal?.title || ''), body: '', direction: 'sent' },
-      meetings: { date: today, time: '10:00', title: '', type: 'teams', attendees: me, location: 'Teams Meeting', summary: '' },
-      recordings: { date: today, title: 'Meeting Recording', meetingLink: '', recordingLink: '', duration: '30 mins' },
+      emails: { date: today, from: myEmail, to: clientEmail, subject: this.i18n.t('nx.tdl.d.followUp') + ' ' + (currentDeal?.title || ''), body: '', direction: 'sent' },
+      meetings: { date: today, time: '10:00', title: '', type: 'teams', attendees: me, location: this.i18n.t('nx.tdl.d.teamsMeeting'), summary: '' },
+      recordings: { date: today, title: this.i18n.t('nx.tdl.d.recording'), meetingLink: '', recordingLink: '', duration: this.i18n.t('nx.tdl.d.duration') },
       notes: { date: today, author: me, content: '' },
       followups: { dueDate: today, title: '', assignedTo: me }
     };
@@ -1155,4 +796,168 @@ export class DealDetailComponent {
 
     this.assignTaskModalOpen.set(null);
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private t = (key: string, params?: Record<string, string | number>): string => { this.i18n.currentLang(); return this.i18n.t(key, params); };
+  private advancesPanel = viewChild(AdvancesPanelComponent);
+  private missionsPanel = viewChild(DealMissionsPanelComponent);
+  private deliveryPanel = viewChild(DeliveryNotesPanelComponent);
+
+  callOutcomes = ['Interested', 'Follow-up', 'Not Interested'];
+  meetingTypes = ['teams', 'demo', 'physical'];
+  poLineTypes = ['software', 'hardware', 'service'];
+
+  /** Label of an enum value; a value the dictionaries do not know is shown as it is stored. */
+  enumLabel(group: string, value: string | undefined): string {
+    if (!value) return this.t('nx.tdl.na');
+    const key = `nx.e.${group}.${String(value).replace(/[^A-Za-z0-9]/g, '')}`;
+    const label = this.t(key);
+    return label === key ? value : label;
+  }
+
+  /** The hero shows the amount's digits; its currency code goes to the grey trailing text. */
+  amountFigure(amount: number): string { return this.amountParts(amount).filter(p => p.type !== 'currency').map(p => p.value).join('').trim(); }
+  amountUnit(amount: number): string { return this.amountParts(amount).find(p => p.type === 'currency')?.value ?? ''; }
+  private amountParts(amount: number): Intl.NumberFormatPart[] {
+    return new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD' }).formatToParts(amount || 0);
+  }
+
+  /** "Name · date" of who created the deal (bento-crm's created-by badge). */
+  createdLine(deal: Deal): string {
+    const who = this.state.users().find(u => u.id === deal.createdBy)?.displayName || deal.createdBy || this.t('nx.tdl.unknown');
+    const at = new Date(deal.createdAt);
+    const when = isNaN(at.getTime()) ? deal.createdAt : at.toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' });
+    return `${who} · ${when}`;
+  }
+
+  hubTabs = computed<SegOption[]>(() => {
+    const log = this.deal()?.activityLog;
+    return [
+      { value: 'calls', label: this.t('nx.tdl.tab.calls'), count: log?.calls?.length || 0 },
+      { value: 'emails', label: this.t('nx.tdl.tab.emails'), count: log?.emails?.length || 0 },
+      { value: 'meetings', label: this.t('nx.tdl.tab.meetings'), count: log?.meetings?.length || 0 },
+      { value: 'recordings', label: this.t('nx.tdl.tab.recordings'), count: log?.recordings?.length || 0 },
+      { value: 'notes', label: this.t('nx.tdl.tab.notes'), count: log?.notes?.length || 0 },
+      { value: 'followups', label: this.t('nx.tdl.tab.followups'), count: log?.followUps?.length || 0 },
+      { value: 'calendar', label: this.t('nx.tdl.tab.calendar') },
+    ];
+  });
+
+  outcomeTone(outcome: string): string {
+    return outcome === 'Interested' ? 'chip-pos' : outcome === 'Follow-up' ? 'chip-neutral text-conf-mid' : 'chip-neutral';
+  }
+
+  /** The four read-only blocks; an empty value shows the "N/A" of bento-crm. */
+  facts(deal: Deal): DealFactBlock[] {
+    const na = this.t('nx.tdl.na');
+    const v = (s?: string): string => s || na;
+    return [
+      { title: 'nx.tdl.b.identification', rows: [
+        { label: 'nx.tdl.b.orderNumber', value: v(deal.orderNumber), num: true }, { label: 'nx.tdl.b.dealNumber', value: v(deal.dealNumber), num: true },
+        { label: 'nx.tdl.b.orderDate', value: v(deal.orderDate), num: true }, { label: 'nx.tdl.b.reqDelivery', value: v(deal.requestedDeliveryDate), num: true },
+        { label: 'nx.tdl.b.orderStatus', value: v(deal.orderStatus), chip: true },
+      ] },
+      { title: 'nx.tdl.b.customer', rows: [
+        { label: 'nx.tdl.b.account', value: v(deal.customerAccount) }, { label: 'nx.tdl.b.contact', value: v(deal.contactPerson) },
+        { label: 'nx.col.email', value: v(deal.contactEmail) }, { label: 'nx.col.phone', value: v(deal.contactPhone), num: true },
+        { label: 'nx.tdl.b.billing', value: v(deal.billingAddress), wide: true }, { label: 'nx.tdl.b.delivery', value: v(deal.deliveryAddress), wide: true },
+      ] },
+      { title: 'nx.tdl.b.sales', rows: [
+        { label: 'nx.tdl.b.salesPerson', value: v(deal.salesPerson) }, { label: 'nx.tdl.b.region', value: v(deal.salesRegion) },
+        { label: 'nx.tdl.b.currency', value: deal.currency || 'MAD' }, { label: 'nx.tdl.b.paymentTerms', value: v(deal.paymentTerms) },
+        { label: 'nx.tdl.b.total', value: this.formatCurrency(deal.orderTotalAmount || deal.amount), num: true },
+      ] },
+      { title: 'nx.tdl.b.vendor', rows: [
+        { label: 'nx.tdl.b.vendorAccount', value: v(deal.vendorAccount) }, { label: 'nx.tdl.b.poRef', value: v(deal.purchaseOrderRef), num: true },
+        { label: 'nx.tdl.b.warehouse', value: v(deal.warehouseAddress) }, { label: 'nx.tdl.b.transport', value: v(deal.transportationService) },
+      ] },
+    ];
+  }
+
+  /** The deal on screen, for a voice action. */
+  private openDeal(): Deal {
+    const d = this.deal();
+    if (!d) throw new VoiceError('nx.voice.notFound', { name: this.t('nx.col.deal') });
+    return d;
+  }
+
+  /** Opens the activity form of a kind and, when something was dictated, fills its main field and saves. */
+  private voiceLog(kind: ActivityKind, text?: string): void {
+    const d = this.openDeal();
+    this.setDealTab(d.id, kind);
+    this.openAddActivityModal(d.id, kind);
+    if (!text || !this.addActivityModalOpen()) return;
+    const input = this.newActivityInput;
+    if (kind === 'calls') input.calls.summary = text;
+    else if (kind === 'emails') input.emails.body = text;
+    else if (kind === 'meetings') input.meetings.title = text;
+    else if (kind === 'recordings') input.recordings.title = text;
+    else if (kind === 'notes') input.notes.content = text;
+    else input.followups.title = text;
+    // A recording needs its two links, an email its subject and addresses: those forms stay open for review.
+    if (kind === 'calls' || kind === 'meetings' || kind === 'notes' || kind === 'followups') this.saveActivityEntry();
+  }
+
+  // Voice commands of this page (voice/commands/deals.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'deal.tab': tab => { const d = this.openDeal(); this.setDealTab(d.id, String(tab)); },
+    'deal.confirm': () => {
+      const d = this.openDeal();
+      if (d.stage !== 'New' || !this.canWriteDeal()) throw new VoiceError('nx.tdl.voice.notNew');
+      this.state.updateDealStage(d.id, 'Confirmed');
+    },
+    'deal.delete': () => this.deleteDeal(this.openDeal()),
+    'deal.log.form': kind => this.voiceLog(String(kind) as ActivityKind),
+    'deal.log': (kind, text) => this.voiceLog(String(kind) as ActivityKind, String(text)),
+    'deal.followup.toggle': (title, done) => {
+      const d = this.openDeal();
+      const said = String(title).trim().toLowerCase();
+      const list = d.activityLog?.followUps ?? [];
+      const hit = list.find(f => f.title.toLowerCase() === said) ?? list.find(f => f.title.toLowerCase().includes(said));
+      if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(title) });
+      this.setDealTab(d.id, 'followups');
+      if ((hit.status === 'done') !== !!done) this.toggleFollowUpStatus(d.id, hit.id, hit.status);
+    },
+    'deal.calendar.day': day => {
+      const d = this.openDeal();
+      const n = Number(day);
+      if (!Number.isInteger(n) || n < 1 || n > 30) throw new VoiceError('nx.tdl.voice.noDay');
+      this.setDealTab(d.id, 'calendar');
+      this.selectCalendarDay(d.id, n);
+    },
+    'deal.po.form': () => {
+      const d = this.openDeal();
+      if (this.hasPOForDeal(d.id)) throw new VoiceError('nx.tdl.voice.hasPo');
+      this.openCreatePOModal(d);
+    },
+    'deal.po.line': () => { if (!this.poModalOpen()) throw new VoiceError('nx.tdl.voice.noPoForm'); this.addPoLineItem(); },
+    'deal.po.save': mode => {
+      if (!this.poModalOpen()) throw new VoiceError('nx.tdl.voice.noPoForm');
+      if (mode === 'draft') this.saveDraftPO(); else this.savePurchaseOrder();
+    },
+    'deal.task.form': title => {
+      const d = this.openDeal();
+      this.openAssignTaskModal(d.id, d.title);
+      if (title) this.assignTaskData.title = String(title);
+    },
+    'deal.advance.form': () => {
+      this.openDeal();
+      const panel = this.advancesPanel();
+      if (!panel || !panel.canCreate() || !panel.partnerId()) throw new VoiceError('nx.tdl.voice.noRight');
+      panel.open.set(true);
+    },
+    'deal.deliveryNote.create': () => {
+      this.openDeal();
+      const panel = this.deliveryPanel();
+      if (!panel || !panel.canRead() || !panel.canWrite()) throw new VoiceError('nx.tdl.voice.noRight');
+      panel.create();
+    },
+    'deal.mission.create': () => {
+      this.openDeal();
+      const panel = this.missionsPanel();
+      if (!panel || !panel.canRead() || !panel.canWrite()) throw new VoiceError('nx.tdl.voice.noRight');
+      if (!panel.loaded() || panel.missions().length) throw new VoiceError('nx.tdl.voice.hasMission');
+      panel.create();
+    },
+  }));
 }

@@ -1,45 +1,46 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { errorDetail } from '../pages/bank/bank-labels';
+import { IconComponent } from '../kit/icon.component';
 import { PortalAuthService, PortalFirmChoice } from './portal-auth.service';
 import { PortalAuthFrameComponent } from './portal-auth-frame.component';
 
 /**
  * Client portal sign-in. When the email is a client of several firms, the API answers with the
  * firms instead of a session: the client picks one and is signed in to that firm's portal.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-portal-login',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe, PortalAuthFrameComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, IconComponent, PortalAuthFrameComponent],
   template: `
     <app-portal-auth-frame [heading]="'portal.login.title' | translate" [subheading]="(firms() ? 'portal.login.chooseFirm' : 'portal.login.subtitle') | translate">
       @if (firms(); as list) {
-        <div class="space-y-2">
+        <div class="grid gap-1.5">
           @for (f of list; track f.organizationId) {
-            <button type="button" class="option-card option-card--row w-full text-start" [disabled]="busy()" (click)="submit(f.organizationId)">
-              <mat-icon class="text-ink-3">business</mat-icon>
-              <span class="text-sm font-medium text-ink flex-1 min-w-0 truncate">{{ f.firmName }}</span>
-              <mat-icon class="text-ink-3 rtl:rotate-180">chevron_right</mat-icon>
+            <button type="button" class="arow w-full items-center border-0 bg-white text-start" [disabled]="busy()" (click)="submit(f.organizationId)">
+              <span class="arow-icon"><app-icon name="business" [size]="18" /></span>
+              <span class="arow-title min-w-0 flex-1 truncate">{{ f.firmName }}</span>
+              <app-icon name="chevron_right" [size]="18" class="text-secondary rtl:-scale-x-100" />
             </button>
           }
         </div>
-        <button type="button" class="btn-link text-sm" (click)="firms.set(null)">{{ 'portal.login.back' | translate }}</button>
+        <button type="button" class="justify-self-start border-0 bg-transparent p-0 text-[13px] font-semibold text-black underline-offset-2 hover:underline" (click)="firms.set(null)">{{ 'portal.login.back' | translate }}</button>
       } @else {
-        <form class="space-y-4" (ngSubmit)="submit()">
+        <form class="grid gap-4" (ngSubmit)="submit()">
           <label class="block"><span class="field-label">{{ 'portal.email' | translate }}</span>
-            <input class="input-field" type="email" name="email" autocomplete="username" required [(ngModel)]="email" /></label>
+            <input class="field" type="email" name="email" autocomplete="username" required [(ngModel)]="email" /></label>
           <label class="block"><span class="field-label">{{ 'portal.password' | translate }}</span>
-            <input class="input-field" type="password" name="password" autocomplete="current-password" required [(ngModel)]="password" /></label>
+            <input class="field" type="password" name="password" autocomplete="current-password" required [(ngModel)]="password" /></label>
           @if (error()) { <p class="field-error" role="alert">{{ error() }}</p> }
-          <button type="submit" class="btn-primary btn-block" [disabled]="busy() || !email.trim() || !password">
+          <button type="submit" class="btn btn-black h-11 w-full" [disabled]="busy() || !email.trim() || !password">
             {{ (busy() ? 'portal.login.signingIn' : 'portal.login.submit') | translate }}
           </button>
         </form>
-        <a routerLink="/portal/forgot" class="btn-link text-sm">{{ 'portal.login.forgot' | translate }}</a>
+        <a routerLink="/portal/forgot" class="justify-self-start text-[13px] font-semibold text-black underline-offset-2 hover:underline">{{ 'portal.login.forgot' | translate }}</a>
       }
     </app-portal-auth-frame>
   `,

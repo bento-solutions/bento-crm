@@ -1,29 +1,27 @@
-import { Component, input } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Component, computed, input } from '@angular/core';
 import { TranslatePipe } from '../pipes/translate.pipe';
+import { HeroComponent } from '../kit/hero.component';
+import { IconComponent } from '../kit/icon.component';
 import { PortalLanguageComponent } from './portal-language.component';
+import { heroParts } from './portal-ui';
 
-/** The centred card the portal's sign-in, invitation and password pages share. */
+/** The frame the portal's sign-in, invitation and password pages share: mark, language, header, one form card. */
 @Component({
   selector: 'app-portal-auth-frame',
-  imports: [MatIconModule, TranslatePipe, PortalLanguageComponent],
+  imports: [TranslatePipe, HeroComponent, IconComponent, PortalLanguageComponent],
+  host: { class: 'block' },
   template: `
-    <div class="min-h-screen bg-canvas flex items-start sm:items-center justify-center px-4 py-8">
-      <div class="w-full max-w-md space-y-4">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="icon-chip shrink-0"><mat-icon>lock</mat-icon></span>
-            <span class="text-sm font-semibold text-ink truncate">{{ 'portal.title' | translate }}</span>
-          </div>
-          <app-portal-language />
+    <div class="mx-auto flex min-h-dvh w-full max-w-[560px] flex-col px-4 pb-10 min-[640px]:justify-center">
+      <header class="flex items-center justify-between gap-3 py-4">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <span class="grid size-[38px] flex-none place-items-center rounded-[10px] bg-black text-white"><app-icon name="lock" [size]="20" /></span>
+          <span class="truncate text-[17px] font-semibold tracking-tight">{{ 'portal.title' | translate }}</span>
         </div>
-        <div class="card p-6 sm:p-8 space-y-5">
-          <div class="space-y-1">
-            <h1 class="t-title">{{ heading() }}</h1>
-            @if (subheading()) { <p class="text-sm text-ink-3">{{ subheading() }}</p> }
-          </div>
-          <ng-content />
-        </div>
+        <app-portal-language />
+      </header>
+      <app-hero class="mt-2" [label]="subheading()" [figure]="parts().figure" [trailing]="parts().trailing" [compact]="true" />
+      <div class="card mt-6 grid gap-4 p-6">
+        <ng-content />
       </div>
     </div>
   `,
@@ -31,4 +29,7 @@ import { PortalLanguageComponent } from './portal-language.component';
 export class PortalAuthFrameComponent {
   heading = input.required<string>();
   subheading = input<string>('');
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected parts = computed(() => heroParts(this.heading()));
 }

@@ -1,6 +1,5 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, debounceTime } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -9,14 +8,19 @@ import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import { ApiService } from '../../services/api.service';
-import { PageHeaderComponent } from '../../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import {
   AGING_KEYS, PartnerBalance, PartnerBalanceFilter, PartnerBalanceTotals, PartnerSide, StatementsApi,
 } from '../../services/domains/statements.service';
 import { formatMoney } from '../../shared/bank.util';
 import { defaultPeriod } from '../../shared/ledger.util';
 import { errorDetail, sideAmount } from '../ledger/ledger-labels';
+import { PageComponent } from '../../kit/page.component';
+import { IconComponent } from '../../kit/icon.component';
+import { ToggleComponent } from '../../kit/toggle.component';
+import { SegmentedComponent, SegOption } from '../../kit/segmented.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { voiceDays, voiceLoaded, voicePick } from '../../voice/commands/documents.pick';
 
 const PAGE_SIZE = 50;
 
@@ -24,99 +28,100 @@ const PAGE_SIZE = 50;
  * Accounts Receivable → Customer balances, and Accounts Payable → Supplier balances (route data
  * `type`): each partner's opening balance, the period's debits and credits, the closing balance,
  * the advances, what is overdue and its aging, from the ledger's partner lines. A row opens the
- * partner's statement.
+ * partner's statement. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-partner-balances',
-  imports: [FormsModule, MatIconModule, TranslatePipe, PageHeaderComponent, EmptyStateComponent],
+  imports: [FormsModule, TranslatePipe, PageComponent, IconComponent, ToggleComponent, EmptyStateComponent, SegmentedComponent],
   template: `
-    <div class="page">
-      <app-page-header [title]="(isCustomer() ? 'partnerBalances.customersTitle' : 'partnerBalances.suppliersTitle') | translate"
-                       [subtitle]="(isCustomer() ? 'partnerBalances.customersSubtitle' : 'partnerBalances.suppliersSubtitle') | translate">
-        <button actions class="btn-secondary" [disabled]="busy()" (click)="exportXlsx()"><mat-icon>download</mat-icon>{{ 'partnerBalances.exportExcel' | translate }}</button>
-      </app-page-header>
+    <app-page [label]="(isCustomer() ? 'partnerBalances.customersTitle' : 'partnerBalances.suppliersTitle') | translate"
+      [figure]="heroFigure()" [trailing]="heroTrailing()" [loading]="loading() && !totals()">
+      @if (sides().length > 1) {
+        <app-segmented class="mb-3 min-[768px]:w-80" [options]="sides()" [value]="type" (valueChange)="switchSide($event)" />
+      }
+      <p class="mb-2 text-[13px] text-secondary">{{ (isCustomer() ? 'partnerBalances.customersSubtitle' : 'partnerBalances.suppliersSubtitle') | translate }}</p>
 
-      <div class="space-y-4">
-        <div class="flex flex-wrap items-end gap-3">
-          <label class="block"><span class="field-label">{{ 'ledger.from' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
-          <label class="block"><span class="field-label">{{ 'ledger.to' | translate }}</span>
-            <input type="date" class="input-field" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
-          <label class="block w-64 max-w-full"><span class="field-label">{{ 'partnerBalances.search' | translate }}</span>
-            <input type="search" class="input-field" [ngModel]="search()" (ngModelChange)="onSearch($event)"
+      <section class="card px-3 pb-4 pt-4">
+        <div class="grid grid-cols-2 gap-2 px-2 pb-3 min-[768px]:flex min-[768px]:flex-wrap min-[768px]:items-end">
+          <label class="block min-w-0"><span class="field-label">{{ 'ledger.from' | translate }}</span>
+            <input type="date" class="field num" [ngModel]="filter().from ?? ''" (ngModelChange)="setFilter({ from: $event || null })" /></label>
+          <label class="block min-w-0"><span class="field-label">{{ 'ledger.to' | translate }}</span>
+            <input type="date" class="field num" [ngModel]="filter().to ?? ''" (ngModelChange)="setFilter({ to: $event || null })" /></label>
+          <label class="col-span-2 block min-w-0 min-[768px]:w-64"><span class="field-label">{{ 'partnerBalances.search' | translate }}</span>
+            <input type="search" class="field" [ngModel]="search()" (ngModelChange)="onSearch($event)"
                    [placeholder]="(isCustomer() ? 'partnerBalances.searchCustomer' : 'partnerBalances.searchSupplier') | translate" /></label>
-          <label class="flex items-center gap-2 text-sm text-ink h-9">
-            <input type="checkbox" [ngModel]="filter().onlyOpen" (ngModelChange)="setFilter({ onlyOpen: $event })" />
+          <span class="flex h-[42px] items-center gap-2 text-[13px]">
+            <app-toggle [checked]="!!filter().onlyOpen" (checkedChange)="setFilter({ onlyOpen: $event })" [label]="'partnerBalances.onlyOpen' | translate" />
             {{ 'partnerBalances.onlyOpen' | translate }}
-          </label>
+          </span>
+          <button type="button" class="btn btn-white h-[42px] justify-self-end min-[768px]:ms-auto" [disabled]="busy()" (click)="exportXlsx()">
+            <app-icon name="download" [size]="18" /> {{ 'partnerBalances.exportExcel' | translate }}</button>
         </div>
 
-        <div class="table-card">
-          <div class="overflow-x-auto">
-            <table class="data-table is-dense">
-              <thead>
+        <div class="hscroll">
+          <table class="ptable">
+            <thead>
+              <tr>
+                <th rowspan="2">{{ (isCustomer() ? 'partnerBalances.customer' : 'partnerBalances.supplier') | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'partnerBalances.opening' | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'ledger.debit' | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'ledger.credit' | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'partnerBalances.closing' | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'partnerBalances.advances' | translate }}</th>
+                <th rowspan="2" class="text-end">{{ 'partnerBalances.overdue' | translate }}</th>
+                <th colspan="5" class="text-center">{{ 'partnerBalances.agingTitle' | translate }}</th>
+              </tr>
+              <tr>
+                @for (k of agingKeys; track k) { <th class="whitespace-nowrap text-end">{{ ('partnerBalances.aging.' + k) | translate }}</th> }
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of rows(); track r.partnerId) {
                 <tr>
-                  <th rowspan="2">{{ (isCustomer() ? 'partnerBalances.customer' : 'partnerBalances.supplier') | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'partnerBalances.opening' | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'ledger.debit' | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'ledger.credit' | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'partnerBalances.closing' | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'partnerBalances.advances' | translate }}</th>
-                  <th rowspan="2" class="col-num">{{ 'partnerBalances.overdue' | translate }}</th>
-                  <th colspan="5" class="text-center">{{ 'partnerBalances.agingTitle' | translate }}</th>
+                  <td class="min-w-48">
+                    <button type="button" class="border-0 bg-transparent p-0 text-start font-medium hover:underline" (click)="open(r)"
+                            [title]="'partnerBalances.openStatement' | translate">{{ r.partnerName }}</button>
+                  </td>
+                  <td class="num whitespace-nowrap text-end">{{ money(r.opening) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ side(r.debit) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ side(r.credit) }}</td>
+                  <td class="num whitespace-nowrap text-end font-semibold" [class.text-danger]="r.closing < 0">{{ money(r.closing) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ side(r.advances) }}</td>
+                  <td class="num whitespace-nowrap text-end" [class.text-danger]="r.overdue > 0">{{ side(r.overdue) }}</td>
+                  @for (k of agingKeys; track k) {
+                    <td class="num whitespace-nowrap text-end" [class.text-faint]="k === 'current'">{{ side(r.aging?.[k]) }}</td>
+                  }
                 </tr>
-                <tr>
-                  @for (k of agingKeys; track k) { <th class="col-num">{{ ('partnerBalances.aging.' + k) | translate }}</th> }
+              } @empty {
+                <tr><td colspan="12">
+                  <app-empty-state icon="account_balance_wallet" [title]="(loading() ? 'ledger.loading' : 'partnerBalances.emptyTitle') | translate"
+                                   [text]="loading() ? '' : ('partnerBalances.emptyText' | translate)" />
+                </td></tr>
+              }
+              @if (rows().length && totals(); as t) {
+                <tr class="bg-white font-semibold">
+                  <td>{{ 'ledger.total' | translate }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.opening) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.debit) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.credit) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.closing) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.advances) }}</td>
+                  <td class="num whitespace-nowrap text-end">{{ money(t.overdue) }}</td>
+                  @for (k of agingKeys; track k) { <td class="num whitespace-nowrap text-end">{{ side(t.aging?.[k]) }}</td> }
                 </tr>
-              </thead>
-              <tbody>
-                @for (r of rows(); track r.partnerId) {
-                  <tr>
-                    <td class="min-w-48">
-                      <button type="button" class="table-name-link text-start text-ink font-medium hover:underline" (click)="open(r)"
-                              [title]="'partnerBalances.openStatement' | translate">{{ r.partnerName }}</button>
-                    </td>
-                    <td class="col-num num whitespace-nowrap">{{ money(r.opening) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ side(r.debit) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ side(r.credit) }}</td>
-                    <td class="col-num num whitespace-nowrap font-medium" [class.text-danger-ink]="r.closing < 0">{{ money(r.closing) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ side(r.advances) }}</td>
-                    <td class="col-num num whitespace-nowrap" [class.text-danger-ink]="r.overdue > 0">{{ side(r.overdue) }}</td>
-                    @for (k of agingKeys; track k) {
-                      <td class="col-num num whitespace-nowrap" [class.text-ink-3]="k === 'current'">{{ side(r.aging?.[k]) }}</td>
-                    }
-                  </tr>
-                } @empty {
-                  <tr><td colspan="12" class="row-empty">
-                    <app-empty-state icon="account_balance_wallet" [title]="(loading() ? 'ledger.loading' : 'partnerBalances.emptyTitle') | translate"
-                                     [text]="loading() ? '' : ('partnerBalances.emptyText' | translate)" />
-                  </td></tr>
-                }
-                @if (rows().length && totals(); as t) {
-                  <tr class="bg-subtle font-medium">
-                    <td class="text-ink">{{ 'ledger.total' | translate }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.opening) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.debit) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.credit) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.closing) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.advances) }}</td>
-                    <td class="col-num num whitespace-nowrap">{{ money(t.overdue) }}</td>
-                    @for (k of agingKeys; track k) { <td class="col-num num whitespace-nowrap">{{ side(t.aging?.[k]) }}</td> }
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-          @if (totalPages() > 1) {
-            <div class="flex items-center justify-end gap-3 px-5 py-3 border-t border-line text-sm text-ink-2">
-              <span>{{ 'partnerBalances.page' | translate: { page: page() + 1, pages: totalPages() } }}</span>
-              <button class="btn-icon btn-sm" [disabled]="page() === 0" (click)="goTo(page() - 1)" [attr.aria-label]="'partnerBalances.previous' | translate"><mat-icon class="icon-sm rtl-flip">chevron_left</mat-icon></button>
-              <button class="btn-icon btn-sm" [disabled]="page() + 1 >= totalPages()" (click)="goTo(page() + 1)" [attr.aria-label]="'partnerBalances.next' | translate"><mat-icon class="icon-sm rtl-flip">chevron_right</mat-icon></button>
-            </div>
-          }
+              }
+            </tbody>
+          </table>
         </div>
-      </div>
-    </div>
+        @if (totalPages() > 1) {
+          <div class="flex items-center justify-end gap-1 px-3.5 pt-3 text-[12px] text-secondary">
+            <span class="num me-2">{{ 'partnerBalances.page' | translate: { page: page() + 1, pages: totalPages() } }}</span>
+            <button type="button" class="btn btn-white btn-icon btn-sm w-8" [disabled]="page() === 0" (click)="goTo(page() - 1)" [attr.aria-label]="'partnerBalances.previous' | translate"><app-icon name="chevron_left" [size]="18" class="rtl:-scale-x-100" /></button>
+            <button type="button" class="btn btn-white btn-icon btn-sm w-8" [disabled]="page() + 1 >= totalPages()" (click)="goTo(page() + 1)" [attr.aria-label]="'partnerBalances.next' | translate"><app-icon name="chevron_right" [size]="18" class="rtl:-scale-x-100" /></button>
+          </div>
+        }
+      </section>
+    </app-page>
   `,
 })
 export class PartnerBalancesComponent implements OnInit {
@@ -205,4 +210,51 @@ export class PartnerBalancesComponent implements OnInit {
   private fail(e: unknown): void {
     this.toast.show(errorDetail(e) || this.i18n.t('ledger.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The hero figure: the closing balance of every partner the filters match. */
+  protected heroFigure = computed(() => { const t = this.totals(); return t ? this.money(t.closing) : '—'; });
+  /** Grey part of the hero figure: how much of it is overdue. */
+  protected heroTrailing = computed(() => {
+    const t = this.totals();
+    return t && t.overdue > 0 ? ' · ' + this.i18n.t('nx.tdoc.bal.overdueOf', { amount: this.money(t.overdue) }) : '';
+  });
+
+  /** Customer / supplier switch: the two routes of this page, each shown when its guard (LEDGER_READ) would let the user in. */
+  protected sides = computed<SegOption[]>(() => {
+    this.i18n.currentLang();
+    const all: (SegOption & { authority: string })[] = [
+      { value: 'CUSTOMER', label: this.i18n.t('nx.pill.customers'), authority: 'LEDGER_READ' },
+      { value: 'SUPPLIER', label: this.i18n.t('nx.pill.suppliers'), authority: 'LEDGER_READ' },
+    ];
+    return all.filter(o => o.value === this.type || this.state.hasAuthority(o.authority)).map(({ value, label }) => ({ value, label }));
+  });
+  protected switchSide(side: string): void {
+    if (side !== this.type) void this.router.navigate([side === 'SUPPLIER' ? '/payables/balances' : '/receivables/balances']);
+  }
+
+  // Voice commands of this page (voice/commands/documents.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'balances.open': async name => {
+      // The partner may be on another page of the list, or hidden by "only open": the name becomes the search.
+      const said = String(name ?? '');
+      await voiceLoaded(this.rows, 2000);
+      let hit: PartnerBalance | null = null;
+      try { hit = voicePick(this.rows(), r => r.partnerName, said); } catch { /* searched below */ }
+      if (!hit) {
+        this.search.set(said);
+        this.filter.update(f => ({ ...f, search: said, onlyOpen: false }));
+        this.page.set(0);
+        this.rows.set([]);
+        this.load();
+        for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+        hit = voicePick(this.rows(), r => r.partnerName, said);
+      }
+      this.open(hit);
+    },
+    'balances.search': q => { const said = String(q ?? ''); this.search.set(said); this.setFilter({ search: said.trim() || null }); },
+    'balances.onlyOpen': on => this.setFilter({ onlyOpen: on !== false }),
+    'balances.period': when => this.setFilter(voiceDays(when)),
+    'balances.export': () => this.exportXlsx(),
+  }));
 }

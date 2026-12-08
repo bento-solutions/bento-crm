@@ -1,6 +1,5 @@
 import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
@@ -10,6 +9,9 @@ import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
 import { determineVatCode, round2, vatFraction } from '../../services/domains/vat';
 import { formatMoney } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
+import { DialogComponent } from '../../kit/dialog.component';
+import { IconComponent } from '../../kit/icon.component';
+import { SegmentedComponent, SegOption } from '../../kit/segmented.component';
 
 function isoDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -19,74 +21,60 @@ function isoDate(d: Date): string {
  * "Create advance invoice" (facture d'acompte) on a quote or a deal: an amount or a percentage of
  * the amount before VAT, read before VAT (default) or VAT included, its VAT code, date and due date,
  * with a live "5 000 + TVA 1 000 = 6 000" preview. POST /invoices/advance makes a DRAFT invoice.
+ * The host mounts it while it is open. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-advance-invoice-dialog',
-  imports: [FormsModule, MatIconModule, TranslatePipe],
+  imports: [FormsModule, TranslatePipe, DialogComponent, IconComponent, SegmentedComponent],
   template: `
-    <div class="modal-backdrop">
-      <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="advance-dialog-title">
-        <div class="modal-header">
-          <div class="min-w-0">
-            <h3 id="advance-dialog-title" class="modal-title">{{ 'advances.createTitle' | translate }}</h3>
-            @if (sourceLabel()) { <p class="text-xs text-ink-3 truncate">{{ sourceLabel() }}</p> }
-          </div>
-          <button class="btn-icon btn-sm" (click)="closed.emit()" [attr.aria-label]="'advances.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
+    <app-dialog [open]="true" [title]="'advances.createTitle' | translate" [subtitle]="sourceLabel()" [width]="520"
+      [closeLabel]="'advances.cancel' | translate" (closed)="closed.emit()">
+      <fieldset class="card m-0 grid min-w-0 gap-3 border-0 p-4" [disabled]="busy()">
+        <app-segmented [options]="modeOptions()" [value]="mode()" (valueChange)="setMode($event === 'amount' ? 'amount' : 'percent')" [attr.aria-label]="'advances.mode' | translate" />
+
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block"><span class="field-label">{{ (mode() === 'amount' ? 'advances.amount' : 'advances.percent') | translate }}</span>
+            <input type="number" class="field num" min="0" [step]="mode() === 'amount' ? 0.01 : 1" [max]="mode() === 'percent' ? 100 : null"
+                   [ngModel]="value()" (ngModelChange)="value.set($event === '' || $event === null ? null : +$event)" /></label>
+          <label class="block"><span class="field-label">{{ 'advances.vatCode' | translate }}</span>
+            <select class="field" [ngModel]="vatCode()" (ngModelChange)="vatCode.set($event)">
+              <option [ngValue]="null">{{ 'advances.vatAuto' | translate: { code: groups.vatLabel(autoCode()) } }}</option>
+              @for (c of groups.vatCodes(); track c.code) { <option [ngValue]="c.code">{{ groups.vatLabel(c.code) }}</option> }
+            </select></label>
         </div>
 
-        <fieldset class="space-y-3" [disabled]="busy()">
-          <div class="segmented" role="group" [attr.aria-label]="'advances.mode' | translate">
-            <button type="button" class="segmented__item" [class.is-active]="mode() === 'amount'" [attr.aria-pressed]="mode() === 'amount'" (click)="setMode('amount')">{{ 'advances.byAmount' | translate }}</button>
-            <button type="button" class="segmented__item" [class.is-active]="mode() === 'percent'" [attr.aria-pressed]="mode() === 'percent'" (click)="setMode('percent')">{{ 'advances.byPercent' | translate }}</button>
-          </div>
+        @if (mode() === 'amount') {
+          <app-segmented [options]="basisOptions()" [value]="includesVat() ? 'ttc' : 'ht'" (valueChange)="includesVat.set($event === 'ttc')" [attr.aria-label]="'advances.amountBasis' | translate" />
+        } @else if (baseAmount()) {
+          <p class="text-[12px] text-secondary">{{ 'advances.percentOf' | translate: { amount: money(baseAmount()) } }}</p>
+        }
 
-          <div class="grid grid-cols-2 gap-3">
-            <label class="block"><span class="field-label">{{ (mode() === 'amount' ? 'advances.amount' : 'advances.percent') | translate }}</span>
-              <input type="number" class="input-field num" min="0" [step]="mode() === 'amount' ? 0.01 : 1" [max]="mode() === 'percent' ? 100 : null"
-                     [ngModel]="value()" (ngModelChange)="value.set($event === '' || $event === null ? null : +$event)" /></label>
-            <label class="block"><span class="field-label">{{ 'advances.vatCode' | translate }}</span>
-              <select class="input-field" [ngModel]="vatCode()" (ngModelChange)="vatCode.set($event)">
-                <option [ngValue]="null">{{ 'advances.vatAuto' | translate: { code: groups.vatLabel(autoCode()) } }}</option>
-                @for (c of groups.vatCodes(); track c.code) { <option [ngValue]="c.code">{{ groups.vatLabel(c.code) }}</option> }
-              </select></label>
-          </div>
-
-          @if (mode() === 'amount') {
-            <div class="segmented" role="group" [attr.aria-label]="'advances.amountBasis' | translate">
-              <button type="button" class="segmented__item" [class.is-active]="!includesVat()" [attr.aria-pressed]="!includesVat()" (click)="includesVat.set(false)">{{ 'advances.beforeVat' | translate }}</button>
-              <button type="button" class="segmented__item" [class.is-active]="includesVat()" [attr.aria-pressed]="includesVat()" (click)="includesVat.set(true)">{{ 'advances.vatIncluded' | translate }}</button>
-            </div>
-          } @else if (baseAmount()) {
-            <p class="text-xs text-ink-3">{{ 'advances.percentOf' | translate: { amount: money(baseAmount()) } }}</p>
-          }
-
-          <div class="grid grid-cols-2 gap-3">
-            <label class="block"><span class="field-label">{{ 'advances.date' | translate }}</span>
-              <input type="date" class="input-field" [ngModel]="date()" (ngModelChange)="date.set($event)" /></label>
-            <label class="block"><span class="field-label">{{ 'advances.dueDate' | translate }}</span>
-              <input type="date" class="input-field" [ngModel]="dueDate()" (ngModelChange)="dueDate.set($event)" /></label>
-          </div>
-          <label class="block"><span class="field-label">{{ 'advances.label' | translate }}</span>
-            <input class="input-field" maxlength="255" [placeholder]="'advances.labelHint' | translate" [ngModel]="label()" (ngModelChange)="label.set($event)" /></label>
-
-          @if (preview(); as p) {
-            <div class="rounded-lg border border-line bg-subtle px-3 py-2 text-sm" aria-live="polite">
-              <span class="num text-ink">{{ money(p.base) }}</span>
-              <span class="text-ink-3"> + {{ groups.vatLabel(p.code) }} </span>
-              <span class="num text-ink">{{ money(p.vat) }}</span>
-              <span class="text-ink-3"> = </span>
-              <span class="num font-semibold text-ink">{{ money(p.total) }}</span>
-              @if (mode() === 'percent') { <div class="text-meta text-ink-3 mt-0.5">{{ 'advances.previewEstimate' | translate }}</div> }
-            </div>
-          }
-        </fieldset>
-
-        <div class="modal-footer">
-          <button class="btn-secondary" (click)="closed.emit()">{{ 'advances.cancel' | translate }}</button>
-          <button class="btn-primary" [disabled]="busy() || !valid()" (click)="save()"><mat-icon>request_quote</mat-icon>{{ 'advances.create' | translate }}</button>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block"><span class="field-label">{{ 'advances.date' | translate }}</span>
+            <input type="date" class="field num" [ngModel]="date()" (ngModelChange)="date.set($event)" /></label>
+          <label class="block"><span class="field-label">{{ 'advances.dueDate' | translate }}</span>
+            <input type="date" class="field num" [ngModel]="dueDate()" (ngModelChange)="dueDate.set($event)" /></label>
         </div>
+        <label class="block"><span class="field-label">{{ 'advances.label' | translate }}</span>
+          <input class="field" maxlength="255" [placeholder]="'advances.labelHint' | translate" [ngModel]="label()" (ngModelChange)="label.set($event)" /></label>
+
+        @if (preview(); as p) {
+          <div class="tile-white px-4 py-3 text-[13px]" aria-live="polite">
+            <span class="num">{{ money(p.base) }}</span>
+            <span class="text-secondary"> + {{ groups.vatLabel(p.code) }} </span>
+            <span class="num">{{ money(p.vat) }}</span>
+            <span class="text-secondary"> = </span>
+            <span class="num font-semibold">{{ money(p.total) }}</span>
+            @if (mode() === 'percent') { <div class="mt-0.5 text-[11px] text-secondary">{{ 'advances.previewEstimate' | translate }}</div> }
+          </div>
+        }
+      </fieldset>
+
+      <div class="mt-4 flex justify-end gap-1">
+        <button type="button" class="btn btn-white" (click)="closed.emit()">{{ 'advances.cancel' | translate }}</button>
+        <button type="button" class="btn btn-black" [disabled]="busy() || !valid()" (click)="save()"><app-icon name="request_quote" [size]="18" />{{ 'advances.create' | translate }}</button>
       </div>
-    </div>
+    </app-dialog>
   `,
 })
 export class AdvanceInvoiceDialogComponent implements OnInit {
@@ -184,4 +172,14 @@ export class AdvanceInvoiceDialogComponent implements OnInit {
   }
 
   money(v: number | null | undefined): string { return formatMoney(v); }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  modeOptions = computed<SegOption[]>(() => [
+    { value: 'amount', label: this.i18n.t('advances.byAmount') },
+    { value: 'percent', label: this.i18n.t('advances.byPercent') },
+  ]);
+  basisOptions = computed<SegOption[]>(() => [
+    { value: 'ht', label: this.i18n.t('advances.beforeVat') },
+    { value: 'ttc', label: this.i18n.t('advances.vatIncluded') },
+  ]);
 }

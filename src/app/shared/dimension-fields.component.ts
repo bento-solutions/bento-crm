@@ -1,33 +1,34 @@
 import { Component, OnInit, computed, inject, input, model, signal } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { LedgerPickerComponent } from '../pages/ledger/ledger-picker.component';
 import { DimensionKey, Dimensions, DimensionValues } from '../services/domains/dimensions';
 import { DimensionOption, DimensionsStore } from '../services/domains/dimensions.store';
+import { IconComponent } from '../kit/icon.component';
 
 /**
  * The "Dimensions" group of a form: Mission, Deal, Customer and Vendor, four optional searchable
  * pickers. Picking a mission fills the deal and the customer; picking a deal fills the customer.
- * `compact` folds the group behind a small toggle (one per supplier bill line).
+ * `compact` folds the group behind a small toggle (one per supplier bill line). Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-dimension-fields',
-  imports: [MatIconModule, TranslatePipe, LedgerPickerComponent],
+  imports: [TranslatePipe, LedgerPickerComponent, IconComponent],
+  host: { class: 'block min-w-0' },
   template: `
     @if (compact()) {
-      <button type="button" class="btn-ghost btn-sm" [attr.aria-expanded]="open()" (click)="open.set(!open())">
-        <mat-icon class="icon-sm">{{ open() ? 'expand_less' : 'expand_more' }}</mat-icon>{{ 'dimensions.title' | translate }}
-        @if (count()) { <span class="badge badge-neutral">{{ count() }}</span> }
+      <button type="button" class="btn btn-ghost btn-sm" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+        <app-icon [name]="open() ? 'expand_less' : 'expand_more'" [size]="16" />{{ 'dimensions.title' | translate }}
+        @if (count()) { <span class="chip chip-neutral num">{{ count() }}</span> }
       </button>
     }
     @if (!compact() || open()) {
-      <fieldset class="dimension-group" [disabled]="disabled()">
+      <fieldset class="m-0 min-w-0 border-0 p-0" [class.mt-2]="compact()" [disabled]="disabled()">
         @if (!compact()) {
-          <legend class="field-label">{{ 'dimensions.title' | translate }}</legend>
-          <p class="text-meta text-ink-3 mb-2">{{ 'dimensions.hint' | translate }}</p>
+          <legend class="field-label p-0 font-semibold text-black">{{ 'dimensions.title' | translate }}</legend>
+          <p class="mb-2 text-[12px] text-secondary">{{ 'dimensions.hint' | translate }}</p>
         }
-        <div class="grid gap-3 sm:grid-cols-2" [class.lg:grid-cols-4]="compact()">
+        <div [class]="compact() ? 'grid gap-3 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4' : 'grid gap-3 min-[640px]:grid-cols-2'">
           @for (f of fields; track f.key) {
             <div class="block min-w-0"><span class="field-label">{{ f.label | translate }}</span>
               <app-ledger-picker [items]="options(f.key)" [value]="value()[f.key]" (valueChange)="set(f.key, $event)"
@@ -39,7 +40,6 @@ import { DimensionOption, DimensionsStore } from '../services/domains/dimensions
       </fieldset>
     }
   `,
-  styles: [`:host { display: block; min-width: 0; } .dimension-group { border: 0; padding: 0; margin: 0; min-width: 0; }`],
 })
 export class DimensionFieldsComponent implements OnInit {
   private store = inject(DimensionsStore);

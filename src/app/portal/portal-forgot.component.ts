@@ -6,27 +6,28 @@ import { TranslationService } from '../services/translation.service';
 import { errorDetail } from '../pages/bank/bank-labels';
 import { PortalAuthService } from './portal-auth.service';
 import { PortalAuthFrameComponent } from './portal-auth-frame.component';
+import { PortalNoticeComponent } from './portal-ui';
 
 /**
  * Forgotten password: asks for a reset link. The answer never says whether an account exists for
- * the email, so the page shows the same neutral message either way.
+ * the email, so the page shows the same neutral message either way. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-portal-forgot',
-  imports: [FormsModule, RouterLink, TranslatePipe, PortalAuthFrameComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PortalAuthFrameComponent, PortalNoticeComponent],
   template: `
     <app-portal-auth-frame [heading]="'portal.forgot.title' | translate" [subheading]="'portal.forgot.subtitle' | translate">
       @if (sent()) {
-        <div class="alert alert-success text-sm" role="status">{{ 'portal.forgot.sent' | translate }}</div>
+        <app-portal-notice tone="success">{{ 'portal.forgot.sent' | translate }}</app-portal-notice>
       } @else {
-        <form class="space-y-4" (ngSubmit)="submit()">
+        <form class="grid gap-4" (ngSubmit)="submit()">
           <label class="block"><span class="field-label">{{ 'portal.email' | translate }}</span>
-            <input class="input-field" type="email" name="email" autocomplete="username" required [(ngModel)]="email" /></label>
+            <input class="field" type="email" name="email" autocomplete="username" required [(ngModel)]="email" /></label>
           @if (error()) { <p class="field-error" role="alert">{{ error() }}</p> }
-          <button type="submit" class="btn-primary btn-block" [disabled]="busy() || !email.trim()">{{ 'portal.forgot.submit' | translate }}</button>
+          <button type="submit" class="btn btn-black h-11 w-full" [disabled]="busy() || !email.trim()">{{ 'portal.forgot.submit' | translate }}</button>
         </form>
       }
-      <a routerLink="/portal/login" class="btn-link text-sm">{{ 'portal.toLogin' | translate }}</a>
+      <a routerLink="/portal/login" class="justify-self-start text-[13px] font-semibold text-black underline-offset-2 hover:underline">{{ 'portal.toLogin' | translate }}</a>
     </app-portal-auth-frame>
   `,
 })

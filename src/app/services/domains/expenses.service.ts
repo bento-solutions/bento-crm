@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { BaseApiService } from '../../core/services/base-api.service';
 import { DimensionValues, Dimensions, dimensionsFromApi, dimensionsToApi } from './dimensions';
+import { FixedFrequency } from './cash-plan.service';
 
 /** EMPLOYEE: paid by an employee and owed back through an expense report (note de frais). */
 export type PaymentMethod = 'BANK_TRANSFER' | 'CHECK' | 'CASH' | 'CARD' | 'DIRECT_DEBIT' | 'OTHER' | 'EMPLOYEE';
@@ -26,6 +27,10 @@ export interface Expense {
   /** Its number (NF-…), when the API sends it; null while the report is a draft. */
   expenseReportNumber?: string | null;
   paidByEmployee?: boolean | null;
+  /** A charge that comes back (rent, internet...): the cash plan repeats it (bento-api V50). */
+  fixedCharge?: boolean | null;
+  fixedFrequency?: FixedFrequency | null;
+  fixedUntil?: string | null;
   createdAt: string;
   /** Analytic dimensions (mission, deal, customer, vendor), normalised by expenseFromApi. */
   dims: DimensionValues;

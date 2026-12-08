@@ -1,293 +1,214 @@
-import { Component, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CrmStateService, CrmTeam, CrmUser } from '../services/crm-state.service';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
-import { AvatarStackComponent } from '../shared/avatar-stack.component';
 import { errorMessage } from '../shared/error-message.util';
-import { MatIconModule } from '@angular/material/icon';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { IDENTITY_PALETTE } from '../shared/ui/identity-color';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
+import { PageComponent } from '../kit/page.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { AvatarStackComponent } from '../kit/avatar-stack.component';
+import { IconComponent } from '../kit/icon.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+const DEPARTMENTS: CrmTeam['department'][] = ['Sales', 'Operations', 'Finance', 'Support', 'Custom'];
+
+/**
+ * Settings → Teams: create and delete teams, list their members, add and remove members and
+ * hand the lead over. Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-teams',
-  standalone: true,
-  imports: [CommonModule, FormsModule, UserAvatarComponent, AvatarStackComponent, MatIconModule, PageHeaderComponent, EmptyStateComponent],
+  imports: [FormsModule, TranslatePipe, PageComponent, DialogComponent, AvatarComponent, AvatarStackComponent, IconComponent, EmptyStateComponent],
   template: `
-    <div class="page">
-      <app-page-header size="section" title="Teams" subtitle="Group people into departments for assignments and reporting">
-        @if (canCreate()) {
-          <button actions (click)="toggleCreateForm()" class="btn-primary">
-            <mat-icon>add</mat-icon>
-            New team
-          </button>
-        }
-      </app-page-header>
+    <app-page [label]="'nx.set.teams' | translate" [figure]="'' + state.teams().length" [trailing]="heroTrailing()"
+      [action]="canCreate() ? ('nx.sta.teams.create' | translate) : ''" (act)="toggleCreateForm()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'nx.sta.teams.subtitle' | translate }}</p>
 
-      <!-- Create Team Form (Inline) -->
-      @if (showCreateForm()) {
-      <section class="card">
-        <div class="card-header">
-          <h3 class="card-title">New team</h3>
-        </div>
-
-        <div class="card-body grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label class="field">
-            <span class="field-label">Team name *</span>
-            <input [(ngModel)]="newTeamName" type="text" placeholder="e.g. Casablanca Sales" class="input-field" />
-          </label>
-
-          <label class="field">
-            <span class="field-label">Department</span>
-            <select [(ngModel)]="newTeamDept" class="input-field">
-              <option value="Sales">Sales</option>
-              <option value="Operations">Operations</option>
-              <option value="Finance">Finance</option>
-              <option value="Support">Support</option>
-              <option value="Custom">Custom</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span class="field-label">Team lead *</span>
-            <select [(ngModel)]="newTeamLeadId" class="input-field">
-              <option value="">Select a team lead</option>
-              @for (mgr of getAvailableLeads(); track mgr.id) {
-                <option [value]="mgr.id">{{ mgr.displayName }} ({{ mgr.jobTitle || 'Manager' }})</option>
-              }
-            </select>
-          </label>
-
-          <div class="field">
-            <span class="field-label">Team color</span>
-            <div class="flex flex-wrap items-center gap-2 min-h-9" role="radiogroup" aria-label="Team color">
-              @for (c of presetColors; track c) {
-                <button
-                  type="button"
-                  role="radio"
-                  (click)="selectedColor.set(c)"
-                  [style.background-color]="c"
-                  [class.ring-2]="selectedColor() === c"
-                  [attr.aria-checked]="selectedColor() === c"
-                  [attr.aria-label]="'Select color ' + c"
-                  class="w-6 h-6 rounded-full cursor-pointer ring-offset-2 ring-ink-2 transition"
-                ></button>
-              }
+      <div class="grid gap-2">
+        @if (showCreateForm()) {
+          <section class="card px-5 py-4">
+            <h2 class="card-title">{{ 'teams.createTeam' | translate }}</h2>
+            <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2">
+              <label><span class="field-label">{{ 'nx.sta.teams.name' | translate }} *</span>
+                <input class="field" type="text" [(ngModel)]="newTeamName" [placeholder]="'nx.sta.teams.namePlaceholder' | translate" /></label>
+              <label><span class="field-label">{{ 'nx.sta.teams.department' | translate }}</span>
+                <select class="field" [(ngModel)]="newTeamDept">
+                  @for (d of departments; track d) { <option [value]="d">{{ 'nx.e.department.' + d | translate }}</option> }
+                </select></label>
+              <label><span class="field-label">{{ 'nx.sta.teams.lead' | translate }} *</span>
+                <select class="field" [(ngModel)]="newTeamLeadId">
+                  <option value="">{{ 'nx.sta.teams.selectLead' | translate }}</option>
+                  @for (mgr of getAvailableLeads(); track mgr.id) {
+                    <option [value]="mgr.id">{{ mgr.displayName }} ({{ mgr.jobTitle || ('roles.manager' | translate) }})</option>
+                  }
+                </select></label>
+              <div>
+                <p class="field-label">{{ 'nx.sta.teams.color' | translate }}</p>
+                <div class="flex flex-wrap items-center gap-3">
+                  @for (c of presetColors; track c) {
+                    <!-- Swatches are the identity palette (data offered to the user). -->
+                    <button type="button" class="size-6 rounded-full border-0 ring-black ring-offset-2 ring-offset-surface" (click)="selectedColor.set(c)"
+                      [style.background]="c" [class.ring-2]="selectedColor() === c" [attr.aria-pressed]="selectedColor() === c"
+                      [attr.aria-label]="'nx.sta.teams.selectColor' | translate: { color: c }"></button>
+                  }
+                </div>
+              </div>
+              <label class="min-[768px]:col-span-2"><span class="field-label">{{ 'nx.sta.teams.description' | translate }}</span>
+                <textarea class="field" rows="2" [(ngModel)]="newTeamDesc" [placeholder]="'nx.sta.teams.descriptionPlaceholder' | translate"></textarea></label>
             </div>
-          </div>
+            <div class="mt-4 flex justify-end gap-1">
+              <button type="button" class="btn btn-white" (click)="closeCreateForm()">{{ 'nx.common.cancel' | translate }}</button>
+              <button type="button" class="btn btn-black" (click)="saveTeam()" [disabled]="!newTeamName.trim() || !newTeamLeadId">{{ 'nx.sta.teams.create' | translate }}</button>
+            </div>
+          </section>
+        }
 
-          <label class="field md:col-span-2">
-            <span class="field-label">Description (optional)</span>
-            <textarea [(ngModel)]="newTeamDesc" rows="2" placeholder="Brief summary of the team responsibilities…" class="input-field"></textarea>
-          </label>
-        </div>
-
-        <div class="card-footer">
-          <button (click)="closeCreateForm()" class="btn-secondary">Cancel</button>
-          <button (click)="saveTeam()" [disabled]="!newTeamName.trim() || !newTeamLeadId" class="btn-primary">Create team</button>
-        </div>
-      </section>
-      }
-
-      <!-- Team Cards Grid -->
-      <div class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] items-start">
-        @for (team of state.teams(); track team.id) {
-          <section class="card">
-            <div class="card-body space-y-4">
-              <!-- Top Row -->
+        <div class="grid items-start gap-2 min-[768px]:grid-cols-2">
+          @for (team of state.teams(); track team.id) {
+            <section class="card px-5 py-4">
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <h3 class="card-title">{{ team.name }}</h3>
-                  <div class="flex items-center gap-1.5 mt-1 text-xs text-ink-3">
-                    <span [style.background-color]="team.color" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
-                    <span>{{ team.department }}</span>
-                    <span aria-hidden="true">·</span>
-                    <span class="num">{{ team.memberUserIds.length }} member{{ team.memberUserIds.length === 1 ? '' : 's' }}</span>
-                  </div>
+                  <h2 class="card-title flex items-center gap-2">
+                    <!-- The dot is the team's own colour (user data). -->
+                    <span class="size-3 flex-none rounded-full bg-faint" [style.background]="team.color || null"></span>
+                    <span class="truncate">{{ team.name }}</span>
+                  </h2>
+                  <span class="chip chip-white mt-1.5">{{ 'nx.e.department.' + team.department | translate }}</span>
                 </div>
-                @if (canDelete()) {
-                  <button
-                    (click)="openDeleteModal(team)"
-                    class="btn-icon btn-sm btn-danger-hover shrink-0"
-                    title="Delete team"
-                    [attr.aria-label]="'Delete ' + team.name"
-                  >
-                    <mat-icon class="icon-sm">delete</mat-icon>
-                  </button>
-                }
-              </div>
-
-              <!-- Description -->
-              @if (team.description) {
-                <p class="text-sm text-ink-2">{{ team.description }}</p>
-              }
-
-              <!-- Lead Row -->
-              <div class="flex items-center gap-3">
-                <app-user-avatar [userId]="team.leadUserId" [size]="32"></app-user-avatar>
-                <div class="flex-1 min-w-0">
-                  <span class="row-title truncate">{{ getLeadName(team.leadUserId) }}</span>
-                  <span class="row-hint">Team lead</span>
+                <div class="flex flex-none items-center gap-2">
+                  <span class="num text-[12px] font-semibold text-secondary">
+                    {{ (team.memberUserIds.length === 1 ? 'nx.sta.teams.member1' : 'nx.sta.teams.memberN') | translate: { n: team.memberUserIds.length } }}
+                  </span>
+                  @if (canDelete()) {
+                    <button type="button" class="btn btn-icon btn-sm w-8 bg-neg-bg text-neg" (click)="openDeleteModal(team)"
+                      [attr.title]="'teams.deleteTeam' | translate" [attr.aria-label]="'nx.sta.teams.deleteOf' | translate: { name: team.name }">
+                      <app-icon name="delete" [size]="16" /></button>
+                  }
                 </div>
               </div>
 
-              <!-- Members Avatar Stack -->
-              <div class="flex items-center justify-between gap-2 pt-3 border-t border-line-soft">
-                <app-avatar-stack [userIds]="team.memberUserIds" [size]="28" [maxVisible]="4"></app-avatar-stack>
-                <button
-                  (click)="toggleAccordion(team.id)"
-                  class="btn-ghost btn-sm"
-                  [attr.aria-expanded]="isExpanded(team.id)"
-                >
-                  <span>{{ isExpanded(team.id) ? 'Hide' : 'View' }} members</span>
-                  <mat-icon class="icon-sm" [class.rotate-180]="isExpanded(team.id)">expand_more</mat-icon>
+              @if (team.description) { <p class="mt-3 text-[13px] text-secondary">{{ team.description }}</p> }
+
+              <div class="tile mt-3 flex items-center gap-3 p-3">
+                <app-avatar [name]="getLeadName(team.leadUserId)" [size]="36" />
+                <div class="min-w-0 flex-1">
+                  <p class="flex items-center gap-1 text-[13px] font-semibold">
+                    <span class="truncate">{{ getLeadName(team.leadUserId) }}</span>
+                    <app-icon name="star" [size]="16" class="text-secondary" />
+                  </p>
+                  <span class="block text-[12px] text-secondary">{{ 'nx.sta.teams.leadRole' | translate }}</span>
+                </div>
+              </div>
+
+              <div class="mt-3 flex items-center justify-between gap-3">
+                <app-avatar-stack [names]="memberNames(team)" [size]="28" [max]="4" />
+                <button type="button" class="btn btn-white btn-sm" (click)="toggleAccordion(team.id)" [attr.aria-expanded]="isExpanded(team.id)">
+                  {{ (isExpanded(team.id) ? 'nx.sta.teams.hideMembers' : 'nx.sta.teams.viewMembers') | translate }}
+                  <app-icon name="expand_more" [size]="18" class="transition-transform" [class.rotate-180]="isExpanded(team.id)" />
                 </button>
               </div>
 
-              <!-- MEMBER ACCORDION -->
               @if (isExpanded(team.id)) {
-              <div class="space-y-3 pt-3 border-t border-line-soft">
-                <h4 class="eyebrow">Member list</h4>
+                <div class="mt-4 border-t border-line pt-4">
+                  <h3 class="text-[12px] font-medium text-secondary">{{ 'nx.sta.teams.memberList' | translate }}</h3>
 
-                <div class="space-y-1 max-h-48 overflow-y-auto">
-                  @for (userId of team.memberUserIds; track userId) {
-                    @let user = getUser(userId);
-                    @if (user) {
-                      <div class="flex items-center justify-between gap-2 py-1.5">
-                        <div class="flex items-center gap-2 min-w-0">
-                          <app-user-avatar [userId]="user.id" [size]="28"></app-user-avatar>
-                          <div class="min-w-0">
-                            <span class="row-title truncate">{{ user.displayName }}</span>
-                            <span class="row-hint truncate">{{ user.jobTitle || 'No title' }}</span>
+                  <div class="mt-2 grid max-h-48 gap-1 overflow-y-auto pe-1">
+                    @for (userId of team.memberUserIds; track userId) {
+                      @let user = getUser(userId);
+                      @if (user) {
+                        <div class="flex items-center justify-between gap-2 rounded-[12px] p-2 hover:bg-tile">
+                          <div class="flex min-w-0 items-center gap-2">
+                            <app-avatar [name]="user.displayName" [size]="28" />
+                            <div class="min-w-0">
+                              <span class="block truncate text-[13px] font-semibold">{{ user.displayName }}</span>
+                              <span class="block text-[12px] text-secondary">{{ user.jobTitle || ('users.noTitle' | translate) }}</span>
+                            </div>
+                          </div>
+                          <div class="flex flex-none items-center gap-1.5">
+                            @if (user.id === team.leadUserId) {
+                              <app-icon name="workspace_premium" [size]="16" class="text-conf-mid" [label]="'nx.sta.teams.leadRole' | translate" />
+                              @if (canWrite()) {
+                                <button type="button" class="btn btn-white btn-sm" (click)="startTransferLead(team.id)">{{ 'nx.sta.teams.transferLead' | translate }}</button>
+                              }
+                            } @else if (canWrite()) {
+                              <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="removeMember(team.id, user.id)"
+                                [attr.title]="'nx.sta.teams.removeMember' | translate" [attr.aria-label]="'nx.sta.teams.removeMemberOf' | translate: { name: user.displayName }">
+                                <app-icon name="close" [size]="16" /></button>
+                            }
                           </div>
                         </div>
+                      }
+                    }
+                  </div>
 
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          @if (user.id === team.leadUserId) {
-                            @if (canWrite()) {
-                              <button (click)="startTransferLead(team.id)" class="btn-ghost btn-sm">Transfer lead</button>
-                            } @else {
-                              <span class="badge badge-neutral">Lead</span>
-                            }
-                          } @else if (canWrite()) {
-                            <button
-                              (click)="removeMember(team.id, user.id)"
-                              class="btn-icon btn-sm"
-                              title="Remove member"
-                              [attr.aria-label]="'Remove ' + user.displayName"
-                            >
-                              <mat-icon class="icon-sm">close</mat-icon>
+                  @if (transferLeadTeamId() === team.id) {
+                    <div class="tile mt-3 p-3">
+                      <label class="field-label" [attr.for]="'transfer-' + team.id">{{ 'nx.sta.teams.transferTo' | translate }}</label>
+                      <div class="flex items-center gap-2">
+                        <select class="field flex-1" [id]="'transfer-' + team.id" (change)="executeLeadTransfer(team.id, $event)">
+                          <option value="">{{ 'nx.sta.teams.selectMember' | translate }}</option>
+                          @for (mid of team.memberUserIds; track mid) {
+                            @if (mid !== team.leadUserId) { <option [value]="mid">{{ getLeadName(mid) }}</option> }
+                          }
+                        </select>
+                        <button type="button" class="btn btn-ghost btn-sm" (click)="cancelTransferLead()">{{ 'nx.common.cancel' | translate }}</button>
+                      </div>
+                      @if (leadTransferError()) { <p class="field-error mt-1">{{ leadTransferError() }}</p> }
+                    </div>
+                  }
+
+                  @if (memberErrorTeamId() === team.id) {
+                    <p class="field-error mt-3 flex items-center gap-1.5" role="alert">
+                      <app-icon name="error" [size]="16" /><span>{{ memberErrorMessage() }}</span>
+                    </p>
+                  }
+
+                  @if (canWrite()) {
+                    <div class="relative mt-3">
+                      <input #searchBox class="field" type="text" [placeholder]="'nx.sta.teams.addMember' | translate" [attr.aria-label]="'nx.sta.teams.addMember' | translate"
+                        (input)="searchUsersToAdd(team.id, searchBox.value)" (focus)="searchUsersToAdd(team.id, searchBox.value)" (blur)="clearSearchDelay()" />
+                      @if (activeTeamSearchId() === team.id && searchMatches().length > 0) {
+                        <div class="popover absolute inset-x-0 z-10 mt-1 max-h-40 overflow-y-auto p-1">
+                          @for (match of searchMatches(); track match.id) {
+                            <button type="button" class="flex w-full items-center gap-2 rounded-[10px] border-0 bg-transparent px-2 py-1.5 text-start text-[13px] hover:bg-tile"
+                              (click)="addMember(team.id, match.id)">
+                              <app-avatar [name]="match.displayName" [size]="20" /><span>{{ match.displayName }}</span>
                             </button>
                           }
                         </div>
-                      </div>
-                    }
+                      }
+                    </div>
                   }
                 </div>
-
-                <!-- Inline lead transfer panel -->
-                @if (transferLeadTeamId() === team.id) {
-                  <div class="bg-subtle border border-line rounded-lg p-3 space-y-2">
-                    <label class="field">
-                      <span class="field-label">Transfer lead to</span>
-                      <div class="flex items-center gap-2">
-                        <select (change)="executeLeadTransfer(team.id, $event)" class="input-field flex-1">
-                          <option value="">Select member</option>
-                          @for (mid of team.memberUserIds; track mid) {
-                            @if (mid !== team.leadUserId) {
-                              <option [value]="mid">{{ getLeadName(mid) }}</option>
-                            }
-                          }
-                        </select>
-                        <button (click)="cancelTransferLead()" class="btn-ghost btn-sm">Cancel</button>
-                      </div>
-                    </label>
-                    @if (leadTransferError()) {
-                      <p class="field-error">{{ leadTransferError() }}</p>
-                    }
-                  </div>
-                }
-
-                <!-- Remove member errors -->
-                @if (memberErrorTeamId() === team.id) {
-                  <div class="alert alert-danger" role="alert">
-                    <mat-icon>error</mat-icon>
-                    <span>{{ memberErrorMessage() }}</span>
-                  </div>
-                }
-
-                <!-- Add member row -->
-                @if (canWrite()) {
-                  <div class="relative">
-                    <input
-                      #searchBox
-                      type="text"
-                      placeholder="Add team member…"
-                      aria-label="Add team member"
-                      (input)="searchUsersToAdd(team.id, searchBox.value)"
-                      (focus)="searchUsersToAdd(team.id, searchBox.value)"
-                      (blur)="clearSearchDelay()"
-                      class="input-field"
-                    />
-
-                    <!-- Add matches dropdown -->
-                    @if (activeTeamSearchId() === team.id && searchMatches().length > 0) {
-                      <div class="card absolute left-0 right-0 mt-1 z-10 overflow-hidden max-h-36 overflow-y-auto">
-                        @for (match of searchMatches(); track match.id) {
-                          <button
-                            (click)="addMember(team.id, match.id)"
-                            class="menu-item"
-                          >
-                            <app-user-avatar [userId]="match.id" [size]="20"></app-user-avatar>
-                            <span>{{ match.displayName }}</span>
-                          </button>
-                        }
-                      </div>
-                    }
-                  </div>
-                }
-              </div>
               }
-            </div>
-          </section>
-        } @empty {
-          <section class="card col-span-full">
-            <app-empty-state icon="groups" title="No teams yet" text="Teams group people into departments for assignments and reporting." />
-          </section>
-        }
-      </div>
-    </div>
-
-    <!-- Delete Team Confirmation Modal -->
-    @if (deleteModalOpen() && teamToDelete()) {
-      <div class="modal-backdrop">
-        <div class="modal modal-sm">
-          <div class="modal-header">
-            <h3 class="modal-title">Delete team</h3>
-            <button (click)="cancelDelete()" class="btn-icon btn-sm">
-              <mat-icon class="icon-sm">close</mat-icon>
-            </button>
-          </div>
-          <p class="text-sm text-ink-2">
-            Are you sure you want to delete <span class="font-medium text-ink">{{ teamToDelete()?.name }}</span>? Members will be unassigned.
-          </p>
-          <div class="modal-footer">
-            <button (click)="cancelDelete()" class="btn-secondary">
-              Cancel
-            </button>
-            <button (click)="deleteConfirm()" class="btn-danger">
-              <mat-icon class="icon-sm">delete</mat-icon>
-              Delete
-            </button>
-          </div>
+            </section>
+          } @empty {
+            <section class="card px-5 py-4 min-[768px]:col-span-2">
+              <app-empty-state icon="groups" [title]="'nx.sta.teams.emptyTitle' | translate" [text]="'nx.sta.teams.emptyText' | translate" />
+            </section>
+          }
         </div>
       </div>
-    }
-  `
+    </app-page>
+
+    <app-dialog [open]="deleteModalOpen() && !!teamToDelete()" [title]="'teams.deleteTeam' | translate" [width]="400" [closeLabel]="'nx.common.close' | translate" (closed)="cancelDelete()">
+      <p class="text-[13px] text-secondary">{{ 'nx.sta.teams.deleteConfirm' | translate }}</p>
+      <p class="tile mt-3 px-4 py-3 text-[14px] font-semibold">{{ teamToDelete()?.name }}</p>
+      <div class="mt-6 flex justify-end gap-1">
+        <button type="button" class="btn btn-white" (click)="cancelDelete()">{{ 'nx.common.cancel' | translate }}</button>
+        <button type="button" class="btn bg-neg-bg text-neg" (click)="deleteConfirm()"><app-icon name="delete" [size]="16" />{{ 'nx.common.delete' | translate }}</button>
+      </div>
+    </app-dialog>
+  `,
 })
 export class TeamsComponent {
   state = inject(CrmStateService);
+  private i18n = inject(TranslationService);
 
   // Signals
   showCreateForm = signal<boolean>(false);
@@ -412,7 +333,7 @@ export class TeamsComponent {
       this.state.updateTeam(teamId, { leadUserId: selectedUserId });
       this.cancelTransferLead();
     } catch (err: unknown) {
-      this.leadTransferError.set(errorMessage(err, 'Lead transfer failed.'));
+      this.leadTransferError.set(errorMessage(err, this.i18n.t('teams.transferFailed')));
     }
   }
 
@@ -430,7 +351,7 @@ export class TeamsComponent {
       this.memberErrorMessage.set(null);
     } catch (err: unknown) {
       this.memberErrorTeamId.set(teamId);
-      this.memberErrorMessage.set(errorMessage(err, 'Failed to remove member.'));
+      this.memberErrorMessage.set(errorMessage(err, this.i18n.t('teams.removeMemberFailed')));
     }
   }
 
@@ -447,8 +368,8 @@ export class TeamsComponent {
     if (!team) return;
 
     // Users not in this team who are active
-    const candidates = this.state.users().filter(u => 
-      u.isActive && 
+    const candidates = this.state.users().filter(u =>
+      u.isActive &&
       !team.memberUserIds.includes(u.id) &&
       u.displayName.toLowerCase().includes(cleaned)
     );
@@ -473,10 +394,120 @@ export class TeamsComponent {
 
   // Helpers
   getLeadName(userId: string): string {
-    return this.state.users().find(u => u.id === userId)?.displayName || 'Unknown';
+    return this.state.users().find(u => u.id === userId)?.displayName || this.i18n.t('nx.sta.teams.unknown');
   }
 
   getUser(userId: string): CrmUser | undefined {
     return this.state.users().find(u => u.id === userId);
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly departments = DEPARTMENTS;
+  /** Grey part of the hero figure: how many people the teams gather. */
+  protected heroTrailing(): string {
+    const teams = this.state.teams();
+    if (!teams.length) return '';
+    const n = new Set(teams.flatMap(t => t.memberUserIds)).size;
+    return ' ' + this.i18n.t(n === 1 ? 'nx.sta.teams.member1' : 'nx.sta.teams.memberN', { n });
+  }
+  /** Names behind the avatar stack (the kit avatars are drawn from names). */
+  protected memberNames(team: CrmTeam): string[] {
+    return team.memberUserIds.map(id => this.getUser(id)?.displayName ?? '');
+  }
+
+  // Voice commands of this page (voice/commands/admin.commands.ts) act through these.
+  private need(allowed: boolean): void {
+    if (!allowed) throw new VoiceError('nx.sta.voice.notAllowed');
+  }
+  /** The page may have just been opened by the command: the lists get a moment to arrive. */
+  private async until(ready: () => boolean): Promise<void> {
+    for (let waited = 0; !ready() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private pick<T>(list: T[], name: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(name(x)) === wanted) ?? list.find(x => normalize(name(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private async teamNamed(spoken: unknown): Promise<CrmTeam> {
+    await this.until(() => this.state.teams().length > 0);
+    return this.pick(this.state.teams(), t => t.name, spoken);
+  }
+  private async usersReady(): Promise<void> {
+    await this.until(() => this.state.users().length > 0);
+  }
+  private expand(teamId: string): void {
+    if (!this.isExpanded(teamId)) this.toggleAccordion(teamId);
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    /** "Create a team (called X)": the form, with the name filled in when one was said; the user picks the lead and saves. */
+    'teams.form': name => {
+      this.need(this.canCreate());
+      if (!this.showCreateForm()) this.toggleCreateForm();
+      if (name) this.newTeamName = String(name);
+    },
+    /** "Create a team called X led by Y": saved through the form's own button. */
+    'teams.create': async (name, lead) => {
+      this.need(this.canCreate());
+      await this.usersReady();
+      const leadUser = this.pick(this.getAvailableLeads(), u => u.displayName, lead);
+      if (!this.showCreateForm()) this.toggleCreateForm();
+      this.newTeamName = String(name);
+      this.newTeamLeadId = leadUser.id;
+      this.saveTeam();
+    },
+    'teams.form.save': () => {
+      this.need(this.canCreate());
+      if (!this.showCreateForm()) throw new VoiceError('nx.sta.voice.noForm');
+      if (!this.newTeamName.trim() || !this.newTeamLeadId) throw new VoiceError('nx.sta.voice.formIncomplete');
+      this.saveTeam();
+    },
+    'teams.form.cancel': () => this.closeCreateForm(),
+    'teams.members': async (name, open) => {
+      const team = await this.teamNamed(name);
+      if (this.isExpanded(team.id) !== (open !== false)) this.toggleAccordion(team.id);
+    },
+    'teams.member.add': async (user, name) => {
+      this.need(this.canWrite());
+      const team = await this.teamNamed(name);
+      await this.usersReady();
+      const member = this.pick(this.state.users().filter(u => u.isActive && !team.memberUserIds.includes(u.id)), u => u.displayName, user);
+      this.expand(team.id);
+      this.addMember(team.id, member.id);
+    },
+    'teams.member.remove': async (user, name) => {
+      this.need(this.canWrite());
+      const team = await this.teamNamed(name);
+      await this.usersReady();
+      // The lead is handed over, not removed: the list offers no remove button for them either.
+      const member = this.pick(this.state.users().filter(u => team.memberUserIds.includes(u.id) && u.id !== team.leadUserId), u => u.displayName, user);
+      this.expand(team.id);
+      this.removeMember(team.id, member.id);
+      if (this.memberErrorTeamId() === team.id) throw new VoiceError('nx.voice.failed');
+    },
+    /** "Make Y the lead of team X": what the transfer selector does, among the team's members. */
+    'teams.lead': async (name, user) => {
+      this.need(this.canWrite());
+      const team = await this.teamNamed(name);
+      await this.usersReady();
+      const member = this.pick(this.state.users().filter(u => team.memberUserIds.includes(u.id) && u.id !== team.leadUserId), u => u.displayName, user);
+      this.expand(team.id);
+      this.startTransferLead(team.id);
+      try {
+        this.state.updateTeam(team.id, { leadUserId: member.id });
+        this.cancelTransferLead();
+      } catch (err: unknown) {
+        this.leadTransferError.set(errorMessage(err, this.i18n.t('teams.transferFailed')));
+        throw new VoiceError('nx.voice.failed');
+      }
+    },
+    /** Opens the confirmation dialog; the team is deleted when the user confirms there. */
+    'teams.delete': async name => { this.need(this.canDelete()); this.openDeleteModal(await this.teamNamed(name)); },
+    'teams.delete.confirm': () => {
+      this.need(this.canDelete());
+      if (!this.teamToDelete()) throw new VoiceError('nx.sta.voice.nothingPending');
+      this.deleteConfirm();
+    },
+    'teams.delete.cancel': () => this.cancelDelete(),
+  }));
 }

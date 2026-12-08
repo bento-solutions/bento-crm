@@ -1,24 +1,24 @@
 import { Component, OnInit, computed, inject, input } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslationService } from '../services/translation.service';
 import { DimensionValues } from '../services/domains/dimensions';
 import { DimensionsStore } from '../services/domains/dimensions.store';
+import { IconComponent } from '../kit/icon.component';
 
 /**
  * The dimensions of a line as small chips: mission and deal, and with `all` also customer and vendor.
- * Renders nothing when the line has none.
+ * Renders nothing when the line has none. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-dimension-chips',
-  imports: [MatIconModule],
+  imports: [IconComponent],
+  host: { class: 'inline-flex flex-wrap gap-1 align-middle' },
   template: `
     @for (c of chips(); track c.key) {
-      <span class="chip inline-flex items-center gap-1 max-w-48" [attr.title]="c.title">
-        <mat-icon class="icon-xs shrink-0">{{ c.icon }}</mat-icon><span class="truncate">{{ c.label }}</span>
+      <span class="chip chip-neutral max-w-48 gap-1" [attr.title]="c.title">
+        <app-icon [name]="c.icon" [size]="13" class="shrink-0" /><span class="truncate">{{ c.label }}</span>
       </span>
     }
   `,
-  styles: [`:host { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; vertical-align: middle; }`],
 })
 export class DimensionChipsComponent implements OnInit {
   private store = inject(DimensionsStore);

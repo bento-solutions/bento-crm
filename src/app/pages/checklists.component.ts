@@ -1,13 +1,10 @@
-import { Component, OnInit, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
 import { CrmStateService } from '../services/crm-state.service';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { ContactOption, DriveApi } from '../services/domains/drive.service';
 import {
   CHECKLIST_STATUSES, ChecklistApi, ChecklistDetail, ChecklistStatus, ChecklistSummary, ChecklistTemplate,
@@ -17,6 +14,13 @@ import { shortDate } from '../shared/bank.util';
 import { checklistProgress } from '../portal/portal.util';
 import { errorDetail } from './bank/bank-labels';
 import { ChecklistDetailComponent } from './checklists/checklist-detail.component';
+import { PageComponent } from '../kit/page.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { IconComponent } from '../kit/icon.component';
+import { EmptyComponent } from '../kit/pending.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 /** The create / edit form of a checklist. Items and template only matter when creating. */
 export interface ChecklistForm {
@@ -35,147 +39,137 @@ export interface ChecklistForm {
 /**
  * Documents à fournir: the documents asked from each client (bank statements, purchase invoices,
  * payslips…), what was received, checked or refused, and the automatic reminders.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-checklists',
-  host: { '(document:keydown.escape)': 'onEscape()' },
-  imports: [FormsModule, MatIconModule, TranslatePipe, PageHeaderComponent, EmptyStateComponent, ChecklistDetailComponent],
+  host: { '(document:keydown.escape)': 'escapeKey()' },
+  imports: [FormsModule, TranslatePipe, PageComponent, DialogComponent, IconComponent, EmptyComponent, ChecklistDetailComponent],
   template: `
-    <div class="page">
-      <app-page-header [title]="'checklists.title' | translate" [subtitle]="'checklists.subtitle' | translate">
-        @if (canWrite()) {
-          <button actions class="btn-primary" (click)="openForm()"><mat-icon>add</mat-icon>{{ 'checklists.new' | translate }}</button>
-        }
-      </app-page-header>
+    <app-page [label]="'checklists.title' | translate" [figure]="'' + lists().length" [trailing]="heroTrailing()"
+      [action]="canWrite() ? ('checklists.new' | translate) : ''" (act)="openForm()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'checklists.subtitle' | translate }}</p>
 
-      <div class="space-y-4">
-        <div class="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
-          <label class="block min-w-0"><span class="field-label">{{ 'checklists.client' | translate }}</span>
-            <select class="input-field" [ngModel]="partnerId()" (ngModelChange)="setFilter($event, status())">
+      <section class="card px-3 pb-4 pt-4">
+        <div class="grid grid-cols-2 gap-2 px-2 pb-3 min-[640px]:flex min-[640px]:flex-wrap min-[640px]:items-end">
+          <label class="min-w-0 min-[640px]:w-[240px]"><span class="field-label">{{ 'checklists.client' | translate }}</span>
+            <select class="field" [ngModel]="partnerId()" (ngModelChange)="setFilter($event, status())">
               <option value="">{{ 'checklists.allClients' | translate }}</option>
               @for (c of clients(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
             </select></label>
-          <label class="block min-w-0"><span class="field-label">{{ 'checklists.statusLabel' | translate }}</span>
-            <select class="input-field" [ngModel]="status()" (ngModelChange)="setFilter(partnerId(), $event)">
+          <label class="min-w-0 min-[640px]:w-[200px]"><span class="field-label">{{ 'checklists.statusLabel' | translate }}</span>
+            <select class="field" [ngModel]="status()" (ngModelChange)="setFilter(partnerId(), $event)">
               <option value="">{{ 'checklists.allStatuses' | translate }}</option>
               @for (s of statuses; track s) { <option [value]="s">{{ ('checklists.status.' + s) | translate }}</option> }
             </select></label>
         </div>
 
-        <div class="table-card">
-          <div class="overflow-x-auto">
-            <table class="data-table">
-              <thead><tr>
-                <th>{{ 'checklists.name' | translate }}</th>
-                <th class="hidden md:table-cell">{{ 'checklists.client' | translate }}</th>
-                <th class="hidden sm:table-cell">{{ 'checklists.progress' | translate }}</th>
-                <th>{{ 'checklists.statusLabel' | translate }}</th>
-                <th class="hidden lg:table-cell">{{ 'checklists.dueDate' | translate }}</th>
-                <th class="hidden lg:table-cell">{{ 'checklists.lastReminder' | translate }}</th>
-              </tr></thead>
-              <tbody>
-                @for (c of lists(); track c.id) {
-                  <tr [class.bg-subtle]="selected()?.request?.id === c.id">
-                    <td class="max-w-48 sm:max-w-72">
-                      <button type="button" class="text-start block w-full min-w-0" (click)="open(c.id)">
-                        <span class="cell-title truncate block hover:underline">{{ c.title }}</span>
-                      </button>
-                      <div class="cell-sub truncate">@if (c.period) { {{ c.period }} }<span class="md:hidden">@if (c.period) { · }{{ c.partnerName || '—' }}</span></div>
-                      <div class="cell-sub sm:hidden num">{{ 'checklists.acceptedOf' | translate: { done: c.accepted, total: c.items } }}</div>
-                    </td>
-                    <td class="hidden md:table-cell max-w-48 truncate">{{ c.partnerName || '—' }}</td>
-                    <td class="hidden sm:table-cell min-w-36">
-                      <div class="progress" [class.is-success]="c.items > 0 && c.accepted === c.items"><span [style.width.%]="progress(c)"></span></div>
-                      <div class="text-xs text-ink-3 mt-1 num">{{ 'checklists.acceptedOf' | translate: { done: c.accepted, total: c.items } }}</div>
-                      <div class="text-xs mt-0.5 flex flex-wrap gap-x-2">
-                        @if (c.missing > 0) { <span class="text-warning-ink">{{ 'checklists.missingN' | translate: { n: c.missing } }}</span> }
-                        @if (c.toCheck > 0) { <span class="text-info-ink">{{ 'checklists.toCheckN' | translate: { n: c.toCheck } }}</span> }
-                      </div>
-                    </td>
-                    <td>
-                      <span class="badge" [class]="statusBadge(c.status)">{{ ('checklists.status.' + c.status) | translate }}</span>
-                      @if (c.overdue) { <div class="text-xs text-danger-ink flex items-center gap-1 mt-1"><mat-icon class="icon-xs">schedule</mat-icon>{{ 'checklists.overdue' | translate }}</div> }
-                      @if (c.toCheck > 0) { <div class="text-xs text-info-ink sm:hidden mt-1">{{ 'checklists.toCheckN' | translate: { n: c.toCheck } }}</div> }
-                    </td>
-                    <td class="hidden lg:table-cell cell-muted whitespace-nowrap" [class.text-danger-ink]="c.overdue">{{ date(c.dueDate) }}</td>
-                    <td class="hidden lg:table-cell cell-muted whitespace-nowrap">
-                      {{ c.lastReminderAt ? date(c.lastReminderAt) : '—' }}
-                      @if (c.reminderCount > 0) { <div class="text-xs text-ink-3">{{ 'checklists.reminderCount' | translate: { n: c.reminderCount } }}</div> }
-                    </td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="6" class="row-empty">
-                    <app-empty-state icon="checklist" [title]="'checklists.emptyTitle' | translate" [text]="'checklists.emptyText' | translate" />
-                  </td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
+        <div class="hscroll">
+          <table class="ptable">
+            <thead><tr>
+              <th>{{ 'checklists.name' | translate }}</th>
+              <th class="hidden min-[768px]:table-cell">{{ 'checklists.client' | translate }}</th>
+              <th class="hidden min-[640px]:table-cell">{{ 'checklists.progress' | translate }}</th>
+              <th>{{ 'checklists.statusLabel' | translate }}</th>
+              <th class="hidden min-[1024px]:table-cell">{{ 'checklists.dueDate' | translate }}</th>
+              <th class="hidden min-[1024px]:table-cell">{{ 'checklists.lastReminder' | translate }}</th>
+            </tr></thead>
+            <tbody>
+              @for (c of lists(); track c.id) {
+                <tr [class]="selected()?.request?.id === c.id ? 'bg-white' : ''">
+                  <td class="max-w-48 min-[640px]:max-w-72">
+                    <button type="button" class="block w-full min-w-0 truncate border-0 bg-transparent p-0 text-start font-medium hover:underline" (click)="open(c.id)">{{ c.title }}</button>
+                    <div class="truncate text-[12px] text-secondary">@if (c.period) { {{ c.period }} }<span class="min-[768px]:hidden">@if (c.period) { · }{{ c.partnerName || '—' }}</span></div>
+                    <div class="num text-[12px] text-secondary min-[640px]:hidden">{{ 'checklists.acceptedOf' | translate: { done: c.accepted, total: c.items } }}</div>
+                  </td>
+                  <td class="hidden max-w-48 truncate min-[768px]:table-cell">{{ c.partnerName || '—' }}</td>
+                  <td class="hidden min-w-36 min-[640px]:table-cell">
+                    <div class="h-1.5 overflow-hidden rounded-full bg-tile">
+                      <span class="block h-full rounded-full" [class]="c.items > 0 && c.accepted === c.items ? 'bg-primary' : 'bg-black'" [style.width.%]="progress(c)"></span>
+                    </div>
+                    <div class="num mt-1 text-[12px] text-secondary">{{ 'checklists.acceptedOf' | translate: { done: c.accepted, total: c.items } }}</div>
+                    <div class="num mt-0.5 flex flex-wrap gap-x-2 text-[12px]">
+                      @if (c.missing > 0) { <span class="text-conf-mid">{{ 'checklists.missingN' | translate: { n: c.missing } }}</span> }
+                      @if (c.toCheck > 0) { <span class="font-medium">{{ 'checklists.toCheckN' | translate: { n: c.toCheck } }}</span> }
+                    </div>
+                  </td>
+                  <td>
+                    <span class="chip" [class]="statusTone(c.status)">{{ ('checklists.status.' + c.status) | translate }}</span>
+                    @if (c.overdue) { <div class="mt-1 flex items-center gap-1 text-[12px] text-danger"><app-icon name="schedule" [size]="14" />{{ 'checklists.overdue' | translate }}</div> }
+                    @if (c.toCheck > 0) { <div class="num mt-1 text-[12px] font-medium min-[640px]:hidden">{{ 'checklists.toCheckN' | translate: { n: c.toCheck } }}</div> }
+                  </td>
+                  <td class="num hidden whitespace-nowrap min-[1024px]:table-cell" [class]="c.overdue ? 'text-danger' : 't-muted'">{{ date(c.dueDate) }}</td>
+                  <td class="t-muted hidden whitespace-nowrap min-[1024px]:table-cell">
+                    <span class="num">{{ c.lastReminderAt ? date(c.lastReminderAt) : '—' }}</span>
+                    @if (c.reminderCount > 0) { <div class="num text-[12px] text-faint">{{ 'checklists.reminderCount' | translate: { n: c.reminderCount } }}</div> }
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="6"><app-empty icon="checklist" [title]="'checklists.emptyTitle' | translate" [text]="'checklists.emptyText' | translate" /></td></tr>
+              }
+            </tbody>
+          </table>
         </div>
-      </div>
-    </div>
+      </section>
+    </app-page>
 
     @if (selected(); as d) {
       <app-checklist-detail [detail]="d" (changed)="onChanged($event)" (removed)="onRemoved()" (closed)="close()" (edit)="openForm($event)" />
     }
 
     <!-- Create / edit -->
-    @if (form(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="checklist-form-title">
-          <div class="modal-header">
-            <h3 id="checklist-form-title" class="modal-title">{{ (f.id ? 'checklists.editTitle' : 'checklists.new') | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="form.set(null)" [attr.aria-label]="'bank.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-          <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3" [disabled]="busy()">
+    <app-dialog [open]="!!form()" [title]="(form()?.id ? 'checklists.editTitle' : 'checklists.new') | translate" [width]="640" [closeLabel]="'nx.common.close' | translate" (closed)="formClosed()">
+      @if (form(); as f) {
+        <div class="card max-h-[70dvh] overflow-y-auto p-4">
+          <fieldset class="grid gap-3 min-[640px]:grid-cols-2" [disabled]="busy()">
             @if (!f.id) {
-              <label class="block sm:col-span-2"><span class="field-label">{{ 'checklists.client' | translate }}</span>
-                <select class="input-field" [(ngModel)]="f.partnerId">
+              <label class="min-[640px]:col-span-2"><span class="field-label">{{ 'checklists.client' | translate }} *</span>
+                <select class="field" [(ngModel)]="f.partnerId">
                   <option [ngValue]="null">{{ 'checklists.pickClient' | translate }}</option>
                   @for (c of clients(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
                 </select></label>
-              <label class="block sm:col-span-2"><span class="field-label">{{ 'checklists.template' | translate }}</span>
-                <select class="input-field" [ngModel]="f.template" (ngModelChange)="applyTemplate(f, $event)">
+              <label class="min-[640px]:col-span-2"><span class="field-label">{{ 'checklists.template' | translate }}</span>
+                <select class="field" [ngModel]="f.template" (ngModelChange)="applyTemplate(f, $event)">
                   <option value="">{{ 'checklists.noTemplate' | translate }}</option>
                   @for (t of templates(); track t.key) { <option [value]="t.key">{{ t.title }}</option> }
                 </select></label>
             }
-            <label class="block sm:col-span-2"><span class="field-label">{{ 'checklists.name' | translate }}</span>
-              <input class="input-field" maxlength="160" [(ngModel)]="f.title" [placeholder]="'checklists.namePlaceholder' | translate" /></label>
-            <label class="block"><span class="field-label">{{ 'checklists.period' | translate }}</span>
-              <input class="input-field" maxlength="60" [(ngModel)]="f.period" [placeholder]="'checklists.periodPlaceholder' | translate" /></label>
-            <label class="block"><span class="field-label">{{ 'checklists.dueDate' | translate }}</span>
-              <input type="date" class="input-field" [(ngModel)]="f.dueDate" /></label>
-            <label class="block"><span class="field-label">{{ 'checklists.remindChannel' | translate }}</span>
-              <select class="input-field" [(ngModel)]="f.remindChannel">
+            <label class="min-[640px]:col-span-2"><span class="field-label">{{ 'checklists.name' | translate }} *</span>
+              <input class="field" maxlength="160" [(ngModel)]="f.title" [placeholder]="'checklists.namePlaceholder' | translate" /></label>
+            <label><span class="field-label">{{ 'checklists.period' | translate }}</span>
+              <input class="field" maxlength="60" [(ngModel)]="f.period" [placeholder]="'checklists.periodPlaceholder' | translate" /></label>
+            <label><span class="field-label">{{ 'checklists.dueDate' | translate }}</span>
+              <input type="date" class="field num" [(ngModel)]="f.dueDate" /></label>
+            <label><span class="field-label">{{ 'checklists.remindChannel' | translate }}</span>
+              <select class="field" [(ngModel)]="f.remindChannel">
                 @for (ch of channels; track ch) { <option [ngValue]="ch">{{ ('checklists.channel.' + ch) | translate }}</option> }
               </select></label>
-            <label class="block"><span class="field-label">{{ 'checklists.remindEvery' | translate }}</span>
-              <input type="number" min="1" max="30" step="1" class="input-field num" [(ngModel)]="f.remindEveryDays" [disabled]="f.remindChannel === 'NONE'" /></label>
-            <label class="block sm:col-span-2"><span class="field-label">{{ 'checklists.note' | translate }}</span>
-              <textarea class="input-field" rows="2" maxlength="2000" [(ngModel)]="f.note" [placeholder]="'checklists.notePlaceholder' | translate"></textarea></label>
+            <label><span class="field-label">{{ 'checklists.remindEvery' | translate }}</span>
+              <input type="number" min="1" max="30" step="1" class="field num" [(ngModel)]="f.remindEveryDays" [disabled]="f.remindChannel === 'NONE'" /></label>
+            <label class="min-[640px]:col-span-2"><span class="field-label">{{ 'checklists.note' | translate }}</span>
+              <textarea class="field h-auto py-2.5" rows="2" maxlength="2000" [(ngModel)]="f.note" [placeholder]="'checklists.notePlaceholder' | translate"></textarea></label>
 
             @if (!f.id) {
-              <div class="sm:col-span-2 space-y-2">
-                <span class="field-label">{{ 'checklists.items' | translate }}</span>
+              <div class="grid gap-2 min-[640px]:col-span-2">
+                <span class="field-label mb-0">{{ 'checklists.items' | translate }} *</span>
                 @for (it of f.items; track $index; let i = $index) {
                   <div class="flex items-center gap-2">
-                    <input class="input-field flex-1" maxlength="200" [(ngModel)]="it.label" [attr.aria-label]="'checklists.itemLabel' | translate" [placeholder]="'checklists.itemPlaceholder' | translate" />
-                    <button type="button" class="btn-icon btn-sm shrink-0" (click)="f.items.splice(i, 1)" [attr.aria-label]="'bank.delete' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
+                    <input class="field flex-1" maxlength="200" [(ngModel)]="it.label" [attr.aria-label]="'checklists.itemLabel' | translate" [placeholder]="'checklists.itemPlaceholder' | translate" />
+                    <button type="button" class="btn btn-white btn-icon flex-none" (click)="f.items.splice(i, 1)" [attr.aria-label]="'nx.common.delete' | translate" [title]="'nx.common.delete' | translate"><app-icon name="close" [size]="18" /></button>
                   </div>
                 }
-                <button type="button" class="btn-ghost btn-sm" (click)="f.items.push({ label: '' })"><mat-icon>add</mat-icon>{{ 'checklists.addItem' | translate }}</button>
+                <button type="button" class="btn btn-white btn-sm justify-self-start" (click)="f.items.push({ label: '' })"><app-icon name="add" [size]="16" /> {{ 'checklists.addItem' | translate }}</button>
               </div>
             }
           </fieldset>
-          @if (!validEvery(f)) { <p class="field-error">{{ 'checklists.everyRange' | translate }}</p> }
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="form.set(null)">{{ 'bank.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !canSave(f)" (click)="save(f)">{{ (f.id ? 'bank.save' : 'checklists.create') | translate }}</button>
-          </div>
+          @if (!validEvery(f)) { <p class="field-error mt-3" role="alert">{{ 'checklists.everyRange' | translate }}</p> }
         </div>
-      </div>
-    }
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !canSave(f)" (click)="save(f)">{{ (f.id ? 'nx.common.save' : 'checklists.create') | translate }}</button>
+        </div>
+      }
+    </app-dialog>
   `,
 })
 export class ChecklistsComponent implements OnInit {
@@ -316,10 +310,6 @@ export class ChecklistsComponent implements OnInit {
     if (this.selected()) this.close();
   }
 
-  statusBadge(s: ChecklistStatus): string {
-    return s === 'COMPLETE' ? 'badge-success' : s === 'CANCELLED' ? 'badge-neutral' : 'badge-info';
-  }
-
   progress(c: ChecklistSummary): number { return checklistProgress(c); }
   date(iso: string | null | undefined): string { return shortDate(iso); }
 
@@ -327,4 +317,66 @@ export class ChecklistsComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('bank.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  statusTone(s: ChecklistStatus): string { return s === 'COMPLETE' ? 'chip-pos' : s === 'CANCELLED' ? 'chip-neutral' : 'chip-axis'; }
+
+  /** Grey part of the hero figure: how many received documents wait for a check, else how many are still missing. */
+  heroTrailing = computed(() => {
+    const toCheck = this.lists().reduce((n, c) => n + c.toCheck, 0);
+    const missing = this.lists().reduce((n, c) => n + (c.status === 'OPEN' ? c.missing : 0), 0);
+    if (toCheck > 0) return ' ' + this.i18n.t('checklists.toCheckN', { n: toCheck });
+    return missing > 0 ? ' ' + this.i18n.t('checklists.missingN', { n: missing }) : '';
+  });
+
+  /**
+   * The kit dialog also closes on Escape. onEscape() above decides what the key closes (innermost first,
+   * nothing while a request runs), so a close that comes from the key is left to it.
+   */
+  private viaEscape = false;
+  protected escapeKey(): void { this.viaEscape = true; setTimeout(() => (this.viaEscape = false)); this.onEscape(); }
+  protected formClosed(): void { if (!this.viaEscape) this.form.set(null); }
+
+  // Voice commands of this page (voice/commands/portal.commands.ts) act through these.
+  /** The page may have just been opened by the command: its lists get a moment to arrive. */
+  private async loaded(list: () => unknown[]): Promise<void> {
+    for (let waited = 0; !list().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private pick<T>(list: T[], name: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(name(x)) === wanted) ?? list.find(x => normalize(name(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private async clientNamed(spoken: unknown): Promise<ContactOption> {
+    await this.loaded(this.clients);
+    return this.pick(this.clients(), c => c.name, spoken);
+  }
+  /** The open checklist's panel, when the spoken action applies to a checklist in that state. */
+  private openPanel(allowed: (s: ChecklistStatus) => boolean = () => true): ChecklistDetailComponent {
+    const panel = this.detailPanel();
+    if (!panel) throw new VoiceError('nx.cl.voice.noneOpen');
+    if (!allowed(panel.detail().request.status)) throw new VoiceError('nx.cl.voice.notInThisState');
+    return panel;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'portal.form': () => this.openForm(),
+    'portal.new': async (client, title) => {
+      const c = await this.clientNamed(client);
+      this.openForm();
+      this.form.update(f => (f ? { ...f, partnerId: c.id, title: title ? String(title) : f.title } : f));
+    },
+    'portal.open': async title => {
+      await this.loaded(this.lists);
+      this.open(this.pick(this.lists(), c => c.title, title).id);
+    },
+    'portal.filter.status': s => this.setFilter(this.partnerId(), String(s) as ChecklistStatus),
+    'portal.filter.client': async client => this.setFilter((await this.clientNamed(client)).id, this.status()),
+    'portal.filter.clear': () => this.setFilter('', ''),
+    'portal.close': () => { if (this.selected()) this.close(); },
+    'portal.remind': () => this.openPanel(s => s === 'OPEN').remind(),
+    'portal.cancel': () => this.openPanel(s => s !== 'CANCELLED').cancelChecklist(),
+    'portal.reopen': () => this.openPanel(s => s === 'CANCELLED').setStatus('OPEN'),
+    'portal.item.add': label => this.openPanel().addItemNamed(String(label)),
+  }));
 }

@@ -1,6 +1,6 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { TrashButtonComponent } from '../shared/trash/trash-button.component';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
@@ -8,9 +8,12 @@ import { ToastService } from '../services/toast.service';
 import { CrmStateService, Brand } from '../services/crm-state.service';
 import { ApiService } from '../services/api.service';
 import { ApiClientError } from '../core/services/base-api.service';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { IDENTITY_PALETTE } from '../shared/ui/identity-color';
+import { PageComponent } from '../kit/page.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 interface BrandForm {
   name: string;
@@ -26,123 +29,105 @@ const EMPTY_FORM: BrandForm = { name: '', code: '', description: '', colorHex: I
 /**
  * Settings → Brands: the product-line referential (BentoCars, BentoTravel, CRMbento...) leads
  * and campaigns are attributed to. See backend BrandController for the CRUD this drives.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-settings-brands',
-  imports: [FormsModule, MatIconModule, TranslatePipe, PageHeaderComponent, EmptyStateComponent],
+  imports: [TrashButtonComponent, FormsModule, TranslatePipe, PageComponent, DialogComponent],
   template: `
-    <div class="page max-w-3xl">
-      <app-page-header size="section" [title]="'brands.title' | translate" [subtitle]="'brands.subtitle' | translate">
-        @if (editing() === null && canWrite()) {
-          <button actions type="button" class="btn-primary" (click)="startCreate()">
-            <mat-icon>add</mat-icon>
-            {{ 'brands.new' | translate }}
-          </button>
-        }
-      </app-page-header>
+    <app-page [label]="'brands.title' | translate" [figure]="'' + state.brands().length" [trailing]="heroTrailing()"
+      [action]="editing() === null && canWrite() ? ('brands.new' | translate) : ''" (act)="startCreate()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'brands.subtitle' | translate }}</p>
 
-      @if (editing() !== null) {
-        <section class="card">
-          <div class="card-header">
-            <h3 class="card-title">{{ (editing() === 'new' ? 'brands.new' : 'brands.edit') | translate }}</h3>
-          </div>
-          <div class="card-body space-y-4">
-            <div class="grid gap-4 sm:grid-cols-2">
-              <label class="field">
-                <span class="field-label">{{ 'brands.name' | translate }}</span>
-                <input class="input-field"
-                       [placeholder]="'brands.namePlaceholder' | translate"
-                       [ngModel]="form().name" (ngModelChange)="patchForm({ name: $event })" maxlength="100" />
-              </label>
-              <label class="field">
-                <span class="field-label">{{ 'brands.code' | translate }}</span>
-                <input class="input-field"
-                       [placeholder]="'brands.codePlaceholder' | translate"
-                       [ngModel]="form().code" (ngModelChange)="patchForm({ code: $event })" maxlength="20" />
-              </label>
-            </div>
-            <label class="field">
-              <span class="field-label">{{ 'brands.description' | translate }}</span>
-              <textarea class="input-field" rows="2"
-                        [placeholder]="'brands.descriptionPlaceholder' | translate"
-                        [ngModel]="form().description" (ngModelChange)="patchForm({ description: $event })"></textarea>
-            </label>
-            <div class="flex flex-wrap items-end gap-x-6 gap-y-3">
-              <div class="field">
-                <span class="field-label">{{ 'brands.color' | translate }}</span>
-                <div class="flex items-center gap-2">
-                  <input type="color" class="color-input" [attr.aria-label]="'brands.color' | translate"
-                         [ngModel]="form().colorHex" (ngModelChange)="patchForm({ colorHex: $event })" />
-                  <input class="input-field w-28" dir="ltr" maxlength="7" [attr.aria-label]="'brands.color' | translate"
-                         [ngModel]="form().colorHex" (ngModelChange)="patchForm({ colorHex: $event })" />
-                </div>
+      <div class="grid max-w-[860px] gap-2">
+        @if (editing() !== null) {
+          <section class="card px-5 py-4">
+            <h2 class="card-title">{{ (editing() === 'new' ? 'brands.new' : 'brands.edit') | translate }}</h2>
+            <div class="mt-3 grid gap-3">
+              <div class="grid gap-3 min-[640px]:grid-cols-2">
+                <label><span class="field-label">{{ 'brands.name' | translate }} *</span>
+                  <input class="field" [placeholder]="'brands.namePlaceholder' | translate"
+                    [ngModel]="form().name" (ngModelChange)="patchForm({ name: $event })" maxlength="100" /></label>
+                <label><span class="field-label">{{ 'brands.code' | translate }}</span>
+                  <input class="field" dir="ltr" [placeholder]="'brands.codePlaceholder' | translate"
+                    [ngModel]="form().code" (ngModelChange)="patchForm({ code: $event })" maxlength="20" /></label>
               </div>
-              <label class="flex items-center gap-2 cursor-pointer h-9">
-                <input type="checkbox" [ngModel]="form().isDefault" (ngModelChange)="patchForm({ isDefault: $event })" />
-                <span class="text-sm">{{ 'brands.isDefault' | translate }}</span>
-              </label>
-              <label class="flex items-center gap-2 cursor-pointer h-9">
-                <input type="checkbox" [ngModel]="form().isActive" (ngModelChange)="patchForm({ isActive: $event })" />
-                <span class="text-sm">{{ 'brands.isActive' | translate }}</span>
-              </label>
-            </div>
-          </div>
-          <div class="card-footer">
-            <button type="button" class="btn-secondary" (click)="cancelEdit()">{{ 'inbox.cancel' | translate }}</button>
-            <button type="button" class="btn-primary"
-                    [disabled]="busy() || !form().name.trim()" (click)="save()">
-              {{ (editing() === 'new' ? 'brands.create' : 'brands.saveChanges') | translate }}
-            </button>
-          </div>
-        </section>
-      }
-
-      <section class="card">
-        @for (b of state.brands(); track b.id) {
-          <div class="list-row">
-            <div class="list-row__main flex items-center gap-3">
-              <span class="w-3 h-3 rounded-full shrink-0" [style.background-color]="b.colorHex || 'var(--color-text-placeholder)'"></span>
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="row-title">{{ b.name }}</span>
-                  @if (b.code) { <code class="count-pill" dir="ltr">{{ b.code }}</code> }
-                  @if (b.isDefault) { <span class="badge badge-accent">{{ 'brands.default' | translate }}</span> }
-                  @if (!b.isActive) { <span class="badge badge-neutral">{{ 'brands.inactive' | translate }}</span> }
+              <label><span class="field-label">{{ 'brands.description' | translate }}</span>
+                <textarea class="field h-auto py-2.5" rows="2" [placeholder]="'brands.descriptionPlaceholder' | translate"
+                  [ngModel]="form().description" (ngModelChange)="patchForm({ description: $event })"></textarea></label>
+              <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
+                <div>
+                  <label class="field-label" for="brand-color">{{ 'brands.color' | translate }}</label>
+                  <div class="flex items-center gap-2">
+                    <input id="brand-color" type="color" class="size-[42px] cursor-pointer rounded-[10px] border-0 bg-transparent p-0"
+                      [ngModel]="form().colorHex" (ngModelChange)="patchForm({ colorHex: $event })" />
+                    <input class="field num w-28" dir="ltr" maxlength="7" [attr.aria-label]="'nx.br.colorHex' | translate"
+                      [ngModel]="form().colorHex" (ngModelChange)="patchForm({ colorHex: $event })" />
+                  </div>
                 </div>
-                @if (b.description) { <span class="row-hint truncate">{{ b.description }}</span> }
+                <label class="chip chip-white h-[42px] cursor-pointer gap-2 px-3 text-[13px] font-medium">
+                  <input type="checkbox" class="accent-black" [ngModel]="form().isDefault" (ngModelChange)="patchForm({ isDefault: $event })" />{{ 'brands.isDefault' | translate }}
+                </label>
+                <label class="chip chip-white h-[42px] cursor-pointer gap-2 px-3 text-[13px] font-medium">
+                  <input type="checkbox" class="accent-black" [ngModel]="form().isActive" (ngModelChange)="patchForm({ isActive: $event })" />{{ 'brands.isActive' | translate }}
+                </label>
               </div>
-            </div>
-            @if (canWrite()) {
-              <div class="list-row__actions">
-                <button type="button" class="btn-secondary btn-sm" (click)="startEdit(b)">{{ 'brands.edit' | translate }}</button>
-                <button type="button" class="btn-icon btn-sm btn-danger-hover" (click)="brandToDelete.set(b)"
-                        [title]="'brands.delete' | translate" [attr.aria-label]="'brands.delete' | translate">
-                  <mat-icon class="icon-sm">delete</mat-icon>
+              <div class="flex gap-1">
+                <button type="button" class="btn btn-black" [disabled]="busy() || !form().name.trim()" (click)="save()">
+                  {{ (editing() === 'new' ? 'brands.create' : 'brands.saveChanges') | translate }}
                 </button>
+                <button type="button" class="btn btn-white" (click)="cancelEdit()">{{ 'nx.common.cancel' | translate }}</button>
               </div>
+            </div>
+          </section>
+        }
+
+        <section class="card px-5 py-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="card-title">{{ 'brands.list' | translate }}</h2>
+            <app-trash-button type="brands" (restored)="state.loadBrandsFromApi(true)" />
+          </div>
+          <div class="mt-2 divide-y divide-line">
+            @for (b of state.brands(); track b.id) {
+              <div class="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div class="flex min-w-0 items-center gap-3">
+                  <!-- The dot is the brand's own colour (user data); grey when it has none. -->
+                  <span class="size-6 flex-none rounded-full bg-faint" [style.background]="b.colorHex || null"></span>
+                  <div class="min-w-0">
+                    <p class="flex flex-wrap items-center gap-1.5 text-[14px] font-medium">
+                      {{ b.name }}
+                      @if (b.code) { <code class="chip chip-white font-mono" dir="ltr">{{ b.code }}</code> }
+                      @if (b.isDefault) { <span class="chip chip-pos">{{ 'brands.default' | translate }}</span> }
+                      @if (!b.isActive) { <span class="chip chip-neutral">{{ 'brands.inactive' | translate }}</span> }
+                    </p>
+                    @if (b.description) { <p class="truncate text-[12px] text-secondary">{{ b.description }}</p> }
+                  </div>
+                </div>
+                @if (canWrite()) {
+                  <div class="flex flex-none items-center gap-1">
+                    <button type="button" class="btn btn-white btn-sm" (click)="startEdit(b)">{{ 'brands.edit' | translate }}</button>
+                    <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="brandToDelete.set(b)">{{ 'brands.delete' | translate }}</button>
+                  </div>
+                }
+              </div>
+            } @empty {
+              <p class="py-2 text-[13px] text-secondary">{{ 'brands.none' | translate }}</p>
             }
           </div>
-        } @empty {
-          <app-empty-state icon="sell" [title]="'brands.none' | translate" />
-        }
-      </section>
+        </section>
+      </div>
+    </app-page>
 
+    <app-dialog [open]="!!brandToDelete()" [title]="'brands.delete' | translate" [width]="400" [closeLabel]="'nx.common.close' | translate" (closed)="brandToDelete.set(null)">
       @if (brandToDelete(); as target) {
-        <div class="modal-backdrop" role="presentation">
-          <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="brand-delete-title">
-            <div class="modal-header">
-              <h3 class="modal-title" id="brand-delete-title">{{ 'brands.delete' | translate }}</h3>
-            </div>
-            <p class="text-sm text-ink-2">{{ 'brands.deleteConfirm' | translate: { name: target.name } }}</p>
-            <div class="modal-footer">
-              <button type="button" class="btn-secondary" (click)="brandToDelete.set(null)">{{ 'inbox.cancel' | translate }}</button>
-              <button type="button" class="btn-danger" (click)="remove(target)">{{ 'brands.delete' | translate }}</button>
-            </div>
-          </div>
+        <p class="text-[13px] text-secondary">{{ 'brands.deleteConfirm' | translate: { name: target.name } }}</p>
+        <div class="mt-6 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="brandToDelete.set(null)">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn bg-neg-bg text-neg" (click)="remove(target)">{{ 'brands.delete' | translate }}</button>
         </div>
       }
-    </div>
-  `
+    </app-dialog>
+  `,
 })
 export class SettingsBrandsComponent implements OnInit {
   protected state = inject(CrmStateService);
@@ -223,4 +208,37 @@ export class SettingsBrandsComponent implements OnInit {
       this.toast.show((e as ApiClientError)?.detail || this.i18n.t('brands.deleteBlocked'), { type: 'error' });
     }
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** Grey part of the hero figure: how many of the brands are active. */
+  protected heroTrailing(): string {
+    const all = this.state.brands();
+    return all.length ? ' ' + this.i18n.t('nx.br.activeN', { n: all.filter(b => b.isActive !== false).length }) : '';
+  }
+
+  // Voice commands of this page (voice/commands/brands.commands.ts) act through these.
+  /** The page may have just been opened by the command: the brand list gets a moment to arrive. */
+  private async brandNamed(spoken: unknown): Promise<Brand> {
+    for (let waited = 0; !this.state.brands().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const wanted = normalize(String(spoken));
+    const list = this.state.brands();
+    const hit = list.find(b => normalize(b.name) === wanted) ?? list.find(b => normalize(b.name).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  /** Opens the brand in the edit form, changes what was asked, and saves through the form's own save. */
+  private async change(spoken: unknown, patch: Partial<BrandForm>): Promise<void> {
+    this.startEdit(await this.brandNamed(spoken));
+    this.patchForm(patch);
+    await this.save();
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'brands.form': () => this.startCreate(),
+    'brands.create': async name => { this.startCreate(); this.patchForm({ name: String(name) }); await this.save(); },
+    'brands.edit': async name => this.startEdit(await this.brandNamed(name)),
+    'brands.rename': (name, to) => this.change(name, { name: String(to) }),
+    'brands.active': (name, active) => this.change(name, { isActive: active === true }),
+    'brands.default': name => this.change(name, { isDefault: true }),
+    'brands.delete': async name => this.brandToDelete.set(await this.brandNamed(name)),
+  }));
 }

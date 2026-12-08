@@ -1,9 +1,11 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
 import { AuthApiService } from '../core/services/auth-api.service';
 import { CrmStateService } from '../services/crm-state.service';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
 import { errorMessage } from '../shared/error-message.util';
+import { PageComponent } from '../kit/page.component';
 
 const INDUSTRIES = ['Technology', 'Finance', 'Consulting', 'Logistics', 'Retail', 'Education', 'Healthcare', 'Other'];
 const CURRENCIES = ['MAD', 'EUR', 'USD', 'GBP', 'CAD', 'AUD'];
@@ -11,58 +13,42 @@ const CURRENCIES = ['MAD', 'EUR', 'USD', 'GBP', 'CAD', 'AUD'];
 /**
  * A signed-in person creates another organization with the same account. They become its admin
  * and the app reopens in it; their other organizations stay in the organization menu.
+ * Logic and calls are bento-crm's (af1c5ff); only the template is new.
  */
 @Component({
   selector: 'app-new-organization',
-  standalone: true,
-  imports: [FormsModule, PageHeaderComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule, TranslatePipe, PageComponent],
   template: `
-    <div class="page">
-      <app-page-header
-        title="New organization"
-        subtitle="Create another organization with this account. You'll be its admin, and you keep your other organizations." />
-
-      <div class="card p-5 max-w-[520px]">
-        @if (error()) {
-          <div class="alert alert-danger mb-4" role="alert">{{ error() }}</div>
-        }
-        <form (ngSubmit)="create()" class="space-y-4">
-          <div>
-            <label for="org_name" class="field-label mb-1.5">Organization name</label>
-            <input id="org_name" [(ngModel)]="name" name="name" type="text" required maxlength="200"
-              autocomplete="organization" class="input-field w-full" />
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label for="org_industry" class="field-label mb-1.5">Industry</label>
-              <select id="org_industry" [(ngModel)]="industry" name="industry" class="input-field w-full">
-                @for (option of industries; track option) {
-                  <option [value]="option">{{ option }}</option>
-                }
-              </select>
-            </div>
-            <div>
-              <label for="org_currency" class="field-label mb-1.5">Currency</label>
-              <select id="org_currency" [(ngModel)]="currency" name="currency" class="input-field w-full">
-                @for (option of currencies; track option) {
-                  <option [value]="option">{{ option }}</option>
-                }
-              </select>
-            </div>
+    <app-page [label]="'nx.id.org.label' | translate" [figure]="'nx.id.org.new' | translate">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'nx.id.org.subtitle' | translate }}</p>
+      <section class="card max-w-[560px] p-5">
+        @if (error()) { <p class="field-error mb-4" role="alert">{{ error() }}</p> }
+        <form (ngSubmit)="create()" class="grid gap-4">
+          <div><label for="org_name" class="field-label">{{ 'nx.id.org.name' | translate }}</label>
+            <input id="org_name" class="field" [(ngModel)]="name" name="name" type="text" required maxlength="200" autocomplete="organization" /></div>
+          <div class="grid grid-cols-1 gap-4 min-[640px]:grid-cols-2">
+            <div><label for="org_industry" class="field-label">{{ 'nx.onb.industry' | translate }}</label>
+              <select id="org_industry" class="field" [(ngModel)]="industry" name="industry">
+                @for (i of industries; track i) { <option [value]="i">{{ 'nx.onb.industry.' + i | translate }}</option> }
+              </select></div>
+            <div><label for="org_currency" class="field-label">{{ 'nx.onb.currency' | translate }}</label>
+              <select id="org_currency" class="field" [(ngModel)]="currency" name="currency">
+                @for (c of currencies; track c) { <option [value]="c">{{ c }}</option> }
+              </select></div>
           </div>
           <div class="flex justify-end">
-            <button type="submit" class="btn-primary" [disabled]="saving()">
-              {{ saving() ? 'Creating…' : 'Create and open it' }}
-            </button>
+            <button type="submit" class="btn btn-black" [disabled]="saving()">{{ (saving() ? 'nx.id.org.creating' : 'nx.id.org.create') | translate }}</button>
           </div>
         </form>
-      </div>
-    </div>
-  `
+      </section>
+    </app-page>
+  `,
 })
 export class NewOrganizationComponent {
   private authApi = inject(AuthApiService);
   private state = inject(CrmStateService);
+  private i18n = inject(TranslationService);
 
   readonly industries = INDUSTRIES;
   readonly currencies = CURRENCIES;
@@ -75,7 +61,7 @@ export class NewOrganizationComponent {
   create(): void {
     const name = this.name.trim();
     if (!name) {
-      this.error.set('Enter a name for the organization');
+      this.error.set(this.i18n.t('nx.id.org.nameRequired'));
       return;
     }
     this.error.set('');
@@ -93,8 +79,8 @@ export class NewOrganizationComponent {
       },
       error: (err) => {
         this.saving.set(false);
-        this.error.set(errorMessage(err, 'Could not create the organization. Please try again.'));
-      }
+        this.error.set(errorMessage(err, this.i18n.t('nx.id.org.createFailed')));
+      },
     });
   }
 }

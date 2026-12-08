@@ -1,6 +1,5 @@
 import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
@@ -12,6 +11,8 @@ import { InvoicesService } from '../../services/domains/invoices.service';
 import { shortDate } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
 import { deliveryNoteBadge, saveBlob, todayIso } from './delivery-note-labels';
+import { DrawerComponent } from '../../kit/drawer.component';
+import { IconComponent } from '../../kit/icon.component';
 
 interface LineRow extends DeliveryNoteLine { uid: number }
 let nextUid = 0;
@@ -19,112 +20,115 @@ let nextUid = 0;
 /**
  * A delivery slip (bon de livraison) in a side panel: its lines while DRAFT, "Mark delivered" (date,
  * signed by), "Download PDF" and "Create invoice". Without a note it creates one for a customer.
+ * The host mounts it while it is open. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-delivery-note-dialog',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe],
+  imports: [FormsModule, RouterLink, TranslatePipe, DrawerComponent, IconComponent],
   template: `
-    <aside class="drawer-panel" role="dialog" aria-modal="false" aria-labelledby="dn-title">
-      <header class="flex items-start justify-between gap-2 px-5 py-4 border-b border-line shrink-0">
-        <div class="min-w-0">
-          <h2 id="dn-title" class="section-title break-words">
-            {{ note()?.number || ((note() ? 'deliveryNotes.draftNumber' : 'deliveryNotes.new') | translate) }}
-          </h2>
-          <p class="text-xs text-ink-3 truncate">{{ partnerName() }}</p>
+    <app-drawer [open]="true" [title]="heading()" [closeLabel]="'bank.close' | translate" (closed)="closed.emit()">
+      <ng-container head><div class="flex flex-wrap items-center gap-3">
+        <span class="grid size-11 flex-none place-items-center rounded-[10px] bg-black text-white"><app-icon name="local_shipping" [size]="20" /></span>
+        <div class="min-w-0 flex-1">
+          <h2 class="card-title break-words">{{ heading() }}</h2>
+          @if (partnerName()) { <p class="card-desc truncate">{{ partnerName() }}</p> }
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-          @if (note(); as n) { <span class="badge" [class]="badge(n.status)">{{ ('deliveryNotes.status.' + n.status) | translate }}</span> }
-          <button class="btn-icon btn-sm" (click)="closed.emit()" [attr.aria-label]="'bank.close' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-        </div>
-      </header>
+        @if (note(); as n) { <span class="chip flex-none" [class]="badge(n.status)">{{ ('deliveryNotes.status.' + n.status) | translate }}</span> }
+      </div></ng-container>
 
-      <div class="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3" [disabled]="busy() || !editable()">
-          @if (!note()) {
-            <label class="block sm:col-span-2"><span class="field-label">{{ 'deliveryNotes.customer' | translate }}</span>
-              <select class="input-field" [(ngModel)]="partnerId">
-                <option value="">{{ 'deliveryNotes.pickCustomer' | translate }}</option>
-                @for (c of customers(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
-              </select></label>
-          }
-          <label class="block"><span class="field-label">{{ 'deliveryNotes.date' | translate }}</span>
-            <input type="date" class="input-field" [(ngModel)]="date" /></label>
-          @if (note()?.dealId; as dealId) {
-            <div class="block"><span class="field-label">{{ 'deliveryNotes.deal' | translate }}</span>
-              <a class="text-accent-ink hover:underline text-sm inline-flex items-center gap-1 pt-2" [routerLink]="['/sales/deals', dealId]"><mat-icon class="icon-xs">handshake</mat-icon>{{ 'missions.openDeal' | translate }}</a></div>
-          }
-        </fieldset>
+      <div class="grid gap-2">
+        <section class="card-white rounded-[14px] px-5 py-4">
+          <fieldset class="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 min-[560px]:grid-cols-2" [disabled]="busy() || !editable()">
+            @if (!note()) {
+              <label class="block min-[560px]:col-span-2"><span class="field-label">{{ 'deliveryNotes.customer' | translate }}</span>
+                <select class="field bg-surface" [(ngModel)]="partnerId">
+                  <option value="">{{ 'deliveryNotes.pickCustomer' | translate }}</option>
+                  @for (c of customers(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+                </select></label>
+            }
+            <label class="block"><span class="field-label">{{ 'deliveryNotes.date' | translate }}</span>
+              <input type="date" class="field num bg-surface" [(ngModel)]="date" /></label>
+            @if (note()?.dealId; as dealId) {
+              <div class="block"><span class="field-label">{{ 'deliveryNotes.deal' | translate }}</span>
+                <a class="btn btn-surface btn-sm" [routerLink]="['/sales/deals', dealId]"><app-icon name="handshake" [size]="16" />{{ 'missions.openDeal' | translate }}</a></div>
+            }
+          </fieldset>
+        </section>
 
-        <section class="space-y-2">
-          <h3 class="text-sm font-semibold text-ink">{{ 'deliveryNotes.lines' | translate }}</h3>
-          @for (l of lines(); track l.uid; let i = $index) {
-            <div class="grid gap-2 items-end" style="grid-template-columns: 1fr 80px 80px 32px">
-              <label class="block min-w-0"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.description' | translate }}</span>
-                <input class="input-field w-full" maxlength="500" [disabled]="busy() || !editable()" [ngModel]="l.description" (ngModelChange)="patch(l, { description: $event })" /></label>
-              <label class="block"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.qty' | translate }}</span>
-                <input type="number" min="0" step="any" class="input-field w-full text-end" [disabled]="busy() || !editable()" [ngModel]="l.qty" (ngModelChange)="patch(l, { qty: +$event || 0 })" /></label>
-              <label class="block"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.unit' | translate }}</span>
-                <input class="input-field w-full" maxlength="20" [disabled]="busy() || !editable()" [ngModel]="l.unit ?? ''" (ngModelChange)="patch(l, { unit: $event || null })" /></label>
-              @if (editable()) {
-                <button class="btn-icon btn-sm" [disabled]="busy()" (click)="removeLine(l)" [attr.aria-label]="'deliveryNotes.removeLine' | translate"><mat-icon class="icon-sm">delete</mat-icon></button>
+        <section class="card-white rounded-[14px] px-5 py-4">
+          <h3 class="text-[13px] font-semibold">{{ 'deliveryNotes.lines' | translate }}</h3>
+          <div class="mt-2 grid gap-2">
+            @for (l of lines(); track l.uid; let i = $index) {
+              <div class="grid grid-cols-[minmax(0,1fr)_72px_72px_32px] items-end gap-2">
+                <label class="block min-w-0"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.description' | translate }}</span>
+                  <input class="field bg-surface" maxlength="500" [disabled]="busy() || !editable()" [ngModel]="l.description" (ngModelChange)="patch(l, { description: $event })" /></label>
+                <label class="block"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.qty' | translate }}</span>
+                  <input type="number" min="0" step="any" class="field num bg-surface px-2 text-end" [disabled]="busy() || !editable()" [ngModel]="l.qty" (ngModelChange)="patch(l, { qty: +$event || 0 })" /></label>
+                <label class="block"><span class="field-label" [class.sr-only]="i > 0">{{ 'deliveryNotes.unit' | translate }}</span>
+                  <input class="field bg-surface px-2" maxlength="20" [disabled]="busy() || !editable()" [ngModel]="l.unit ?? ''" (ngModelChange)="patch(l, { unit: $event || null })" /></label>
+                @if (editable()) {
+                  <button type="button" class="btn btn-surface btn-icon btn-sm mb-[5px] w-8" [disabled]="busy()" (click)="removeLine(l)" [attr.aria-label]="'deliveryNotes.removeLine' | translate" [title]="'deliveryNotes.removeLine' | translate"><app-icon name="delete" [size]="16" /></button>
+                }
+              </div>
+            } @empty {
+              <p class="text-[13px] text-secondary">{{ 'deliveryNotes.noLines' | translate }}</p>
+            }
+            @if (editable()) {
+              <button type="button" class="btn btn-surface btn-sm justify-self-start" [disabled]="busy()" (click)="addLine()"><app-icon name="add" [size]="16" />{{ 'deliveryNotes.addLine' | translate }}</button>
+            }
+          </div>
+
+          <label class="mt-3 block"><span class="field-label">{{ 'deliveryNotes.notes' | translate }}</span>
+            <textarea class="field bg-surface" rows="2" maxlength="2000" [disabled]="busy() || !editable()" [(ngModel)]="notes"></textarea></label>
+
+          @if (editable() && canWrite()) {
+            <div class="mt-3 flex flex-wrap justify-end gap-1">
+              @if (note()) {
+                <button type="button" class="btn btn-surface btn-sm me-auto text-danger" [disabled]="busy()" (click)="remove()"><app-icon name="delete" [size]="16" />{{ 'bank.delete' | translate }}</button>
               }
+              <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || !canSave()" (click)="save()">{{ 'bank.save' | translate }}</button>
             </div>
-          } @empty {
-            <p class="text-sm text-ink-3">{{ 'deliveryNotes.noLines' | translate }}</p>
-          }
-          @if (editable()) {
-            <button class="btn-ghost btn-sm" [disabled]="busy()" (click)="addLine()"><mat-icon>add</mat-icon>{{ 'deliveryNotes.addLine' | translate }}</button>
           }
         </section>
 
-        <label class="block"><span class="field-label">{{ 'deliveryNotes.notes' | translate }}</span>
-          <textarea class="input-field" rows="2" maxlength="2000" [disabled]="busy() || !editable()" [(ngModel)]="notes"></textarea></label>
-
-        @if (editable() && canWrite()) {
-          <div class="flex flex-wrap justify-end gap-2">
-            @if (note()) {
-              <button class="btn-danger-soft btn-sm me-auto" [disabled]="busy()" (click)="remove()"><mat-icon>delete</mat-icon>{{ 'bank.delete' | translate }}</button>
-            }
-            <button class="btn-primary btn-sm" [disabled]="busy() || !canSave()" (click)="save()">{{ 'bank.save' | translate }}</button>
-          </div>
-        }
-
         @if (note(); as n) {
           @if (n.status === 'DRAFT' && canWrite()) {
-            <section class="space-y-2 border-t border-line pt-4">
-              <h3 class="text-sm font-semibold text-ink">{{ 'deliveryNotes.markDelivered' | translate }}</h3>
-              <fieldset class="grid grid-cols-1 sm:grid-cols-2 gap-3" [disabled]="busy()">
+            <section class="card-white rounded-[14px] px-5 py-4">
+              <h3 class="text-[13px] font-semibold">{{ 'deliveryNotes.markDelivered' | translate }}</h3>
+              <fieldset class="m-0 mt-2 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 min-[560px]:grid-cols-2" [disabled]="busy()">
                 <label class="block"><span class="field-label">{{ 'deliveryNotes.deliveredOn' | translate }}</span>
-                  <input type="date" class="input-field" [(ngModel)]="deliverDate" /></label>
+                  <input type="date" class="field num bg-surface" [(ngModel)]="deliverDate" /></label>
                 <label class="block"><span class="field-label">{{ 'deliveryNotes.signedBy' | translate }}</span>
-                  <input class="input-field" maxlength="160" [(ngModel)]="signedBy" /></label>
+                  <input class="field bg-surface" maxlength="160" [(ngModel)]="signedBy" /></label>
               </fieldset>
-              <p class="text-xs text-ink-3">{{ 'deliveryNotes.deliverHint' | translate }}</p>
-              <div class="flex justify-end">
-                <button class="btn-primary btn-sm" [disabled]="busy() || !lines().length" (click)="deliver(n)"><mat-icon>local_shipping</mat-icon>{{ 'deliveryNotes.markDelivered' | translate }}</button>
+              <p class="mt-2 text-[12px] text-secondary">{{ 'deliveryNotes.deliverHint' | translate }}</p>
+              <div class="mt-3 flex justify-end">
+                <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || !lines().length" (click)="deliver(n)"><app-icon name="local_shipping" [size]="16" />{{ 'deliveryNotes.markDelivered' | translate }}</button>
               </div>
             </section>
           }
 
           @if (n.status !== 'DRAFT') {
-            <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm border-t border-line pt-4">
-              <dt class="text-ink-3">{{ 'deliveryNotes.deliveredOn' | translate }}</dt><dd class="text-ink">{{ fmt(n.deliveredAt || n.date) }}</dd>
-              <dt class="text-ink-3">{{ 'deliveryNotes.signedBy' | translate }}</dt><dd class="text-ink">{{ n.signedBy || '—' }}</dd>
-            </dl>
+            <section class="card-white rounded-[14px] px-5 py-4">
+              <dl class="m-0 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
+                <dt class="text-secondary">{{ 'deliveryNotes.deliveredOn' | translate }}</dt><dd class="num m-0">{{ fmt(n.deliveredAt || n.date) }}</dd>
+                <dt class="text-secondary">{{ 'deliveryNotes.signedBy' | translate }}</dt><dd class="m-0">{{ n.signedBy || '—' }}</dd>
+              </dl>
+            </section>
           }
 
-          <div class="flex flex-wrap gap-2 border-t border-line pt-4">
-            <button class="btn-secondary btn-sm" [disabled]="busy()" (click)="pdf(n)"><mat-icon>picture_as_pdf</mat-icon>{{ 'deliveryNotes.pdf' | translate }}</button>
+          <div class="flex flex-wrap gap-1">
+            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="pdf(n)"><app-icon name="picture_as_pdf" [size]="16" />{{ 'deliveryNotes.pdf' | translate }}</button>
             @if (n.status === 'DELIVERED' && !n.invoiceId && canWrite()) {
-              <button class="btn-primary btn-sm" [disabled]="busy()" (click)="invoice(n)"><mat-icon>receipt</mat-icon>{{ 'deliveryNotes.createInvoice' | translate }}</button>
+              <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="invoice(n)"><app-icon name="receipt" [size]="16" />{{ 'deliveryNotes.createInvoice' | translate }}</button>
             }
             @if (n.invoiceId) {
-              <a class="btn-ghost btn-sm" routerLink="/finance"><mat-icon>receipt</mat-icon>{{ 'deliveryNotes.openInvoice' | translate }}</a>
+              <a class="btn btn-ghost btn-sm" routerLink="/finance"><app-icon name="receipt" [size]="16" />{{ 'deliveryNotes.openInvoice' | translate }}</a>
             }
           </div>
         }
       </div>
-    </aside>
+    </app-drawer>
   `,
 })
 export class DeliveryNoteDialogComponent implements OnInit {
@@ -270,5 +274,11 @@ export class DeliveryNoteDialogComponent implements OnInit {
   private fail(e: unknown): void {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('bank.error'), { type: 'error' });
+  }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The slip's number, "Draft slip" before delivery, or "New delivery slip". */
+  heading(): string {
+    return this.note()?.number || this.i18n.t(this.note() ? 'deliveryNotes.draftNumber' : 'deliveryNotes.new');
   }
 }

@@ -3,14 +3,15 @@ import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { LanguageCode, isSupportedLanguage } from '../core/i18n/language';
 
-/** Language picker of the client portal (French, English, Arabic). */
+/** Language picker of the client portal (French, English, Arabic). Logic carried over from bento-crm. */
 @Component({
   selector: 'app-portal-language',
   imports: [TranslatePipe],
+  host: { class: 'inline-block flex-none' },
   template: `
-    <select class="input-field input-sm w-auto" [value]="i18n.currentLang()" (change)="pick($event)" [attr.aria-label]="'portal.language' | translate">
+    <select class="field h-[34px] w-auto cursor-pointer px-2.5 text-[12px] font-semibold" [value]="i18n.currentLang()" (change)="pick($event)" [attr.aria-label]="'portal.language' | translate">
       @for (l of i18n.availableLanguages; track l.code) {
-        <option [value]="l.code">{{ l.code.toUpperCase() }}</option>
+        <option [value]="l.code" [selected]="l.code === i18n.currentLang()">{{ l.code.toUpperCase() }}</option>
       }
     </select>
   `,

@@ -1,7 +1,7 @@
 import { Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl, SafeUrl } from '@angular/platform-browser';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../pipes/translate.pipe';
+import { IconComponent } from '../kit/icon.component';
 import { DriveApi } from '../services/domains/drive.service';
 import { previewKind } from './documents.util';
 
@@ -9,39 +9,38 @@ import { previewKind } from './documents.util';
  * Inline preview of a drive file (PDF or image). The bytes are fetched with the session and shown
  * from an object URL, like the attachments list does: the content endpoint needs the Bearer token,
  * which a plain <iframe>/<img> src cannot carry. Other types show a short "no preview" note.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-file-preview',
-  imports: [MatIconModule, TranslatePipe],
+  imports: [IconComponent, TranslatePipe],
   template: `
     @if (!kind()) {
-      <div class="h-full min-h-48 flex flex-col items-center justify-center gap-2 text-center p-6 bg-subtle rounded-lg">
-        <mat-icon class="text-ink-4 icon-xl">description</mat-icon>
-        <p class="text-sm text-ink-3">{{ 'drive.noPreview' | translate }}</p>
+      <div class="tile flex h-full min-h-48 flex-col items-center justify-center gap-2 p-6 text-center">
+        <app-icon name="description" [size]="32" class="text-faint" />
+        <p class="text-[13px] text-secondary">{{ 'drive.noPreview' | translate }}</p>
       </div>
     } @else if (failed()) {
-      <div class="h-full min-h-48 flex items-center justify-center p-6 bg-subtle rounded-lg">
-        <p class="text-sm text-ink-3">{{ 'drive.previewFailed' | translate }}</p>
+      <div class="tile flex h-full min-h-48 items-center justify-center p-6">
+        <p class="text-[13px] text-secondary" role="alert">{{ 'drive.previewFailed' | translate }}</p>
       </div>
     } @else if (!objectUrl()) {
-      <div class="h-full min-h-48 flex items-center justify-center bg-subtle rounded-lg">
-        <div class="w-8 h-8 border-2 border-line border-t-accent rounded-full animate-spin"></div>
-      </div>
+      <div class="skeleton h-full min-h-48" aria-busy="true"></div>
     } @else if (kind() === 'pdf') {
       <!-- The browser's PDF toolbar would title the document with the blob URL's id, so it is hidden
            and the file's own name heads the preview instead. -->
-      <div class="h-full min-h-96 flex flex-col rounded-lg border border-line bg-surface overflow-hidden">
-        <div class="flex items-center gap-2 px-3 py-2 border-b border-line min-w-0">
-          <mat-icon class="icon-sm text-ink-3">picture_as_pdf</mat-icon>
-          <span class="text-sm text-ink truncate flex-1 min-w-0">{{ fileName() }}</span>
-          <a class="btn-icon btn-sm" [href]="safeDownloadUrl()" [attr.download]="fileName() || 'document.pdf'" [attr.aria-label]="'drive.download' | translate"><mat-icon class="icon-sm">download</mat-icon></a>
-          <a class="btn-icon btn-sm" [href]="safeDownloadUrl()" target="_blank" rel="noopener" [attr.aria-label]="'drive.openNewTab' | translate"><mat-icon class="icon-sm">open_in_new</mat-icon></a>
+      <div class="tile flex h-full min-h-96 flex-col overflow-hidden">
+        <div class="flex min-w-0 items-center gap-2 px-3 py-2">
+          <app-icon name="picture_as_pdf" [size]="18" class="text-secondary" />
+          <span class="min-w-0 flex-1 truncate text-[13px]">{{ fileName() }}</span>
+          <a class="btn btn-white btn-icon btn-sm w-8" [href]="safeDownloadUrl()" [attr.download]="fileName() || 'document.pdf'" [attr.aria-label]="'drive.download' | translate" [title]="'drive.download' | translate"><app-icon name="download" [size]="18" /></a>
+          <a class="btn btn-white btn-icon btn-sm w-8" [href]="safeDownloadUrl()" target="_blank" rel="noopener" [attr.aria-label]="'drive.openNewTab' | translate" [title]="'drive.openNewTab' | translate"><app-icon name="open_in_new" [size]="18" /></a>
         </div>
-        <iframe class="w-full flex-1 min-h-0" [src]="safeUrl()" [title]="fileName()"></iframe>
+        <iframe class="min-h-0 w-full flex-1 border-0 bg-white" [src]="safeUrl()" [title]="fileName()"></iframe>
       </div>
     } @else {
-      <div class="h-full flex items-center justify-center bg-subtle rounded-lg overflow-auto">
-        <img [src]="objectUrl()" [alt]="fileName()" class="max-w-full max-h-full object-contain" />
+      <div class="tile flex h-full items-center justify-center overflow-auto">
+        <img [src]="objectUrl()" [alt]="fileName()" class="max-h-full max-w-full object-contain" />
       </div>
     }
   `,

@@ -1,6 +1,5 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
@@ -9,44 +8,45 @@ import { AdvancesApi, OpenAdvance, OpenAdvancePayment } from '../../services/dom
 import { InvoicesService } from '../../services/domains/invoices.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
+import { IconComponent } from '../../kit/icon.component';
 
 /**
  * Partner page → "Open advances": advance invoices not yet deducted from a final invoice, and
  * payments received or paid as advances that no invoice uses yet (with "Apply to an invoice").
- * Hidden when the partner has none.
+ * Hidden when the partner has none (the host takes no room then). Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-open-advances',
-  imports: [FormsModule, MatIconModule, TranslatePipe],
-  template: `
-    @if (invoices().length || payments().length) {
-      <section class="card p-5 space-y-4">
-        <div class="flex flex-wrap items-center gap-2 border-b border-line pb-3">
-          <mat-icon class="text-ink-2">request_quote</mat-icon>
+  imports: [FormsModule, TranslatePipe, IconComponent],
+  host: { class: 'contents' },
+  template: `@if (invoices().length || payments().length) {
+      <section class="card px-5 py-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="grid size-9 flex-none place-items-center rounded-[10px] bg-white"><app-icon name="request_quote" [size]="18" /></span>
           <h3 class="card-title">{{ 'advances.openTitle' | translate }}</h3>
-          <span class="ms-auto text-sm num text-ink">{{ 'advances.openTotal' | translate: { amount: money(total()) } }}</span>
+          <span class="num ms-auto text-[13px] font-semibold">{{ 'advances.openTotal' | translate: { amount: money(total()) } }}</span>
         </div>
 
         @if (invoices().length) {
-          <div class="overflow-x-auto">
-            <table class="data-table is-dense">
+          <div class="hscroll mt-2">
+            <table class="ptable">
               <thead><tr>
                 <th>{{ 'advances.invoice' | translate }}</th>
                 <th>{{ 'advances.date' | translate }}</th>
-                <th class="col-num">{{ 'advances.base' | translate }}</th>
-                <th class="col-num">{{ 'advances.vat' | translate }}</th>
-                <th class="col-num">{{ 'advances.remaining' | translate }}</th>
+                <th class="text-end">{{ 'advances.base' | translate }}</th>
+                <th class="text-end">{{ 'advances.vat' | translate }}</th>
+                <th class="text-end">{{ 'advances.remaining' | translate }}</th>
                 <th>{{ 'advances.statusLabel' | translate }}</th>
               </tr></thead>
               <tbody>
                 @for (a of invoices(); track a.id) {
                   <tr>
-                    <td class="cell-title whitespace-nowrap">{{ a.number || '—' }}</td>
-                    <td class="cell-muted whitespace-nowrap">{{ date(a.date) }}</td>
-                    <td class="col-num num">{{ money(a.base) }}</td>
-                    <td class="col-num num">{{ money(a.vat) }}</td>
-                    <td class="col-num num">{{ money(a.remainingBase + a.remainingVat) }}</td>
-                    <td><span class="badge" [class]="a.status === 'PAID' ? 'badge-success' : 'badge-neutral'">{{ ('advances.apiStatus.' + a.status) | translate }}</span></td>
+                    <td class="num whitespace-nowrap font-medium">{{ a.number || '—' }}</td>
+                    <td class="t-muted whitespace-nowrap">{{ date(a.date) }}</td>
+                    <td class="t-num whitespace-nowrap">{{ money(a.base) }}</td>
+                    <td class="t-num whitespace-nowrap">{{ money(a.vat) }}</td>
+                    <td class="t-num whitespace-nowrap">{{ money(a.remainingBase + a.remainingVat) }}</td>
+                    <td><span class="chip" [class]="a.status === 'PAID' ? 'chip-pos' : 'chip-neutral'">{{ ('advances.apiStatus.' + a.status) | translate }}</span></td>
                   </tr>
                 }
               </tbody>
@@ -55,24 +55,24 @@ import { errorDetail } from '../bank/bank-labels';
         }
 
         @if (payments().length) {
-          <div class="space-y-2">
-            <h4 class="text-sm font-semibold text-ink">{{ 'advances.payments' | translate }}</h4>
+          <div class="mt-3 grid gap-1">
+            <h4 class="text-[13px] font-semibold">{{ 'advances.payments' | translate }}</h4>
             @for (p of payments(); track p.id) {
-              <div class="flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2">
-                <div class="min-w-0 me-auto">
-                  <div class="text-sm text-ink">{{ money(p.amount) }} · {{ date(p.paymentDate || p.date) }}</div>
-                  @if (p.reference) { <div class="text-meta text-ink-3 truncate">{{ p.reference }}</div> }
+              <div class="tile-white flex flex-wrap items-center gap-2 px-3 py-2">
+                <div class="me-auto min-w-0">
+                  <div class="num text-[13px] font-medium">{{ money(p.amount) }} · {{ date(p.paymentDate || p.date) }}</div>
+                  @if (p.reference) { <div class="truncate text-[11px] text-secondary">{{ p.reference }}</div> }
                 </div>
                 @if (canApply()) {
                   @if (applying() === p.id) {
-                    <select class="input-field w-auto" [attr.aria-label]="'advances.applyTo' | translate" [ngModel]="applyInvoiceId()" (ngModelChange)="applyInvoiceId.set($event)">
+                    <select class="field h-8 w-auto bg-surface text-[12px]" [attr.aria-label]="'advances.applyTo' | translate" [ngModel]="applyInvoiceId()" (ngModelChange)="applyInvoiceId.set($event)">
                       <option value="">{{ 'advances.pickInvoice' | translate }}</option>
                       @for (i of openInvoices(); track i.id) { <option [value]="i.id">{{ i.invoiceNumber || i.id.slice(0, 8) }} · {{ money(i.amount) }}</option> }
                     </select>
-                    <button class="btn-primary btn-sm" [disabled]="busy() || !applyInvoiceId()" (click)="apply(p)">{{ 'advances.apply' | translate }}</button>
-                    <button class="btn-ghost btn-sm" (click)="applying.set(null)">{{ 'advances.cancel' | translate }}</button>
+                    <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || !applyInvoiceId()" (click)="apply(p)">{{ 'advances.apply' | translate }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" (click)="applying.set(null)">{{ 'advances.cancel' | translate }}</button>
                   } @else {
-                    <button class="btn-ghost btn-sm" (click)="startApply(p)"><mat-icon>link</mat-icon>{{ 'advances.applyTo' | translate }}</button>
+                    <button type="button" class="btn btn-surface btn-sm" (click)="startApply(p)"><app-icon name="link" [size]="16" />{{ 'advances.applyTo' | translate }}</button>
                   }
                 }
               </div>
@@ -80,8 +80,7 @@ import { errorDetail } from '../bank/bank-labels';
           </div>
         }
       </section>
-    }
-  `,
+    }`,
 })
 export class OpenAdvancesComponent {
   private api = inject(AdvancesApi);

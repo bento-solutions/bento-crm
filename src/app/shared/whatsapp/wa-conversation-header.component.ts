@@ -1,10 +1,10 @@
 import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ApiService } from '../../services/api.service';
 import { WaConversation } from '../../services/domains/whatsapp-inbox.service';
+import { IconComponent } from '../../kit/icon.component';
 import { conversationTitle, formatPhone, initials } from './wa-format';
 
 interface PartnerHit { id: string; name: string; phone?: string; type?: string }
@@ -12,108 +12,91 @@ interface PartnerHit { id: string; name: string; phone?: string; type?: string }
 /**
  * Who the conversation is with, its WhatsApp state (reply window, opt-out), and what can be done
  * about the contact: open the lead, link an existing partner, create a lead, or ignore the number.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-wa-conversation-header',
-  imports: [FormsModule, RouterLink, MatIconModule, TranslatePipe],
-  styles: [`
-    :host { display: block; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
-    .wa-avatar { background: var(--color-surface-active); color: var(--color-text-primary); }
-    .wa-muted { color: var(--color-text-secondary); }
-    .wa-pill-ok { background: var(--color-success-light); color: var(--color-success); }
-    .wa-pill-off { background: var(--color-surface-active); color: var(--color-text-secondary); }
-    .wa-pill-bad { background: var(--color-danger-light); color: var(--color-danger); }
-    .wa-icon-btn { color: var(--color-text-secondary); }
-    .wa-icon-btn:hover { background: var(--color-surface-hover); color: var(--color-text-primary); }
-    .wa-menu { background: var(--color-surface); border: 1px solid var(--color-border); box-shadow: var(--shadow-lg); }
-    .wa-menu button:hover { background: var(--color-surface-hover); }
-    .wa-input { background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text-primary); }
-    .wa-danger { color: var(--color-danger); }
-  `],
+  imports: [FormsModule, RouterLink, TranslatePipe, IconComponent],
+  host: { class: 'block border-b border-line bg-white' },
   template: `
     @let c = conversation();
-    <div class="flex items-center gap-3 px-3 sm:px-4 py-2.5">
+    <div class="flex items-center gap-3 px-3 py-2.5 min-[640px]:px-4">
       @if (showBack()) {
-        <button type="button" class="btn-icon btn-sm" (click)="back.emit()" [attr.aria-label]="'inbox.back' | translate">
-          <mat-icon class="rtl:-scale-x-100">arrow_back</mat-icon>
+        <button type="button" class="btn btn-surface btn-icon btn-sm w-8 flex-none" (click)="back.emit()" [attr.aria-label]="'inbox.back' | translate">
+          <app-icon name="arrow_back" [size]="18" class="rtl:-scale-x-100" />
         </button>
       }
-      <span class="wa-avatar h-10 w-10 rounded-full flex items-center justify-center text-sm font-semibold shrink-0">{{ avatar() }}</span>
+      <span class="grid size-10 flex-none place-items-center rounded-full bg-tile text-[13px] font-semibold">{{ avatar() }}</span>
       <div class="min-w-0 flex-1">
         <h2 class="card-title truncate">{{ title() }}</h2>
-        <p class="text-xs wa-muted truncate">
-          <span dir="ltr">{{ phone() }}</span>
+        <p class="truncate text-[12px] text-secondary">
+          <span class="num" dir="ltr">{{ phone() }}</span>
           @if (c.displayName && c.displayName !== title()) { · ~{{ c.displayName }} }
         </p>
-        <div class="flex flex-wrap gap-1 mt-1">
+        <div class="mt-1 flex flex-wrap gap-1">
           @if (c.optedOut) {
-            <span class="wa-pill-bad text-meta font-semibold px-1.5 py-0.5 rounded-sm">{{ 'inbox.header.optedOut' | translate }}</span>
+            <span class="chip chip-neg">{{ 'inbox.header.optedOut' | translate }}</span>
           } @else if (c.windowOpen) {
-            <span class="wa-pill-ok text-meta font-semibold px-1.5 py-0.5 rounded-sm">{{ 'inbox.header.windowOpen' | translate }}</span>
+            <span class="chip chip-pos">{{ 'inbox.header.windowOpen' | translate }}</span>
           } @else {
-            <span class="wa-pill-off text-meta font-semibold px-1.5 py-0.5 rounded-sm">{{ 'inbox.header.windowClosed' | translate }}</span>
+            <span class="chip chip-neutral">{{ 'inbox.header.windowClosed' | translate }}</span>
           }
-          @if (!c.partnerId) {
-            <span class="wa-pill-off text-meta font-semibold px-1.5 py-0.5 rounded-sm">{{ 'inbox.header.unknown' | translate }}</span>
-          }
+          @if (!c.partnerId) { <span class="chip chip-neutral">{{ 'inbox.header.unknown' | translate }}</span> }
         </div>
       </div>
 
-      <div class="flex items-center gap-1 shrink-0">
+      <div class="flex flex-none items-center gap-1">
         @if (c.partnerId && c.partnerType === 'LEAD') {
-          <a [routerLink]="['/partners/lead', c.partnerId]" class="wa-icon-btn text-xs font-semibold px-2 py-1.5 rounded-lg hidden sm:inline-flex items-center gap-1">
-            <mat-icon class="icon-sm">open_in_new</mat-icon>{{ 'inbox.header.openLead' | translate }}
+          <a [routerLink]="['/partners/lead', c.partnerId]" class="btn btn-surface btn-sm hidden min-[640px]:inline-flex">
+            <app-icon name="open_in_new" [size]="16" />{{ 'inbox.header.openLead' | translate }}
           </a>
         } @else if (!c.partnerId && canCreateLead()) {
-          <button type="button" class="wa-icon-btn text-xs font-semibold px-2 py-1.5 rounded-lg inline-flex items-center gap-1" (click)="createLead.emit()">
-            <mat-icon class="icon-sm">person_add</mat-icon><span class="hidden sm:inline">{{ 'inbox.header.createLead' | translate }}</span>
+          <button type="button" class="btn btn-surface btn-sm" (click)="createLead.emit()" [attr.aria-label]="'inbox.header.createLead' | translate">
+            <app-icon name="person_add" [size]="16" /><span class="hidden min-[640px]:inline">{{ 'inbox.header.createLead' | translate }}</span>
           </button>
         }
         <div class="relative">
-          <button type="button" class="btn-icon btn-sm" (click)="menuOpen.set(!menuOpen())"
-                  [attr.aria-expanded]="menuOpen()" [attr.aria-label]="'inbox.header.more' | translate">
-            <mat-icon>more_vert</mat-icon>
+          <button type="button" class="btn btn-surface btn-icon btn-sm w-8" (click)="menuOpen.set(!menuOpen())"
+            [attr.aria-expanded]="menuOpen()" [attr.aria-label]="'inbox.header.more' | translate">
+            <app-icon name="more_vert" [size]="18" />
           </button>
           @if (menuOpen()) {
-            <div class="wa-menu absolute end-0 top-10 z-30 w-64 rounded-xl py-1 text-sm">
+            <div class="popover absolute end-0 top-10 z-30 w-64 p-1.5 text-[13px]">
               @if (c.partnerId && c.partnerType === 'LEAD') {
-                <a [routerLink]="['/partners/lead', c.partnerId]" class="flex items-center gap-2 px-3 py-2 sm:hidden" (click)="menuOpen.set(false)">
-                  <mat-icon class="wa-muted icon-md">open_in_new</mat-icon>{{ 'inbox.header.openLead' | translate }}
+                <a [routerLink]="['/partners/lead', c.partnerId]" class="flex items-center gap-2 rounded-[10px] px-3 py-2 hover:bg-surface min-[640px]:hidden" (click)="menuOpen.set(false)">
+                  <app-icon name="open_in_new" [size]="18" class="text-secondary" />{{ 'inbox.header.openLead' | translate }}
                 </a>
               }
               @if (canLink()) {
                 @if (linking()) {
-                  <div class="px-3 py-2 space-y-1.5">
-                    <input type="search" class="input-field w-full"
-                           [placeholder]="'inbox.linkPartner.search' | translate"
-                           [ngModel]="partnerQuery()" (ngModelChange)="searchPartners($event)" />
+                  <div class="grid gap-1.5 px-1.5 py-1.5">
+                    <input type="search" class="field bg-surface" [placeholder]="'inbox.linkPartner.search' | translate" [attr.aria-label]="'inbox.linkPartner.search' | translate"
+                      [ngModel]="partnerQuery()" (ngModelChange)="searchPartners($event)" />
                     <div class="max-h-48 overflow-y-auto">
                       @for (p of partnerHits(); track p.id) {
-                        <button type="button" class="w-full text-start px-2 py-1.5 rounded-lg" (click)="pick(p)">
-                          <span class="block text-sm font-semibold truncate">{{ p.name }}</span>
-                          <span class="block text-meta wa-muted" dir="ltr">{{ p.phone }}</span>
+                        <button type="button" class="block w-full rounded-[10px] border-0 bg-transparent px-2 py-1.5 text-start hover:bg-surface" (click)="pick(p)">
+                          <span class="block truncate font-semibold">{{ p.name }}</span>
+                          <span class="num block text-[11px] text-secondary" dir="ltr">{{ p.phone }}</span>
                         </button>
                       } @empty {
-                        @if (partnerQuery().length > 1) {
-                          <p class="text-xs wa-muted px-2 py-1">{{ 'inbox.linkPartner.none' | translate }}</p>
-                        }
+                        @if (partnerQuery().length > 1) { <p class="px-2 py-1 text-[12px] text-secondary">{{ 'inbox.linkPartner.none' | translate }}</p> }
                       }
                     </div>
                   </div>
                 } @else {
-                  <button type="button" class="w-full flex items-center gap-2 px-3 py-2 text-start" (click)="linking.set(true)">
-                    <mat-icon class="wa-muted icon-md">link</mat-icon>{{ 'inbox.header.linkPartner' | translate }}
+                  <button type="button" class="flex w-full items-center gap-2 rounded-[10px] border-0 bg-transparent px-3 py-2 text-start hover:bg-surface" (click)="linking.set(true)">
+                    <app-icon name="link" [size]="18" class="text-secondary" />{{ 'inbox.header.linkPartner' | translate }}
                   </button>
                   @if (c.partnerId) {
-                    <button type="button" class="w-full flex items-center gap-2 px-3 py-2 text-start" (click)="linkPartner.emit(null); close()">
-                      <mat-icon class="wa-muted icon-md">link_off</mat-icon>{{ 'inbox.header.unlink' | translate }}
+                    <button type="button" class="flex w-full items-center gap-2 rounded-[10px] border-0 bg-transparent px-3 py-2 text-start hover:bg-surface" (click)="linkPartner.emit(null); close()">
+                      <app-icon name="link_off" [size]="18" class="text-secondary" />{{ 'inbox.header.unlink' | translate }}
                     </button>
                   }
                 }
               }
               @if (canIgnore()) {
-                <button type="button" class="w-full flex items-center gap-2 px-3 py-2 text-start wa-danger" (click)="confirmIgnore()">
-                  <mat-icon class="icon-md">block</mat-icon>{{ 'inbox.header.ignore' | translate }}
+                <button type="button" class="flex w-full items-center gap-2 rounded-[10px] border-0 bg-transparent px-3 py-2 text-start text-danger hover:bg-surface" (click)="confirmIgnore()">
+                  <app-icon name="block" [size]="18" />{{ 'inbox.header.ignore' | translate }}
                 </button>
               }
             </div>

@@ -1,15 +1,12 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
 import { CrmStateService } from '../services/crm-state.service';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
 import { ConfirmService } from '../shared/ui/confirm.service';
 import { PartnersService } from '../services/domains/partners.service';
 import { LedgerGroupsStore } from '../services/domains/ledger-groups.store';
@@ -23,6 +20,13 @@ import {
   RecurringLine,
   RecurringType,
 } from '../services/domains/recurring-invoices.service';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { ToggleComponent } from '../kit/toggle.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { voiceLoaded, voicePick } from '../voice/commands/documents.pick';
 
 const FREQUENCIES: RecurringFrequency[] = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'];
 
@@ -51,193 +55,186 @@ function emptyForm(type: RecurringType): RecurringInvoiceInput {
  * year. The backend generates each invoice on its date and, when the customer has an email,
  * sends it with the PDF attached. The Supplier side (?tab=VENDOR, "Recurring bills" under
  * Accounts Payable) holds VENDOR templates, which generate supplier bills posted in AC.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-recurring-invoices',
-  imports: [FormsModule, MatIconModule, TranslatePipe, PageHeaderComponent, EmptyStateComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, IconComponent, ToggleComponent, EmptyStateComponent],
   template: `
-    <div class="page">
-      <app-page-header [title]="(vendor() ? 'recurring.titleVendor' : 'recurring.title') | translate"
-                       [subtitle]="(vendor() ? 'recurring.subtitleVendor' : 'recurring.subtitle') | translate"
-                       backLink="/finance" [backQueryParams]="vendor() ? { tab: 'Vendor' } : null" [backLabel]="'recurring.back' | translate">
-        @if (!editing() && canCreate()) {
-          <button actions type="button" class="btn-primary" (click)="startCreate()">
-            <mat-icon>add</mat-icon>{{ (vendor() ? 'recurring.newVendor' : 'recurring.new') | translate }}
-          </button>
-        }
-      </app-page-header>
+    <app-page [label]="(vendor() ? 'recurring.titleVendor' : 'recurring.title') | translate" [figure]="'' + shown().length" [trailing]="heroTrailing()"
+      [action]="!editing() && canCreate() ? ((vendor() ? 'recurring.newVendor' : 'recurring.new') | translate) : ''" (act)="startCreate()">
+      <a routerLink="/finance" [queryParams]="vendor() ? { tab: 'Vendor' } : null" class="btn btn-white btn-sm mb-2 self-start">
+        <app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'recurring.back' | translate }}</a>
+      <p class="mb-2 text-[13px] text-secondary">{{ (vendor() ? 'recurring.subtitleVendor' : 'recurring.subtitle') | translate }}</p>
 
       @if (editing()) {
-        <section class="card">
-          <div class="card-header">
-            <h2 class="card-title">{{ (editingId() ? (vendor() ? 'recurring.editTitleVendor' : 'recurring.editTitle') : (vendor() ? 'recurring.newVendor' : 'recurring.newTitle')) | translate }}</h2>
-          </div>
-          <div class="card-body space-y-5">
-            <div class="grid gap-4 sm:grid-cols-2">
-              <label class="block">
+        <section class="card mb-2 px-5 py-4">
+          <h2 class="card-title mb-4">{{ (editingId() ? (vendor() ? 'recurring.editTitleVendor' : 'recurring.editTitle') : (vendor() ? 'recurring.newVendor' : 'recurring.newTitle')) | translate }}</h2>
+          <div class="grid gap-5">
+            <div class="grid gap-3 min-[640px]:grid-cols-2">
+              <label class="block min-w-0">
                 <span class="field-label">{{ (vendor() ? 'recurring.supplier' : 'recurring.customer') | translate }}</span>
-                <select class="input-field" [ngModel]="form().partnerId" (ngModelChange)="patch({ partnerId: $event })">
+                <select class="field" [ngModel]="form().partnerId" (ngModelChange)="patch({ partnerId: $event })">
                   <option value="" disabled>{{ (vendor() ? 'recurring.pickSupplier' : 'recurring.pickCustomer') | translate }}</option>
                   @for (c of customers(); track c.id) {
                     <option [value]="c.id">{{ c.name }}{{ c.email || vendor() ? '' : ' (' + ('recurring.noEmail' | translate) + ')' }}</option>
                   }
                 </select>
               </label>
-              <label class="block">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.name' | translate }}</span>
-                <input class="input-field" maxlength="255" [placeholder]="'recurring.namePlaceholder' | translate"
+                <input class="field" maxlength="255" [placeholder]="'recurring.namePlaceholder' | translate"
                        [ngModel]="form().name" (ngModelChange)="patch({ name: $event })" />
               </label>
             </div>
 
-            <div class="grid gap-4 sm:grid-cols-4">
-              <label class="block">
+            <div class="grid grid-cols-2 gap-3 min-[768px]:grid-cols-4">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.every' | translate }}</span>
-                <input type="number" min="1" max="24" class="input-field" [disabled]="scheduleLocked()"
+                <input type="number" min="1" max="24" class="field num" [disabled]="scheduleLocked()"
                        [ngModel]="form().intervalCount" (ngModelChange)="patch({ intervalCount: +$event || 1 })" />
               </label>
-              <label class="block">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.frequency' | translate }}</span>
-                <select class="input-field" [disabled]="scheduleLocked()"
+                <select class="field" [disabled]="scheduleLocked()"
                         [ngModel]="form().frequency" (ngModelChange)="patch({ frequency: $event })">
                   @for (f of frequencies; track f) {
                     <option [value]="f">{{ ('recurring.freq.' + f) | translate }}</option>
                   }
                 </select>
               </label>
-              <label class="block">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.startDate' | translate }}</span>
-                <input type="date" class="input-field" [disabled]="scheduleLocked()"
+                <input type="date" class="field num" [disabled]="scheduleLocked()"
                        [ngModel]="form().startDate" (ngModelChange)="patch({ startDate: $event })" />
               </label>
-              <label class="block">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.endDate' | translate }}</span>
-                <input type="date" class="input-field"
+                <input type="date" class="field num"
                        [ngModel]="form().endDate ?? ''" (ngModelChange)="patch({ endDate: $event || null })" />
               </label>
             </div>
             @if (scheduleLocked()) {
-              <p class="text-xs text-ink-3 -mt-2">{{ 'recurring.scheduleLocked' | translate }}</p>
+              <p class="-mt-3 text-[12px] text-secondary">{{ 'recurring.scheduleLocked' | translate }}</p>
             }
 
-            <div class="grid gap-4 sm:grid-cols-2 items-end">
-              <label class="block">
+            <div class="grid items-end gap-3 min-[640px]:grid-cols-2">
+              <label class="block min-w-0">
                 <span class="field-label">{{ 'recurring.terms' | translate }}</span>
-                <input type="number" min="0" max="365" class="input-field"
+                <input type="number" min="0" max="365" class="field num"
                        [ngModel]="form().paymentTermsDays" (ngModelChange)="patch({ paymentTermsDays: +$event || 0 })" />
               </label>
               @if (!vendor()) {
-              <div class="flex items-start gap-3 pb-1">
-                <button type="button" role="switch" class="switch mt-0.5 shrink-0" [attr.aria-checked]="form().autoSend"
-                        [attr.aria-label]="'recurring.autoSend' | translate" (click)="patch({ autoSend: !form().autoSend })"></button>
-                <span>
-                  <span class="text-sm font-medium text-ink block">{{ 'recurring.autoSend' | translate }}</span>
-                  <span class="text-xs text-ink-3">{{ 'recurring.autoSendHint' | translate }}</span>
-                </span>
-              </div>
+                <div class="flex items-start gap-3 pb-1">
+                  <app-toggle class="mt-0.5 flex-none" [checked]="form().autoSend" (checkedChange)="patch({ autoSend: $event })" [label]="'recurring.autoSend' | translate" />
+                  <span class="min-w-0">
+                    <span class="block text-[13px] font-medium">{{ 'recurring.autoSend' | translate }}</span>
+                    <span class="block text-[12px] text-secondary">{{ 'recurring.autoSendHint' | translate }}</span>
+                  </span>
+                </div>
               } @else {
-                <p class="text-xs text-ink-3 pb-1">{{ 'recurring.vendorHint' | translate }}</p>
+                <p class="pb-1 text-[12px] text-secondary">{{ 'recurring.vendorHint' | translate }}</p>
               }
             </div>
 
             <div>
               <p class="field-label">{{ 'recurring.lines' | translate }}</p>
-              <div class="space-y-2">
+              <div class="grid gap-2">
                 @for (line of form().lines; track $index; let i = $index) {
-                  <div class="grid gap-2 grid-cols-12 items-center">
-                    <input class="input-field col-span-12 sm:col-span-5" [placeholder]="'recurring.lineDescription' | translate"
+                  <div class="grid grid-cols-12 items-center gap-2">
+                    <input class="field col-span-12 min-[640px]:col-span-5" [placeholder]="'recurring.lineDescription' | translate" [attr.aria-label]="'recurring.lineDescription' | translate"
                            [ngModel]="line.description" (ngModelChange)="setLine(i, { description: $event })" />
-                    <input type="number" min="0" step="any" class="input-field col-span-3 sm:col-span-2" [attr.aria-label]="'recurring.qty' | translate"
+                    <input type="number" min="0" step="any" class="field num col-span-3 min-[640px]:col-span-2" [attr.aria-label]="'recurring.qty' | translate"
                            [ngModel]="line.qty" (ngModelChange)="setLine(i, { qty: +$event })" />
-                    <input type="number" min="0" step="any" class="input-field col-span-4 sm:col-span-2" [attr.aria-label]="'recurring.unitPrice' | translate"
+                    <input type="number" min="0" step="any" class="field num col-span-4 min-[640px]:col-span-2" [attr.aria-label]="'recurring.unitPrice' | translate"
                            [ngModel]="line.unitPrice" (ngModelChange)="setLine(i, { unitPrice: +$event })" />
-                    <select class="input-field col-span-3 sm:col-span-2" [attr.aria-label]="'recurring.vat' | translate"
+                    <select class="field col-span-3 min-[640px]:col-span-2" [attr.aria-label]="'recurring.vat' | translate"
                             [ngModel]="line.vatCode" (ngModelChange)="setVatCode(i, $event)">
                       @for (c of groups.vatCodes(); track c.code) {
                         <option [value]="c.code">{{ groups.vatLabel(c.code) }}</option>
                       }
                     </select>
-                    <button type="button" class="btn-icon col-span-2 sm:col-span-1 justify-self-center" [disabled]="form().lines.length === 1"
-                            (click)="removeLine(i)" [attr.aria-label]="'recurring.removeLine' | translate">
-                      <mat-icon class="icon-sm">delete</mat-icon>
+                    <button type="button" class="btn btn-white btn-icon col-span-2 justify-self-center min-[640px]:col-span-1" [disabled]="form().lines.length === 1"
+                            (click)="removeLine(i)" [attr.aria-label]="'recurring.removeLine' | translate" [title]="'recurring.removeLine' | translate">
+                      <app-icon name="delete" [size]="18" />
                     </button>
                   </div>
                 }
               </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 mt-3">
-                <button type="button" class="btn-ghost btn-sm" (click)="addLine()">
-                  <mat-icon class="icon-sm">add</mat-icon>{{ 'recurring.addLine' | translate }}
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <button type="button" class="btn btn-white btn-sm" (click)="addLine()">
+                  <app-icon name="add" [size]="16" /> {{ 'recurring.addLine' | translate }}
                 </button>
-                <p class="text-sm">
-                  <span class="text-ink-2">{{ 'recurring.perInvoice' | translate }}</span>
-                  <span class="num font-semibold text-ink ms-1">{{ money(formTotal()) }}</span>
-                  <span class="text-xs text-ink-3 ms-1">({{ 'recurring.ht' | translate }} {{ money(formSubtotal()) }})</span>
+                <p class="text-[13px]">
+                  <span class="text-secondary">{{ 'recurring.perInvoice' | translate }}</span>
+                  <span class="num ms-1 font-semibold">{{ money(formTotal()) }}</span>
+                  <span class="num ms-1 text-[12px] text-faint">({{ 'recurring.ht' | translate }} {{ money(formSubtotal()) }})</span>
                 </p>
               </div>
             </div>
           </div>
-          <div class="card-footer flex gap-2 justify-end">
-            <button type="button" class="btn-secondary" (click)="cancel()">{{ 'inbox.cancel' | translate }}</button>
-            <button type="button" class="btn-primary" [disabled]="busy() || !canSave()" (click)="save()">
+          <div class="mt-4 flex justify-end gap-1">
+            <button type="button" class="btn btn-white" (click)="cancel()">{{ 'inbox.cancel' | translate }}</button>
+            <button type="button" class="btn btn-black" [disabled]="busy() || !canSave()" (click)="save()">
               {{ 'recurring.save' | translate }}
             </button>
           </div>
         </section>
       }
 
-      <div class="table-card">
+      <section class="card px-3 pb-4 pt-4">
         @if (shown().length) {
-          <div class="overflow-x-auto">
-            <table class="data-table">
+          <div class="hscroll">
+            <table class="ptable">
               <thead>
                 <tr>
                   <th>{{ 'recurring.name' | translate }}</th>
-                  <th>{{ (vendor() ? 'recurring.supplier' : 'recurring.customer') | translate }}</th>
-                  <th>{{ 'recurring.frequency' | translate }}</th>
-                  <th class="col-num">{{ 'recurring.amountPerInvoice' | translate }}</th>
-                  <th class="col-actions"></th>
+                  <th class="hidden min-[768px]:table-cell">{{ (vendor() ? 'recurring.supplier' : 'recurring.customer') | translate }}</th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'recurring.frequency' | translate }}</th>
+                  <th class="text-end">{{ 'recurring.amountPerInvoice' | translate }}</th>
+                  <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
                 </tr>
               </thead>
               <tbody>
                 @for (t of shown(); track t.id) {
                   <tr>
-                    <td>
-                      <div class="cell-title flex items-center gap-2 flex-wrap">
+                    <td class="min-w-48">
+                      <div class="flex flex-wrap items-center gap-2 font-medium">
                         {{ t.name }}
-                        <span class="badge" [class.badge-success]="t.status === 'ACTIVE'" [class.badge-warning]="t.status === 'PAUSED'" [class.badge-neutral]="t.status === 'ENDED'">
-                          {{ ('recurring.status.' + t.status) | translate }}
-                        </span>
+                        <span class="chip" [class]="statusTone(t.status)">{{ ('recurring.status.' + t.status) | translate }}</span>
                       </div>
-                      <div class="cell-sub">
+                      <div class="text-[12px] text-secondary">
                         @if (t.status === 'ACTIVE' && t.nextRunDate) {
                           {{ 'recurring.nextOn' | translate: { date: date(t.nextRunDate) } }} ·
                         }
                         {{ 'recurring.generated' | translate: { n: t.generatedCount } }}
                         @if (!t.autoSend) { · {{ 'recurring.draftOnly' | translate }} }
                       </div>
+                      <div class="text-[12px] text-secondary min-[768px]:hidden">{{ customerName(t.partnerId) }}</div>
+                      <div class="text-[12px] text-faint min-[1024px]:hidden">{{ schedule(t) }}</div>
                     </td>
-                    <td>{{ customerName(t.partnerId) }}</td>
-                    <td>{{ schedule(t) }}</td>
-                    <td class="col-num num">{{ money(t.total) }}</td>
-                    <td class="col-actions">
-                      <div class="flex flex-nowrap items-center justify-end gap-1.5">
+                    <td class="hidden max-w-48 truncate min-[768px]:table-cell">{{ customerName(t.partnerId) }}</td>
+                    <td class="t-muted hidden whitespace-nowrap min-[1024px]:table-cell">{{ schedule(t) }}</td>
+                    <td class="t-num whitespace-nowrap">{{ money(t.total) }}</td>
+                    <td>
+                      <div class="flex flex-wrap items-center justify-end gap-1 min-[1024px]:flex-nowrap">
                         @if (t.status !== 'ENDED' && canCreate()) {
-                          <button type="button" class="btn-primary btn-sm" [disabled]="busy()" (click)="generateNow(t)">{{ 'recurring.generateNow' | translate }}</button>
+                          <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="generateNow(t)">{{ 'recurring.generateNow' | translate }}</button>
                         }
                         @if (canWrite()) {
                           @if (t.status === 'ACTIVE') {
-                            <button type="button" class="btn-secondary btn-sm" [disabled]="busy()" (click)="pause(t)">{{ 'recurring.pause' | translate }}</button>
+                            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="pause(t)">{{ 'recurring.pause' | translate }}</button>
                           } @else if (t.status === 'PAUSED') {
-                            <button type="button" class="btn-secondary btn-sm" [disabled]="busy()" (click)="resume(t)">{{ 'recurring.resume' | translate }}</button>
+                            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="resume(t)">{{ 'recurring.resume' | translate }}</button>
                           }
-                          <button type="button" class="btn-ghost btn-sm" (click)="startEdit(t)">{{ 'recurring.edit' | translate }}</button>
+                          <button type="button" class="btn btn-ghost btn-sm" (click)="startEdit(t)">{{ 'recurring.edit' | translate }}</button>
                         }
-                        <button type="button" class="btn-ghost btn-sm" (click)="toggleHistory(t)">
+                        <button type="button" class="btn btn-ghost btn-sm" [attr.aria-expanded]="openId() === t.id" (click)="toggleHistory(t)">
                           {{ (openId() === t.id ? 'recurring.hideInvoices' : 'recurring.showInvoices') | translate }}
                         </button>
                         @if (canDelete()) {
-                          <button type="button" class="btn-icon" [attr.aria-label]="'recurring.delete' | translate" (click)="remove(t)">
-                            <mat-icon class="icon-sm">delete</mat-icon>
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8" [attr.aria-label]="'recurring.delete' | translate" [title]="'recurring.delete' | translate" (click)="remove(t)">
+                            <app-icon name="delete" [size]="16" />
                           </button>
                         }
                       </div>
@@ -245,17 +242,19 @@ function emptyForm(type: RecurringType): RecurringInvoiceInput {
                   </tr>
                   @if (openId() === t.id) {
                     <tr>
-                      <td colspan="5" class="bg-subtle">
-                        @for (inv of history(); track inv.id) {
-                          <div class="flex flex-wrap justify-between gap-2 text-xs py-1">
-                            <span class="font-medium text-ink">{{ inv.invoiceNumber }}</span>
-                            <span class="text-ink-2">{{ date(inv.invoiceDate) }} → {{ date(inv.dueDate) }}</span>
-                            <span class="badge badge-neutral">{{ ('recurring.invoiceStatus.' + inv.status) | translate }}</span>
-                            <span class="num font-medium text-ink">{{ money(inv.total) }}</span>
-                          </div>
-                        } @empty {
-                          <p class="text-xs text-ink-3 py-1">{{ 'recurring.noInvoicesYet' | translate }}</p>
-                        }
+                      <td colspan="5">
+                        <div class="tile-white px-4 py-2">
+                          @for (inv of history(); track inv.id) {
+                            <div class="flex flex-wrap items-center justify-between gap-2 py-1 text-[12px]">
+                              <span class="num font-medium">{{ inv.invoiceNumber }}</span>
+                              <span class="num text-secondary">{{ date(inv.invoiceDate) }} → {{ date(inv.dueDate) }}</span>
+                              <span class="chip chip-neutral">{{ ('recurring.invoiceStatus.' + inv.status) | translate }}</span>
+                              <span class="num font-medium">{{ money(inv.total) }}</span>
+                            </div>
+                          } @empty {
+                            <p class="py-1 text-[12px] text-secondary">{{ 'recurring.noInvoicesYet' | translate }}</p>
+                          }
+                        </div>
                       </td>
                     </tr>
                   }
@@ -267,8 +266,8 @@ function emptyForm(type: RecurringType): RecurringInvoiceInput {
           <app-empty-state icon="autorenew" [title]="(vendor() ? 'recurring.emptyTitleVendor' : 'recurring.emptyTitle') | translate"
                            [text]="(vendor() ? 'recurring.emptyBodyVendor' : 'recurring.emptyBody') | translate" />
         }
-      </div>
-    </div>
+      </section>
+    </app-page>
   `
 })
 export class RecurringInvoicesComponent implements OnInit {
@@ -509,4 +508,57 @@ export class RecurringInvoicesComponent implements OnInit {
   date(iso?: string | null): string {
     return iso ? new Date(iso + (iso.length === 10 ? 'T00:00:00' : '')).toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected statusTone(s: string): string {
+    return s === 'ACTIVE' ? 'chip-pos' : s === 'PAUSED' ? 'chip-neutral text-conf-mid' : 'chip-neutral';
+  }
+
+  /** Grey part of the hero figure: how many of the templates shown are running. */
+  protected heroTrailing = computed(() => {
+    const active = this.shown().filter(t => t.status === 'ACTIVE').length;
+    return this.shown().length ? ' ' + this.i18n.t('nx.tdoc.rec.activeN', { n: active }) : '';
+  });
+
+  // Voice commands of this page (voice/commands/documents.commands.ts) act through these.
+  private async named(spoken: unknown): Promise<RecurringInvoice> {
+    await voiceLoaded(this.shown);
+    return voicePick(this.shown(), t => t.name, spoken);
+  }
+  /** A template in a state the spoken action applies to. */
+  private async namedIn(spoken: unknown, ...allowed: RecurringInvoice['status'][]): Promise<RecurringInvoice> {
+    const t = await this.named(spoken);
+    if (!allowed.includes(t.status)) throw new VoiceError('nx.tdoc.voice.notInThisState');
+    return t;
+  }
+  private openForm(): void {
+    if (!this.editing()) throw new VoiceError('nx.tdoc.voice.noForm');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'recurring.form': () => this.startCreate(),
+    'recurring.new': async (name, partner) => {
+      this.startCreate();
+      this.patch({ name: String(name ?? '') });
+      if (partner) {
+        await voiceLoaded(this.customers);
+        this.patch({ partnerId: voicePick(this.customers(), p => p.name, partner).id });
+      }
+    },
+    'recurring.line.add': () => { this.openForm(); this.addLine(); },
+    'recurring.save': async () => {
+      this.openForm();
+      if (!this.canSave()) throw new VoiceError('nx.tdoc.voice.formIncomplete');
+      await this.save();
+    },
+    'recurring.cancel': () => this.cancel(),
+    'recurring.edit': async name => this.startEdit(await this.named(name)),
+    'recurring.pause': async name => this.pause(await this.namedIn(name, 'ACTIVE')),
+    'recurring.resume': async name => this.resume(await this.namedIn(name, 'PAUSED')),
+    'recurring.run': async name => { void this.generateNow(await this.namedIn(name, 'ACTIVE', 'PAUSED')); },
+    'recurring.delete': async name => { void this.remove(await this.named(name)); },
+    'recurring.history': async name => {
+      const t = await this.named(name);
+      if (this.openId() !== t.id) this.toggleHistory(t);
+    },
+  }));
 }

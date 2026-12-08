@@ -12,28 +12,28 @@ import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
   imports: [FormsModule, TranslatePipe],
   template: `
     @if (store.enabled()) {
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <p class="eyebrow sm:col-span-2">{{ 'ledger.groups.title' | translate }}</p>
+      <div class="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2">
+        <p class="field-label col-span-full mb-0 font-semibold text-black">{{ 'ledger.groups.title' | translate }}</p>
         @if (side() !== 'SUPPLIER') {
           <label class="block"><span class="field-label">{{ 'ledger.groups.customer' | translate }}</span>
-            <select class="input-field w-full" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="customerGroupId() ?? null" (ngModelChange)="customerGroupId.set($event)">
+            <select class="field" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="customerGroupId() ?? null" (ngModelChange)="customerGroupId.set($event)">
               <option [ngValue]="null">{{ store.defaultLabel(store.customerGroups()) }}</option>
               @for (g of store.customerGroups(); track g.id) { <option [ngValue]="g.id">{{ g.code }} · {{ g.name }}</option> }
             </select></label>
         }
         @if (side() !== 'CUSTOMER') {
           <label class="block"><span class="field-label">{{ 'ledger.groups.supplier' | translate }}</span>
-            <select class="input-field w-full" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="supplierGroupId() ?? null" (ngModelChange)="supplierGroupId.set($event)">
+            <select class="field" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="supplierGroupId() ?? null" (ngModelChange)="supplierGroupId.set($event)">
               <option [ngValue]="null">{{ store.defaultLabel(store.supplierGroups()) }}</option>
               @for (g of store.supplierGroups(); track g.id) { <option [ngValue]="g.id">{{ g.code }} · {{ g.name }}</option> }
             </select></label>
         }
         <label class="block"><span class="field-label">{{ 'ledger.groups.business' | translate }}</span>
-          <select class="input-field w-full" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="businessGroupId() ?? null" (ngModelChange)="businessGroupId.set($event)">
+          <select class="field" [ngModelOptions]="{ standalone: true }" [disabled]="disabled()" [ngModel]="businessGroupId() ?? null" (ngModelChange)="businessGroupId.set($event)">
             <option [ngValue]="null">{{ store.defaultLabel(store.businessGroups()) }}</option>
             @for (g of store.businessGroups(); track g.id) { <option [ngValue]="g.id">{{ g.code }} · {{ g.name }}</option> }
           </select></label>
-        <p class="text-xs text-ink-3 sm:col-span-2">{{ 'ledger.groups.hint' | translate }}</p>
+        <p class="col-span-full text-[12px] text-secondary">{{ 'ledger.groups.hint' | translate }}</p>
       </div>
     }
   `,

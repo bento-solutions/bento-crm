@@ -1,15 +1,12 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
-import { PageHeaderComponent } from '../../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { ConfirmService } from '../../shared/ui/confirm.service';
 import { AttachmentsComponent } from '../../shared/attachments.component';
 import { LedgerEntryLinkComponent } from '../ledger/ledger-entry-link.component';
@@ -23,11 +20,17 @@ import { round2, vatFraction } from '../../services/domains/vat';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
 import { saveBlob, todayIso } from '../delivery-notes/delivery-note-labels';
-import { DEFAULT_CATEGORIES } from '../finance-expenses.component';
-import { expenseReportBadge } from './expense-report-labels';
+import { DEFAULT_EXPENSE_CATEGORIES, expenseReportBadge } from './expense-report-labels';
 import { DimensionFieldsComponent } from '../../shared/dimension-fields.component';
 import { DimensionChipsComponent } from '../../shared/dimension-chips.component';
 import { DimensionValues, Dimensions, emptyDimensions } from '../../services/domains/dimensions';
+import { PageComponent } from '../../kit/page.component';
+import { DialogComponent } from '../../kit/dialog.component';
+import { IconComponent } from '../../kit/icon.component';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import { voicePick } from '../../voice/commands/documents.pick';
 
 const OTHER_EMPLOYEE = '__other';
 
@@ -72,166 +75,163 @@ function monthBounds(): { from: string; to: string } {
 /**
  * One expense report (note de frais): the employee and period, its lines (each an expense with its
  * receipts), totals, and the post → reimburse flow. /finance/expense-reports/new starts a new one.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-expense-report',
-  imports: [FormsModule, MatIconModule, TranslatePipe, PageHeaderComponent, EmptyStateComponent, AttachmentsComponent, LedgerEntryLinkComponent, DimensionFieldsComponent, DimensionChipsComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, DialogComponent, IconComponent, EmptyStateComponent, AttachmentsComponent, LedgerEntryLinkComponent, DimensionFieldsComponent, DimensionChipsComponent],
   template: `
-    <div class="page">
-      <app-page-header [title]="pageTitle()" [subtitle]="report()?.title || ('expenseReports.subtitle' | translate)"
-                       backLink="/finance/expense-reports" [backLabel]="'expenseReports.back' | translate">
+    <app-page [label]="pageTitle()" [figure]="heroFigure()" [trailing]="heroTrailing()"
+      [action]="!report() && !loadError() && canWrite() ? ('expenseReports.create' | translate) : ''" [actionDisabled]="busy() || !headerValid()" (act)="saveHeader()">
+      <div class="mb-2 flex flex-wrap items-center gap-1">
+        <a routerLink="/finance/expense-reports" class="btn btn-white btn-sm me-auto">
+          <app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'expenseReports.back' | translate }}</a>
         @if (report(); as r) {
-          <span meta class="badge" [class]="badge(r.status)">{{ ('expenseReports.statusName.' + r.status) | translate }}</span>
-        }
-        <div actions class="flex flex-wrap gap-2">
-          @if (report(); as r) {
-            @if (r.status === 'DRAFT' && canWrite()) {
-              <button class="btn-ghost" [disabled]="busy()" (click)="cancelReport()">{{ 'expenseReports.cancelReport' | translate }}</button>
-              <button class="btn-secondary" [disabled]="busy() || !headerValid()" (click)="saveHeader()"><mat-icon>save</mat-icon>{{ 'expenseReports.save' | translate }}</button>
-              <button class="btn-primary" [disabled]="busy() || !headerValid() || !r.lines.length || linesMissingCostCenter()" (click)="post()"
-                      [attr.title]="r.lines.length ? (linesMissingCostCenter() ? ('expenseReports.linesMissingCostCenter' | translate) : null) : ('expenseReports.postNeedsLines' | translate)"><mat-icon>task_alt</mat-icon>{{ 'expenseReports.post' | translate }}</button>
-            }
-            @if (r.status === 'POSTED' && canWrite()) {
-              <button class="btn-secondary" [disabled]="busy()" (click)="unpost()"><mat-icon>undo</mat-icon>{{ 'expenseReports.unpost' | translate }}</button>
-              <button class="btn-primary" [disabled]="busy()" (click)="openReimburse()"><mat-icon>payments</mat-icon>{{ 'expenseReports.reimburse' | translate }}</button>
-            }
-            @if (r.status === 'POSTED' || r.status === 'REIMBURSED') {
-              <button class="btn-secondary" [disabled]="busy()" (click)="downloadPdf(r)"><mat-icon>picture_as_pdf</mat-icon>{{ 'expenseReports.pdf' | translate }}</button>
-            }
-          } @else if (canWrite()) {
-            <button class="btn-primary" [disabled]="busy() || !headerValid()" (click)="saveHeader()"><mat-icon>save</mat-icon>{{ 'expenseReports.create' | translate }}</button>
+          <span class="chip me-1" [class]="badge(r.status)">{{ ('expenseReports.statusName.' + r.status) | translate }}</span>
+          @if (r.status === 'DRAFT' && canWrite()) {
+            <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="cancelReport()">{{ 'expenseReports.cancelReport' | translate }}</button>
+            <button type="button" class="btn btn-white btn-sm" [disabled]="busy() || !headerValid()" (click)="saveHeader()"><app-icon name="save" [size]="16" /> {{ 'expenseReports.save' | translate }}</button>
+            <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || !headerValid() || !r.lines.length || linesMissingCostCenter()" (click)="post()"
+                    [attr.title]="r.lines.length ? (linesMissingCostCenter() ? ('expenseReports.linesMissingCostCenter' | translate) : null) : ('expenseReports.postNeedsLines' | translate)"><app-icon name="task_alt" [size]="16" /> {{ 'expenseReports.post' | translate }}</button>
           }
-        </div>
-      </app-page-header>
+          @if (r.status === 'POSTED' && canWrite()) {
+            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="unpost()"><app-icon name="undo" [size]="16" /> {{ 'expenseReports.unpost' | translate }}</button>
+            <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="openReimburse()"><app-icon name="payments" [size]="16" /> {{ 'expenseReports.reimburse' | translate }}</button>
+          }
+          @if (r.status === 'POSTED' || r.status === 'REIMBURSED') {
+            <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="downloadPdf(r)"><app-icon name="picture_as_pdf" [size]="16" /> {{ 'expenseReports.pdf' | translate }}</button>
+          }
+        }
+      </div>
 
-      <p class="text-sm text-ink-2 flex items-start gap-2 mb-4">
-        <mat-icon class="icon-sm text-ink-3 shrink-0">info</mat-icon>{{ 'expenseReports.help' | translate }}
+      <p class="mb-2 flex items-start gap-2 text-[13px] text-secondary">
+        <app-icon name="info" [size]="16" class="mt-0.5 flex-none text-faint" /><span>{{ report()?.title || ('expenseReports.subtitle' | translate) }} · {{ 'expenseReports.help' | translate }}</span>
       </p>
 
       @if (loadError()) {
-        <app-empty-state icon="error_outline" [title]="'expenseReports.notFound' | translate" [text]="loadError()!" />
+        <section class="card px-5 py-4">
+          <app-empty-state icon="error_outline" [title]="'expenseReports.notFound' | translate" [text]="loadError()!" />
+        </section>
       } @else {
-        <section class="card mb-4">
-          <div class="card-header"><h2 class="card-title">{{ 'expenseReports.header' | translate }}</h2></div>
-          <fieldset class="card-body grid gap-3 sm:grid-cols-2 lg:grid-cols-3" [disabled]="!editable()">
-            <label class="block"><span class="field-label">{{ 'expenseReports.employee' | translate }} *</span>
-              <select class="input-field w-full" [ngModel]="head().employeeChoice" (ngModelChange)="pickEmployee($event)">
+        <section class="card mb-2 px-5 py-4">
+          <h2 class="card-title mb-3">{{ 'expenseReports.header' | translate }}</h2>
+          <fieldset class="grid gap-3 border-0 p-0 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-3" [disabled]="!editable()">
+            <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.employee' | translate }} *</span>
+              <select class="field" [ngModel]="head().employeeChoice" (ngModelChange)="pickEmployee($event)">
                 <option value="">{{ 'expenseReports.pickEmployee' | translate }}</option>
                 @for (u of users(); track u.id) { <option [value]="u.id">{{ u.displayName }}</option> }
                 <option [value]="OTHER">{{ 'expenseReports.otherEmployee' | translate }}</option>
               </select></label>
             @if (head().employeeChoice === OTHER) {
-              <label class="block"><span class="field-label">{{ 'expenseReports.employeeName' | translate }} *</span>
-                <input class="input-field w-full" maxlength="255" [ngModel]="head().employeeName" (ngModelChange)="patchHead({ employeeName: $event })" /></label>
+              <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.employeeName' | translate }} *</span>
+                <input class="field" maxlength="255" [ngModel]="head().employeeName" (ngModelChange)="patchHead({ employeeName: $event })" /></label>
             }
-            <label class="block"><span class="field-label">{{ 'expenseReports.titleField' | translate }}</span>
-              <input class="input-field w-full" maxlength="255" [ngModel]="head().title" (ngModelChange)="patchHead({ title: $event })"
+            <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.titleField' | translate }}</span>
+              <input class="field" maxlength="255" [ngModel]="head().title" (ngModelChange)="patchHead({ title: $event })"
                      [placeholder]="'expenseReports.titlePlaceholder' | translate" /></label>
-            <label class="block"><span class="field-label">{{ 'expenseReports.periodFrom' | translate }}</span>
-              <input type="date" class="input-field w-full" [ngModel]="head().periodFrom" (ngModelChange)="patchHead({ periodFrom: $event })" /></label>
-            <label class="block"><span class="field-label">{{ 'expenseReports.periodTo' | translate }}</span>
-              <input type="date" class="input-field w-full" [ngModel]="head().periodTo" (ngModelChange)="patchHead({ periodTo: $event })" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.periodFrom' | translate }}</span>
+              <input type="date" class="field num" [ngModel]="head().periodFrom" (ngModelChange)="patchHead({ periodFrom: $event })" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.periodTo' | translate }}</span>
+              <input type="date" class="field num" [ngModel]="head().periodTo" (ngModelChange)="patchHead({ periodTo: $event })" /></label>
             @if (groups.enabled()) {
-              <label class="block"><span class="field-label">{{ 'expenseReports.defaultCostCenter' | translate }}</span>
-                <select class="input-field w-full" [ngModel]="head().costCenterId" (ngModelChange)="patchHead({ costCenterId: $event })">
+              <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.defaultCostCenter' | translate }}</span>
+                <select class="field" [ngModel]="head().costCenterId" (ngModelChange)="patchHead({ costCenterId: $event })">
                   <option [ngValue]="null">{{ 'ledger.groups.noCostCenter' | translate }}</option>
                   @for (c of groups.costCenters(); track c.id) { <option [ngValue]="c.id">{{ c.code }} · {{ c.name }}</option> }
                 </select></label>
             }
-            <label class="block sm:col-span-2 lg:col-span-3"><span class="field-label">{{ 'expenseReports.notes' | translate }}</span>
-              <textarea class="input-field w-full" rows="2" [ngModel]="head().notes" (ngModelChange)="patchHead({ notes: $event })"></textarea></label>
+            <label class="block min-w-0 min-[640px]:col-span-2 min-[1024px]:col-span-3"><span class="field-label">{{ 'expenseReports.notes' | translate }}</span>
+              <textarea class="field" rows="2" [ngModel]="head().notes" (ngModelChange)="patchHead({ notes: $event })"></textarea></label>
           </fieldset>
-          @if (periodInvalid()) { <p class="px-4 pb-3 text-meta text-danger-ink">{{ 'expenseReports.periodInvalid' | translate }}</p> }
-          @if (editable() && linesMissingCostCenter()) { <p class="px-4 pb-3 text-meta text-danger-ink">{{ 'expenseReports.linesMissingCostCenter' | translate }}</p> }
+          @if (periodInvalid()) { <p class="field-error mt-3" role="alert">{{ 'expenseReports.periodInvalid' | translate }}</p> }
+          @if (editable() && linesMissingCostCenter()) { <p class="field-error mt-3" role="alert">{{ 'expenseReports.linesMissingCostCenter' | translate }}</p> }
         </section>
 
-        <section class="table-card mb-4">
-          <div class="card-header flex items-center justify-between gap-2">
+        <section class="card mb-2 px-3 pb-4 pt-4">
+          <div class="flex items-center justify-between gap-2 px-2 pb-2">
             <h2 class="card-title">{{ 'expenseReports.lines' | translate }}</h2>
             @if (report() && editable()) {
-              <button class="btn-secondary btn-sm" (click)="openLine()"><mat-icon>add</mat-icon>{{ 'expenseReports.addLine' | translate }}</button>
+              <button type="button" class="btn btn-white btn-sm" (click)="openLine()"><app-icon name="add" [size]="16" /> {{ 'expenseReports.addLine' | translate }}</button>
             }
           </div>
           @if (!report()) {
-            <p class="px-4 py-6 text-sm text-ink-3">{{ 'expenseReports.saveFirst' | translate }}</p>
+            <p class="px-2 py-6 text-[13px] text-secondary">{{ 'expenseReports.saveFirst' | translate }}</p>
           } @else {
-            <div class="overflow-x-auto">
-              <table class="data-table">
+            <div class="hscroll">
+              <table class="ptable">
                 <thead><tr>
                   <th>{{ 'expenses.date' | translate }}</th>
                   <th>{{ 'expenses.category' | translate }}</th>
                   <th>{{ 'expenses.description' | translate }}</th>
-                  <th class="hidden lg:table-cell">{{ 'expenses.vendor' | translate }}</th>
-                  <th class="hidden lg:table-cell">{{ 'expenseReports.reference' | translate }}</th>
-                  <th class="col-num">{{ 'expenseReports.ttc' | translate }}</th>
-                  <th class="hidden md:table-cell">{{ 'expenses.vatCode' | translate }}</th>
-                  <th class="col-num hidden sm:table-cell">{{ 'expenseReports.vat' | translate }}</th>
-                  @if (groups.enabled()) { <th class="hidden md:table-cell">{{ 'ledger.costCenter' | translate }}</th> }
-                  <th class="col-actions"><span class="sr-only">{{ 'expenseReports.receipts' | translate }}</span></th>
-                  <th class="col-actions"></th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'expenses.vendor' | translate }}</th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'expenseReports.reference' | translate }}</th>
+                  <th class="text-end">{{ 'expenseReports.ttc' | translate }}</th>
+                  <th class="hidden min-[768px]:table-cell">{{ 'expenses.vatCode' | translate }}</th>
+                  <th class="hidden text-end min-[640px]:table-cell">{{ 'expenseReports.vat' | translate }}</th>
+                  @if (groups.enabled()) { <th class="hidden min-[768px]:table-cell">{{ 'ledger.costCenter' | translate }}</th> }
+                  <th><span class="sr-only">{{ 'expenseReports.receipts' | translate }}</span></th>
+                  <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
                 </tr></thead>
                 <tbody>
                   @for (l of report()!.lines; track l.id) {
                     <tr>
-                      <td class="cell-muted whitespace-nowrap">{{ date(l.expenseDate) }}</td>
-                      <td><span class="badge badge-neutral">{{ categoryLabel(l.category) }}</span></td>
+                      <td class="t-muted num whitespace-nowrap">{{ date(l.expenseDate) }}</td>
+                      <td><span class="chip chip-neutral">{{ categoryLabel(l.category) }}</span></td>
                       <td class="max-w-64"><div class="truncate">{{ l.description || '—' }}</div>
                         <app-dimension-chips [value]="l.dims" /></td>
-                      <td class="hidden lg:table-cell max-w-40 truncate">{{ l.vendorName || '—' }}</td>
-                      <td class="hidden lg:table-cell cell-muted">{{ l.reference || '—' }}</td>
-                      <td class="col-num num">{{ money(l.amount) }}</td>
-                      <td class="hidden md:table-cell cell-muted">{{ l.vatCode ? groups.vatLabel(l.vatCode) : '—' }}</td>
-                      <td class="col-num num hidden sm:table-cell">{{ money(l.vatAmount ?? 0) }}</td>
-                      @if (groups.enabled()) { <td class="hidden md:table-cell cell-muted num" [class.text-danger-ink]="!l.costCenterId && !report()!.costCenterId">{{ costCenterCode(l.costCenterId) }}</td> }
-                      <td class="col-actions">
-                        <button class="btn-icon btn-sm relative" (click)="receiptsFor.set(l)"
+                      <td class="hidden max-w-40 truncate min-[1024px]:table-cell">{{ l.vendorName || '—' }}</td>
+                      <td class="t-muted hidden min-[1024px]:table-cell">{{ l.reference || '—' }}</td>
+                      <td class="t-num whitespace-nowrap">{{ money(l.amount) }}</td>
+                      <td class="t-muted hidden min-[768px]:table-cell">{{ l.vatCode ? groups.vatLabel(l.vatCode) : '—' }}</td>
+                      <td class="t-num hidden whitespace-nowrap min-[640px]:table-cell">{{ money(l.vatAmount ?? 0) }}</td>
+                      @if (groups.enabled()) { <td class="num hidden min-[768px]:table-cell" [class]="!l.costCenterId && !report()!.costCenterId ? 'text-danger' : 't-muted'">{{ costCenterCode(l.costCenterId) }}</td> }
+                      <td>
+                        <button type="button" class="btn btn-white btn-sm gap-1 px-2" (click)="receiptsFor.set(l)"
                                 [attr.title]="'expenseReports.receipts' | translate" [attr.aria-label]="'expenseReports.receipts' | translate">
-                          <mat-icon class="icon-sm">attach_file</mat-icon>
-                          @if (l.attachmentCount) { <span class="count-pill">{{ l.attachmentCount }}</span> }
+                          <app-icon name="attach_file" [size]="16" />
+                          @if (l.attachmentCount) { <span class="num text-[12px] font-semibold">{{ l.attachmentCount }}</span> }
                         </button>
                       </td>
-                      <td class="col-actions whitespace-nowrap">
+                      <td class="whitespace-nowrap text-end">
                         @if (editable()) {
-                          <button class="btn-ghost btn-sm" (click)="openLine(l)">{{ 'expenses.edit' | translate }}</button>
-                          <button class="btn-icon btn-sm btn-danger-hover" [disabled]="busy()" (click)="removeLine(l)"
-                                  [attr.aria-label]="'expenses.delete' | translate"><mat-icon class="icon-sm">delete_outline</mat-icon></button>
+                          <button type="button" class="btn btn-ghost btn-sm" (click)="openLine(l)">{{ 'expenses.edit' | translate }}</button>
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" [disabled]="busy()" (click)="removeLine(l)"
+                                  [attr.aria-label]="'expenses.delete' | translate" [title]="'expenses.delete' | translate"><app-icon name="delete" [size]="16" /></button>
                         }
                       </td>
                     </tr>
                   } @empty {
-                    <tr><td [attr.colspan]="groups.enabled() ? 11 : 10" class="row-empty">
+                    <tr><td [attr.colspan]="groups.enabled() ? 11 : 10">
                       <app-empty-state icon="receipt_long" [title]="'expenseReports.noLines' | translate" [text]="'expenseReports.noLinesText' | translate" />
                     </td></tr>
                   }
                 </tbody>
               </table>
             </div>
-            <div class="flex flex-wrap justify-end gap-6 px-4 py-3 border-t border-line-soft text-sm">
-              <div>{{ 'expenseReports.ht' | translate }} <span class="num font-semibold text-ink ms-1">{{ money(report()!.totals.ht) }}</span></div>
-              <div>{{ 'expenseReports.vat' | translate }} <span class="num font-semibold text-ink ms-1">{{ money(report()!.totals.vat) }}</span></div>
-              <div>{{ 'expenseReports.ttc' | translate }} <span class="num font-semibold text-ink ms-1">{{ money(report()!.totals.ttc) }}</span></div>
+            <div class="mt-2 flex flex-wrap justify-end gap-2 px-2">
+              <div class="tile-white px-4 py-2 text-[13px]"><span class="text-secondary">{{ 'expenseReports.ht' | translate }}</span> <span class="num ms-1 font-semibold">{{ money(report()!.totals.ht) }}</span></div>
+              <div class="tile-white px-4 py-2 text-[13px]"><span class="text-secondary">{{ 'expenseReports.vat' | translate }}</span> <span class="num ms-1 font-semibold">{{ money(report()!.totals.vat) }}</span></div>
+              <div class="tile-white px-4 py-2 text-[13px]"><span class="text-secondary">{{ 'expenseReports.ttc' | translate }}</span> <span class="num ms-1 font-semibold">{{ money(report()!.totals.ttc) }}</span></div>
             </div>
           }
         </section>
 
         @if (report(); as r) {
-          <div class="grid gap-4 lg:grid-cols-2">
-            <section class="card">
-              <div class="card-body">
-                <app-attachments ownerEntityType="EXPENSE_REPORT" [ownerEntityId]="r.id" [canWrite]="canWrite() && r.status !== 'CANCELLED'" />
-              </div>
+          <div class="grid gap-2 min-[1024px]:grid-cols-2">
+            <section class="card px-5 py-4">
+              <app-attachments ownerEntityType="EXPENSE_REPORT" [ownerEntityId]="r.id" [canWrite]="canWrite() && r.status !== 'CANCELLED'" />
             </section>
             @if (r.status === 'POSTED' || r.status === 'REIMBURSED') {
-              <section class="card">
-                <div class="card-header"><h2 class="card-title">{{ 'expenseReports.entries' | translate }}</h2></div>
-                <div class="card-body space-y-2 text-sm">
+              <section class="card px-5 py-4">
+                <h2 class="card-title mb-3">{{ 'expenseReports.entries' | translate }}</h2>
+                <div class="grid gap-2 text-[13px]">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-ink-2">{{ 'ledger.source.EXPENSE_REPORT' | translate }}@if (r.postedAt) { · {{ date(r.postedAt) }} }</span>
+                    <span class="text-secondary">{{ 'ledger.source.EXPENSE_REPORT' | translate }}@if (r.postedAt) { · <span class="num">{{ date(r.postedAt) }}</span> }</span>
                     <app-ledger-entry-link sourceType="EXPENSE_REPORT" [sourceId]="r.id" />
                   </div>
                   @if (r.status === 'REIMBURSED') {
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-ink-2">{{ 'ledger.source.EXPENSE_REPORT_REIMB' | translate }}@if (r.reimbursedAt) { · {{ date(r.reimbursedAt) }} }@if (r.reimbursementMethod) { · {{ ('expenseReports.method.' + r.reimbursementMethod) | translate }} }</span>
+                      <span class="text-secondary">{{ 'ledger.source.EXPENSE_REPORT_REIMB' | translate }}@if (r.reimbursedAt) { · <span class="num">{{ date(r.reimbursedAt) }}</span> }@if (r.reimbursementMethod) { · {{ ('expenseReports.method.' + r.reimbursementMethod) | translate }} }</span>
                       <app-ledger-entry-link sourceType="EXPENSE_REPORT_REIMB" [sourceId]="r.id" />
                     </div>
                   }
@@ -241,41 +241,39 @@ function monthBounds(): { from: string; to: string } {
           </div>
         }
       }
-    </div>
+    </app-page>
 
-    @if (line(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-lg" role="dialog" aria-modal="true">
-          <div class="modal-header">
-            <h3 class="modal-title">{{ (f.id ? 'expenseReports.editLine' : 'expenseReports.addLine') | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="line.set(null)" [attr.aria-label]="'expenses.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
+    <!-- One line (an expense) -->
+    <app-dialog [open]="!!line()" [title]="(line()?.id ? 'expenseReports.editLine' : 'expenseReports.addLine') | translate" [width]="680"
+                [closeLabel]="'expenses.cancel' | translate" (closed)="line.set(null)">
+      @if (line(); as f) {
+        <div class="card max-h-[70dvh] overflow-y-auto p-4">
           <div class="grid grid-cols-2 gap-3">
-            <label class="block"><span class="field-label">{{ 'expenses.date' | translate }} *</span>
-              <input type="date" class="input-field w-full" [(ngModel)]="f.expenseDate" /></label>
-            <label class="block"><span class="field-label">{{ 'expenses.category' | translate }} *</span>
-              <select class="input-field w-full" [(ngModel)]="f.category">
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.date' | translate }} *</span>
+              <input type="date" class="field num" [(ngModel)]="f.expenseDate" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.category' | translate }} *</span>
+              <select class="field" [(ngModel)]="f.category">
                 @for (c of categories(); track c) { <option [value]="c">{{ categoryLabel(c) }}</option> }
               </select></label>
-            <label class="block col-span-2"><span class="field-label">{{ 'expenses.description' | translate }}</span>
-              <input class="input-field w-full" maxlength="255" [(ngModel)]="f.description" /></label>
-            <label class="block"><span class="field-label">{{ 'expenses.vendor' | translate }}</span>
-              <input class="input-field w-full" maxlength="255" [(ngModel)]="f.vendorName" /></label>
-            <label class="block"><span class="field-label">{{ 'expenseReports.reference' | translate }}</span>
-              <input class="input-field w-full" maxlength="100" [(ngModel)]="f.reference" /></label>
-            <label class="block"><span class="field-label">{{ 'expenses.amountTtc' | translate }} *</span>
-              <input type="number" min="0" step="0.01" class="input-field w-full" [ngModel]="f.amount" (ngModelChange)="f.amount = $event; recomputeVat(f)" /></label>
-            <label class="block"><span class="field-label">{{ 'expenses.vatCode' | translate }}</span>
-              <select class="input-field w-full" [ngModel]="f.vatCode" (ngModelChange)="f.vatCode = $event; recomputeVat(f)">
+            <label class="col-span-2 block min-w-0"><span class="field-label">{{ 'expenses.description' | translate }}</span>
+              <input class="field" maxlength="255" [(ngModel)]="f.description" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.vendor' | translate }}</span>
+              <input class="field" maxlength="255" [(ngModel)]="f.vendorName" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenseReports.reference' | translate }}</span>
+              <input class="field" maxlength="100" [(ngModel)]="f.reference" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.amountTtc' | translate }} *</span>
+              <input type="number" min="0" step="0.01" class="field num" [ngModel]="f.amount" (ngModelChange)="f.amount = $event; recomputeVat(f)" /></label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.vatCode' | translate }}</span>
+              <select class="field" [ngModel]="f.vatCode" (ngModelChange)="f.vatCode = $event; recomputeVat(f)">
                 <option [ngValue]="null">{{ 'expenses.vatCodeAuto' | translate }}</option>
                 @for (c of groups.vatCodes(); track c.code) { <option [ngValue]="c.code">{{ groups.vatLabel(c.code) }}</option> }
               </select></label>
-            <label class="block"><span class="field-label">{{ 'expenses.vatIncluded' | translate }}</span>
-              <input type="number" min="0" step="0.01" class="input-field w-full" [(ngModel)]="f.vatAmount" />
-              @if (vatTooHigh(f)) { <span class="text-meta text-danger-ink mt-1 block">{{ 'expenses.vatTooHigh' | translate }}</span> }</label>
+            <label class="block min-w-0"><span class="field-label">{{ 'expenses.vatIncluded' | translate }}</span>
+              <input type="number" min="0" step="0.01" class="field num" [(ngModel)]="f.vatAmount" />
+              @if (vatTooHigh(f)) { <span class="field-error mt-1 block" role="alert">{{ 'expenses.vatTooHigh' | translate }}</span> }</label>
             @if (groups.enabled()) {
-              <label class="block"><span class="field-label">{{ 'ledger.costCenter' | translate }}@if (!reportCostCenter()) { * }</span>
-                <select class="input-field w-full" [(ngModel)]="f.costCenterId" [attr.aria-invalid]="!f.costCenterId && !reportCostCenter()">
+              <label class="block min-w-0"><span class="field-label">{{ 'ledger.costCenter' | translate }}@if (!reportCostCenter()) { * }</span>
+                <select class="field" [(ngModel)]="f.costCenterId" [attr.aria-invalid]="!f.costCenterId && !reportCostCenter()">
                   @if (reportCostCenter(); as rc) {
                     <option [ngValue]="null">{{ 'expenseReports.reportCostCenterNamed' | translate: { code: rc.code } }}</option>
                   } @else {
@@ -283,69 +281,59 @@ function monthBounds(): { from: string; to: string } {
                   }
                   @for (c of groups.costCenters(); track c.id) { <option [ngValue]="c.id">{{ c.code }} · {{ c.name }}</option> }
                 </select>
-                @if (!f.costCenterId && !reportCostCenter()) { <span class="text-meta text-danger-ink mt-1 block">{{ 'expenseReports.lineNeedsCostCenter' | translate }}</span> }</label>
+                @if (!f.costCenterId && !reportCostCenter()) { <span class="field-error mt-1 block">{{ 'expenseReports.lineNeedsCostCenter' | translate }}</span> }</label>
             }
             <div class="col-span-2">
               <app-dimension-fields [(value)]="f.dims" [names]="f.dimNames ?? null" />
             </div>
           </div>
-          @if (!f.id) { <p class="text-xs text-ink-3 mt-3">{{ 'expenseReports.receiptAfterSave' | translate }}</p> }
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="line.set(null)">{{ 'expenses.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !lineValid(f)" (click)="saveLine(f)">{{ 'expenses.save' | translate }}</button>
-          </div>
+          @if (!f.id) { <p class="mt-3 text-[12px] text-secondary">{{ 'expenseReports.receiptAfterSave' | translate }}</p> }
         </div>
-      </div>
-    }
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="line.set(null)">{{ 'expenses.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !lineValid(f)" (click)="saveLine(f)">{{ 'expenses.save' | translate }}</button>
+        </div>
+      }
+    </app-dialog>
 
-    @if (receiptsFor(); as l) {
-      <div class="modal-backdrop">
-        <div class="modal modal-md" role="dialog" aria-modal="true">
-          <div class="modal-header">
-            <h3 class="modal-title">{{ 'expenseReports.receiptsOf' | translate: { what: l.description || categoryLabel(l.category), amount: money(l.amount) } }}</h3>
-            <button class="btn-icon btn-sm" (click)="closeReceipts()" [attr.aria-label]="'expenses.close' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
+    <!-- The receipts of one line -->
+    <app-dialog [open]="!!receiptsFor()" [title]="receiptsTitle()" [width]="560" [closeLabel]="'expenses.close' | translate" (closed)="closeReceipts()">
+      @if (receiptsFor(); as l) {
+        <div class="card p-4">
           <app-attachments ownerEntityType="EXPENSE" [ownerEntityId]="l.id" [canWrite]="editable()" />
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="closeReceipts()">{{ 'expenses.close' | translate }}</button>
-          </div>
         </div>
-      </div>
-    }
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="closeReceipts()">{{ 'expenses.close' | translate }}</button>
+        </div>
+      }
+    </app-dialog>
 
-    @if (reimburseForm(); as f) {
-      <div class="modal-backdrop">
-        <div class="modal modal-md" role="dialog" aria-modal="true">
-          <div class="modal-header">
-            <h3 class="modal-title">{{ 'expenseReports.reimburseTitle' | translate }}</h3>
-            <button class="btn-icon btn-sm" (click)="reimburseForm.set(null)" [attr.aria-label]="'expenses.cancel' | translate"><mat-icon class="icon-sm">close</mat-icon></button>
-          </div>
-          @if (report(); as r) {
-            <p class="text-sm text-ink-2 mb-3">{{ 'expenseReports.reimburseHint' | translate: { amount: money(r.totals.ttc), name: r.employeeName } }}</p>
-          }
-          <div class="grid gap-3">
-            <label class="block"><span class="field-label">{{ 'expenses.date' | translate }} *</span>
-              <input type="date" class="input-field w-full" [(ngModel)]="f.date" /></label>
-            <label class="block"><span class="field-label">{{ 'expenseReports.methodLabel' | translate }}</span>
-              <select class="input-field w-full" [(ngModel)]="f.method">
-                <option value="BANK_TRANSFER">{{ 'expenseReports.method.BANK_TRANSFER' | translate }}</option>
-                <option value="CASH">{{ 'expenseReports.method.CASH' | translate }}</option>
+    <!-- Reimburse the employee -->
+    <app-dialog [open]="!!reimburseForm()" [title]="'expenseReports.reimburseTitle' | translate" [subtitle]="reimburseHint()" [width]="480"
+                [closeLabel]="'expenses.cancel' | translate" (closed)="reimburseForm.set(null)">
+      @if (reimburseForm(); as f) {
+        <div class="card grid gap-3 p-4">
+          <label class="block"><span class="field-label">{{ 'expenses.date' | translate }} *</span>
+            <input type="date" class="field num" [(ngModel)]="f.date" /></label>
+          <label class="block"><span class="field-label">{{ 'expenseReports.methodLabel' | translate }}</span>
+            <select class="field" [(ngModel)]="f.method">
+              <option value="BANK_TRANSFER">{{ 'expenseReports.method.BANK_TRANSFER' | translate }}</option>
+              <option value="CASH">{{ 'expenseReports.method.CASH' | translate }}</option>
+            </select></label>
+          @if (f.method === 'BANK_TRANSFER') {
+            <label class="block"><span class="field-label">{{ 'expenseReports.bankAccount' | translate }} *</span>
+              <select class="field" [(ngModel)]="f.bankAccountId">
+                <option [ngValue]="null">—</option>
+                @for (a of bankAccounts(); track a.id) { <option [ngValue]="a.id">{{ a.name }}</option> }
               </select></label>
-            @if (f.method === 'BANK_TRANSFER') {
-              <label class="block"><span class="field-label">{{ 'expenseReports.bankAccount' | translate }} *</span>
-                <select class="input-field w-full" [(ngModel)]="f.bankAccountId">
-                  <option [ngValue]="null">—</option>
-                  @for (a of bankAccounts(); track a.id) { <option [ngValue]="a.id">{{ a.name }}</option> }
-                </select></label>
-            }
-          </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" (click)="reimburseForm.set(null)">{{ 'expenses.cancel' | translate }}</button>
-            <button class="btn-primary" [disabled]="busy() || !f.date || (f.method === 'BANK_TRANSFER' && !f.bankAccountId)" (click)="reimburse(f)">{{ 'expenseReports.reimburse' | translate }}</button>
-          </div>
+          }
         </div>
-      </div>
-    }
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="reimburseForm.set(null)">{{ 'expenses.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" [disabled]="busy() || !f.date || (f.method === 'BANK_TRANSFER' && !f.bankAccountId)" (click)="reimburse(f)">{{ 'expenseReports.reimburse' | translate }}</button>
+        </div>
+      }
+    </app-dialog>
   `,
 })
 export class ExpenseReportComponent implements OnInit {
@@ -372,7 +360,7 @@ export class ExpenseReportComponent implements OnInit {
   reimburseForm = signal<ReimburseForm | null>(null);
   bankAccounts = signal<BankAccount[]>([]);
   busy = signal(false);
-  categories = signal<string[]>(DEFAULT_CATEGORIES);
+  categories = signal<string[]>(DEFAULT_EXPENSE_CATEGORIES);
 
   users = computed(() => this.state.users().filter(u => u.isActive !== false));
   /** Lines and header can change only on a draft (or a report not saved yet). */
@@ -673,4 +661,64 @@ export class ExpenseReportComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('expenseReports.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The hero figure: the report's total including VAT; a dash while the report is not saved yet. */
+  protected heroFigure = computed(() => { const r = this.report(); return r ? this.money(r.totals.ttc) : '—'; });
+  /** Grey part of the hero figure: whose report it is. */
+  protected heroTrailing = computed(() => { const r = this.report(); return r?.employeeName ? ' · ' + r.employeeName : ''; });
+  protected receiptsTitle = computed(() => {
+    const l = this.receiptsFor();
+    return l ? this.i18n.t('expenseReports.receiptsOf', { what: l.description || this.categoryLabel(l.category), amount: this.money(l.amount) }) : '';
+  });
+  protected reimburseHint = computed(() => {
+    const r = this.report();
+    return r ? this.i18n.t('expenseReports.reimburseHint', { amount: this.money(r.totals.ttc), name: r.employeeName }) : '';
+  });
+
+  // Voice commands of this page (voice/commands/documents.commands.ts) act through these.
+  /** The open report, when it is in a state the spoken action applies to. */
+  private inState(...allowed: ExpenseReport['status'][]): ExpenseReport {
+    const r = this.report();
+    if (!r) throw new VoiceError('nx.tdoc.voice.saveReportFirst');
+    if (!allowed.includes(r.status)) throw new VoiceError('nx.tdoc.voice.notInThisState');
+    return r;
+  }
+  private draft(): void {
+    if (!this.editable()) throw new VoiceError('nx.tdoc.voice.notInThisState');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'expenseReport.employee': name => {
+      this.draft();
+      const said = String(name ?? '');
+      let user: { id: string } | null = null;
+      try { user = voicePick(this.users(), u => u.displayName, said); } catch { /* not a user: a name typed by hand */ }
+      this.pickEmployee(user ? user.id : OTHER_EMPLOYEE);
+      if (!user) this.patchHead({ employeeName: said });
+    },
+    'expenseReport.title': text => { this.draft(); this.patchHead({ title: String(text ?? '') }); },
+    'expenseReport.save': async () => {
+      this.draft();
+      if (!this.headerValid()) throw new VoiceError('nx.tdoc.voice.formIncomplete');
+      await this.saveHeader();
+    },
+    'expenseReport.line.add': amount => {
+      this.inState('DRAFT');
+      this.draft();
+      this.openLine();
+      const n = Number(amount);
+      if (amount !== undefined && Number.isFinite(n) && n > 0) this.line.update(f => (f ? { ...f, amount: n } : f));
+    },
+    'expenseReport.post': () => {
+      const r = this.inState('DRAFT');
+      this.draft();
+      if (!this.headerValid() || !r.lines.length) throw new VoiceError('expenseReports.postNeedsLines');
+      if (this.linesMissingCostCenter()) throw new VoiceError('expenseReports.linesMissingCostCenter');
+      void this.post();
+    },
+    'expenseReport.unpost': () => { this.inState('POSTED'); if (!this.canWrite()) return; void this.unpost(); },
+    'expenseReport.cancel': () => { this.inState('DRAFT'); this.draft(); void this.cancelReport(); },
+    'expenseReport.reimburse': () => { this.inState('POSTED'); if (!this.canWrite()) return; this.openReimburse(); },
+    'expenseReport.pdf': () => this.downloadPdf(this.inState('POSTED', 'REIMBURSED')),
+  }));
 }

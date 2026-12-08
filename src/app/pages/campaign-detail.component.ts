@@ -1,14 +1,18 @@
 import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { CrmStateService, Campaign, ProposalTemplate } from '../services/crm-state.service';
 import { CampaignsService } from '../services/domains';
 import { PartnersService, Partner } from '../services/domains/partners.service';
 import { WhatsAppCampaignsService, CampaignRecipient } from '../services/domains/whatsapp-campaigns.service';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
+import { TranslationService } from '../services/translation.service';
 import { ConfirmService } from '../shared/ui/confirm.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 /**
  * One preset combination of partner type + backend stage(s), for the "group" filter. `type`
@@ -46,325 +50,270 @@ const AUDIENCE_GROUPS: AudienceGroup[] = [
  * individually, by partner type, or by a stage-based smart group ("Valid leads", "Lost
  * prospects"…). Works the same for Email, SMS and WhatsApp; only WhatsApp has a live send path
  * today, so Launch and delivery tracking only appear there — Email/SMS still build an audience
- * now, ready for when sending is wired up.
+ * now, ready for when sending is wired up. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-campaign-detail',
-  imports: [CommonModule, FormsModule, MatIconModule, RouterLink, CreatedByBadgeComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, IconComponent],
   template: `
-    <div class="page max-w-5xl mx-auto">
-      <a routerLink="/marketing" class="page-back">
-        <mat-icon class="icon-sm">arrow_back</mat-icon>
-        Back to Marketing
-      </a>
+    @if (campaign(); as c) {
+      <app-page [label]="c.title" [figure]="'' + wa.recipients().length" [trailing]="' ' + ('nx.mk.d.heroTrail' | translate)"
+        [action]="canLaunch(c) ? ((launching() ? 'nx.mk.d.launching' : 'nx.mk.d.launch') | translate) : ''" [actionDisabled]="pendingCount() === 0 || launching()" (act)="launch(c)">
+        <a routerLink="/marketing" class="btn btn-white btn-sm mb-2 self-start"><app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" /> {{ 'nx.mk.d.back' | translate }}</a>
 
-      @if (campaign(); as c) {
         <!-- Header -->
-        <div class="card p-5 space-y-4">
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0 flex-1 space-y-2">
-              <div class="flex flex-wrap items-center gap-2">
-                <span [class]="channelColor(c.type)" class="badge">
-                  <mat-icon class="icon-sm">{{ channelIcon(c.type) }}</mat-icon>{{ c.type }}
-                </span>
-                <span class="text-meta text-ink-3 font-mono">#{{ c.id.slice(0, 8) }}</span>
-              </div>
+        <section class="card px-5 py-4">
+          <div class="flex flex-wrap items-start gap-3">
+            <span class="grid size-[52px] flex-none place-items-center rounded-[14px] bg-black text-white"><app-icon [name]="channelIcon(c.type)" [size]="24" /></span>
+            <div class="min-w-0 flex-1">
+              <p class="flex flex-wrap items-center gap-2">
+                <span class="chip" [class]="channelTone(c.type)"><app-icon [name]="channelIcon(c.type)" [size]="13" /> {{ channelText(c.type) }}</span>
+                <span class="num text-[12px] text-faint">#{{ c.id.slice(0, 8) }}</span>
+              </p>
               @if (editingTitle()) {
-                <input [(ngModel)]="draftTitle" (keydown.enter)="saveTitle()" (keydown.escape)="editingTitle.set(false)"
-                       class="input-field w-full text-xl" />
-                <div class="flex gap-2">
-                  <button (click)="saveTitle()" class="btn-primary btn-sm">Save</button>
-                  <button (click)="editingTitle.set(false)" class="btn-secondary btn-sm">Cancel</button>
+                <input class="field mt-2 text-[17px]" name="title" [(ngModel)]="draftTitle" (keydown.enter)="saveTitle()" (keydown.escape)="editingTitle.set(false)" [attr.aria-label]="'nx.mk.d.rename' | translate" />
+                <div class="mt-2 flex gap-1">
+                  <button type="button" class="btn btn-black btn-sm" (click)="saveTitle()">{{ 'nx.common.save' | translate }}</button>
+                  <button type="button" class="btn btn-white btn-sm" (click)="editingTitle.set(false)">{{ 'nx.common.cancel' | translate }}</button>
                 </div>
               } @else {
-                <h1 class="t-title leading-tight flex items-start gap-2">
-                  <span>{{ c.title }}</span>
+                <div class="mt-1.5 flex items-start gap-2">
+                  <h2 class="card-title min-w-0 break-words">{{ c.title }}</h2>
                   @if (canWrite()) {
-                    <button (click)="startEditTitle(c)" title="Rename campaign" class="opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink-2 transition-opacity mt-1">
-                      <mat-icon class="icon-md">edit</mat-icon>
-                    </button>
+                    <button type="button" class="btn btn-white btn-icon btn-sm w-8 flex-none" (click)="startEditTitle(c)" [attr.aria-label]="'nx.mk.d.rename' | translate" [title]="'nx.mk.d.rename' | translate"><app-icon name="edit" [size]="16" /></button>
                   }
-                </h1>
+                </div>
               }
-              <app-created-by-badge [createdBy]="c.createdBy" [createdAt]="c.createdAt" [size]="20" />
+              @if (c.createdBy && c.createdAt) { <p class="card-desc mt-1">{{ created(c) }}</p> }
             </div>
             @if (canDelete()) {
-              <button (click)="deleteCampaign(c)" class="btn-icon btn-sm btn-danger-hover" title="Delete campaign">
-                <mat-icon class="icon-sm">delete</mat-icon>
-              </button>
+              <button type="button" class="btn btn-white text-danger" (click)="deleteCampaign(c)"><app-icon name="delete" [size]="18" /> {{ 'nx.mk.d.delete' | translate }}</button>
             }
           </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-line-soft">
-            <div>
-              <label for="cd_status" class="field-label mb-1.5">Status</label>
-              <select id="cd_status" [ngModel]="c.status" (ngModelChange)="patch({ status: $event })" [disabled]="!canWrite()" class="input-field w-full">
-                <option value="Draft">Draft</option>
-                <option value="Scheduled">Scheduled</option>
-                <option value="Sending">Sending</option>
-                <option value="Active">Active</option>
-                <option value="Completed">Completed</option>
-              </select>
-            </div>
-            <div class="col-span-2 md:col-span-2">
-              <label for="cd_audience" class="field-label mb-1.5">Target audience label</label>
-              <input id="cd_audience" [ngModel]="c.targetAudience || ''" (ngModelChange)="draftAudience = $event" (blur)="saveAudience(c)" [disabled]="!canWrite()"
-                     placeholder="e.g. All active customers" class="input-field w-full" />
-            </div>
-            <div>
-              <span class="eyebrow block mb-1">Messages sent</span>
-              <div class="p-2 text-sm text-ink-2 font-semibold">{{ c.sentCount || 0 }}</div>
+          <div class="mt-4 grid grid-cols-2 gap-3 min-[768px]:grid-cols-4">
+            <label for="cd_status"><span class="field-label">{{ 'nx.col.status' | translate }}</span>
+              <select class="field" id="cd_status" name="status" [ngModel]="c.status" (ngModelChange)="patch({ status: $event })" [disabled]="!canWrite()">
+                @for (s of statuses; track s) { <option [value]="s">{{ 'nx.e.cstatus.' + s | translate }}</option> }
+              </select></label>
+            <label class="col-span-2" for="cd_audience"><span class="field-label">{{ 'nx.mk.d.audienceLabel' | translate }}</span>
+              <input class="field" id="cd_audience" name="audience" [ngModel]="c.targetAudience || ''" (ngModelChange)="draftAudience = $event" (blur)="saveAudience(c)" [disabled]="!canWrite()"
+                [placeholder]="'nx.mk.d.audiencePh' | translate" /></label>
+            <div class="tile-white col-span-2 flex flex-col justify-center px-4 py-2 min-[768px]:col-span-1">
+              <span class="num text-[20px] font-medium">{{ c.sentCount || 0 }}</span>
+              <span class="text-[12px] text-secondary">{{ 'nx.mk.kpi.sent' | translate }}</span>
             </div>
           </div>
 
           @if (isWhatsApp(c) && c.templateName) {
-            <div class="grid grid-cols-2 md:grid-cols-3 gap-4 pt-4 border-t border-line-soft text-sm">
-              <div>
-                <div class="eyebrow mb-1">Template</div>
-                <div class="font-mono text-ink">{{ c.templateName }} <span class="text-ink-3">({{ c.templateLang || 'fr' }})</span></div>
-              </div>
+            <dl class="tile-white mt-3 grid grid-cols-2 gap-x-6 gap-y-2 px-4 py-3 min-[768px]:grid-cols-3">
+              <div><dt class="text-[11px] text-secondary">{{ 'nx.mk.d.template' | translate }}</dt>
+                <dd class="text-[13px]"><span class="num" dir="ltr">{{ c.templateName }}</span> <span class="text-secondary">({{ c.templateLang || 'fr' }})</span></dd></div>
               @if (c.followupEnabled) {
-                <div>
-                  <div class="eyebrow mb-1">Relance</div>
-                  <div class="text-ink">After {{ c.followupDelayDays || 3 }} day(s)</div>
-                </div>
+                <div><dt class="text-[11px] text-secondary">{{ 'nx.mk.col.followup' | translate }}</dt>
+                  <dd class="text-[13px]">{{ 'nx.mk.d.followupAfter' | translate: { n: c.followupDelayDays || 3 } }}</dd></div>
               }
               @if (c.bodyPreview) {
-                <div class="col-span-2">
-                  <div class="eyebrow mb-1">Preview</div>
-                  <div class="text-ink-2 truncate">{{ c.bodyPreview }}</div>
-                </div>
+                <div class="col-span-2 min-w-0 min-[768px]:col-span-1"><dt class="text-[11px] text-secondary">{{ 'nx.mk.d.preview' | translate }}</dt>
+                  <dd class="truncate text-[13px] text-secondary">{{ c.bodyPreview }}</dd></div>
               }
-            </div>
+            </dl>
           }
 
           @if (!isWhatsApp(c)) {
-            <div class="flex items-start gap-2.5 p-3 rounded-xl bg-warning-soft border border-warning-line">
-              <mat-icon class="text-warning-ink shrink-0 icon-md">info</mat-icon>
-              <p class="text-xs text-warning-ink">{{ c.type }} sending isn't wired up yet — build the audience below so it's ready to go once it is.</p>
-            </div>
-          } @else if (c.status === 'Draft' && canWrite()) {
-            <div class="flex items-center justify-between gap-3 pt-4 border-t border-line-soft">
-              <span class="text-xs text-ink-3">{{ pendingCount() }} recipient(s) ready to send</span>
-              <button (click)="launch(c)" [disabled]="pendingCount() === 0 || launching()"
-                      class="btn-primary">
-                <mat-icon class="icon-md">send</mat-icon>{{ launching() ? 'Launching…' : 'Launch campaign' }}
-              </button>
-            </div>
+            <p class="tile-white mt-3 flex items-start gap-2 px-4 py-3 text-[12px] text-secondary">
+              <app-icon name="info" [size]="18" class="flex-none text-conf-mid" />
+              <span>{{ 'nx.mk.d.notWired' | translate: { channel: channelText(c.type) } }}</span>
+            </p>
+          } @else if (canLaunch(c)) {
+            <p class="mt-3 text-[12px] text-secondary">{{ 'nx.mk.d.ready' | translate: { n: pendingCount() } }}</p>
           }
-        </div>
+        </section>
 
         <!-- Message template -->
         @if (canWrite()) {
-          <div class="card p-5 space-y-4">
-            <div class="flex items-center justify-between">
-              <h2 class="card-title flex items-center gap-2">
-                <mat-icon class="text-ink-2 icon-md">description</mat-icon>Message template
-              </h2>
+          <section class="card mt-2 px-5 py-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="card-title flex items-center gap-2"><app-icon name="description" [size]="18" /> {{ 'nx.mk.d.messageTemplate' | translate }}</h2>
               @if (!newTemplateOpen()) {
-                <button (click)="openNewTemplate()" class="text-xs font-semibold text-ink-2 hover:text-ink flex items-center gap-1 transition-colors">
-                  <mat-icon class="icon-sm">add</mat-icon>New template
-                </button>
+                <button type="button" class="btn btn-white btn-sm" (click)="openNewTemplate()"><app-icon name="add" [size]="16" /> {{ 'nx.mk.d.newTemplate' | translate }}</button>
               }
             </div>
 
             @if (isWhatsApp(c)) {
-              <p class="text-xs text-ink-3 -mt-2">Reference copy for your team — the actual WhatsApp send uses the approved Meta template above (<span class="font-mono">{{ c.templateName || 'none set' }}</span>).</p>
+              <p class="card-desc mt-1">{{ 'nx.mk.d.referenceCopy' | translate: { name: c.templateName || ('nx.mk.d.noneSet' | translate) } }}</p>
             }
 
-            <div>
-              <label for="cd_template" class="field-label mb-1.5">Template</label>
-              <select id="cd_template" [ngModel]="c.templateId || ''" (ngModelChange)="onTemplateChange(c, $event)" class="input-field w-full">
-                <option value="">-- No template --</option>
+            <label class="mt-3 block" for="cd_template"><span class="field-label">{{ 'nx.mk.d.template' | translate }}</span>
+              <select class="field" id="cd_template" name="template" [ngModel]="c.templateId || ''" (ngModelChange)="onTemplateChange(c, $event)">
+                <option value="">{{ 'nx.mk.d.noTemplate' | translate }}</option>
                 @for (t of templatesForChannel(c); track t.id) { <option [value]="t.id">{{ t.name }}</option> }
-              </select>
-            </div>
+              </select></label>
 
             @if (selectedTemplate(c); as t) {
-              <div class="rounded-xl border border-line bg-subtle p-4 space-y-2">
+              <div class="tile-white mt-3 grid gap-2 px-4 py-3 text-[13px]">
                 @if (c.type === 'Email' && t.subject) {
-                  <div class="text-sm"><span class="font-semibold text-ink-3">Subject:</span> <span class="text-ink">{{ t.subject }}</span></div>
+                  <p><span class="font-semibold text-secondary">{{ 'nx.mk.d.subject' | translate }}:</span> {{ t.subject }}</p>
                 }
-                <div class="text-sm text-ink-2 whitespace-pre-wrap">{{ t.body }}</div>
+                <p class="whitespace-pre-wrap text-secondary">{{ t.body }}</p>
               </div>
             } @else if (templatesForChannel(c).length === 0 && !newTemplateOpen()) {
-              <p class="text-xs text-ink-3">No {{ c.type }} templates yet — create one above.</p>
+              <p class="mt-2 text-[12px] text-secondary">{{ 'nx.mk.d.noTemplates' | translate: { channel: channelText(c.type) } }}</p>
             }
 
             @if (newTemplateOpen()) {
-              <div class="rounded-xl border border-line p-4 space-y-3">
-                <div>
-                  <label for="cd_new_tpl_name" class="field-label mb-1.5">Template name</label>
-                  <input id="cd_new_tpl_name" [(ngModel)]="newTemplateName" type="text" placeholder="e.g. Relance rentrée" class="input-field w-full" />
-                </div>
+              <form class="tile-white mt-3 grid gap-3 px-4 py-3" (ngSubmit)="saveNewTemplate(c)">
+                <label for="cd_new_tpl_name"><span class="field-label">{{ 'nx.mk.d.templateName' | translate }} *</span>
+                  <input class="field bg-surface" id="cd_new_tpl_name" name="tplName" type="text" [(ngModel)]="newTemplateName" required [placeholder]="'nx.mk.d.templateNamePh' | translate" /></label>
                 @if (c.type === 'Email') {
-                  <div>
-                    <label for="cd_new_tpl_subject" class="field-label mb-1.5">Subject</label>
-                    <input id="cd_new_tpl_subject" [(ngModel)]="newTemplateSubject" type="text" placeholder="e.g. Votre offre Bento CRM Pro" class="input-field w-full" />
-                  </div>
+                  <label for="cd_new_tpl_subject"><span class="field-label">{{ 'nx.mk.d.subject' | translate }}</span>
+                    <input class="field bg-surface" id="cd_new_tpl_subject" name="tplSubject" type="text" [(ngModel)]="newTemplateSubject" [placeholder]="'nx.mk.d.subjectPh' | translate" /></label>
                 }
-                <div>
-                  <label for="cd_new_tpl_body" class="field-label mb-1.5">
-                    Message
-                    <span class="normal-case font-normal text-ink-3">— {{ '{{name}}' }} and {{ '{{company}}' }} are filled in per contact</span>
-                  </label>
-                  <textarea id="cd_new_tpl_body" [(ngModel)]="newTemplateBody" rows="4" placeholder="Bonjour {{ '{{name}}' }}, …"
-                            class="input-field w-full"></textarea>
-                </div>
+                <label for="cd_new_tpl_body"><span class="field-label">{{ 'nx.mk.message' | translate }} * <span class="font-normal">{{ 'nx.mk.d.bodyHint' | translate: { name: nameToken, company: companyToken } }}</span></span>
+                  <textarea class="field h-auto bg-surface py-2.5" id="cd_new_tpl_body" name="tplBody" rows="4" [(ngModel)]="newTemplateBody" required [placeholder]="'nx.mk.d.bodyPh' | translate: { name: nameToken }"></textarea></label>
                 <div class="flex justify-end gap-2">
-                  <button (click)="newTemplateOpen.set(false)" class="btn-secondary btn-sm">Cancel</button>
-                  <button (click)="saveNewTemplate(c)" [disabled]="!newTemplateName.trim() || !newTemplateBody.trim()"
-                          class="btn-primary btn-sm">
-                    Save & use
-                  </button>
+                  <button type="button" class="btn btn-surface btn-sm" (click)="newTemplateOpen.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+                  <button type="submit" class="btn btn-black btn-sm" [disabled]="!newTemplateName.trim() || !newTemplateBody.trim()">{{ 'nx.mk.d.saveUse' | translate }}</button>
                 </div>
-              </div>
+              </form>
             }
-          </div>
+          </section>
         }
 
         <!-- Stats -->
         @if (isWhatsApp(c) && wa.stats(); as s) {
-          <div class="grid grid-cols-3 sm:grid-cols-7 gap-px bg-muted border border-line-soft rounded-2xl overflow-hidden">
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-ink">{{ s.total }}</div><div class="text-meta font-semibold text-ink-3">Total</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-ink-3">{{ s.pending }}</div><div class="text-meta font-semibold text-ink-3">Pending</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-info-ink">{{ s.sent + s.delivered + s.read }}</div><div class="text-meta font-semibold text-ink-3">Sent</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-success-ink">{{ s.replied }}</div><div class="text-meta font-semibold text-ink-3">Replied</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-danger-ink">{{ s.failed }}</div><div class="text-meta font-semibold text-ink-3">Failed</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-warning-ink">{{ s.skipped }}</div><div class="text-meta font-semibold text-ink-3">Skipped</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-ink">{{ s.replyRate }}%</div><div class="text-meta font-semibold text-ink-3">Reply rate</div></div>
-          </div>
+          <section class="card mt-2 grid grid-cols-3 gap-2 p-3 min-[768px]:grid-cols-7" [attr.aria-label]="'nx.mk.d.stats' | translate">
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium">{{ s.total }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.total' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-secondary">{{ s.pending }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.pending' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium">{{ s.sent + s.delivered + s.read }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.sent' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-conf-high">{{ s.replied }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.replied' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-danger">{{ s.failed }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.failed' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-conf-mid">{{ s.skipped }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.skipped' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium">{{ s.replyRate }} %</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.replyRate' | translate }}</p></div>
+          </section>
           @if (s.followupsPending > 0) {
-            <div class="card flex items-center justify-between px-4 py-2">
-              <span class="text-xs text-ink-3">{{ s.followupsPending }} relance(s) due</span>
-              <button (click)="cancelFollowups(c)" class="btn-secondary btn-sm">
-                Cancel all pending relances
-              </button>
+            <div class="card mt-2 flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+              <span class="text-[12px] text-secondary">{{ 'nx.mk.d.followupsDue' | translate: { n: s.followupsPending } }}</span>
+              <button type="button" class="btn btn-white btn-sm" (click)="cancelFollowups(c)">{{ 'nx.mk.cancelFollowups' | translate }}</button>
             </div>
           }
         } @else {
-          <div class="grid grid-cols-3 gap-px bg-muted border border-line-soft rounded-2xl overflow-hidden">
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-ink">{{ wa.recipients().length }}</div><div class="text-meta font-semibold text-ink-3">Total</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-ink-3">{{ pendingCount() }}</div><div class="text-meta font-semibold text-ink-3">Ready</div></div>
-            <div class="bg-surface p-3 text-center"><div class="text-lg font-semibold text-warning-ink">{{ skippedCount() }}</div><div class="text-meta font-semibold text-ink-3">Skipped</div></div>
-          </div>
+          <section class="card mt-2 grid grid-cols-3 gap-2 p-3" [attr.aria-label]="'nx.mk.d.stats' | translate">
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium">{{ wa.recipients().length }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.total' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-secondary">{{ pendingCount() }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.ready' | translate }}</p></div>
+            <div class="tile-white px-3 py-3"><p class="num text-[20px] font-medium text-conf-mid">{{ skippedCount() }}</p><p class="text-[11px] text-secondary">{{ 'nx.mk.stat.skipped' | translate }}</p></div>
+          </section>
         }
 
         <!-- Audience builder -->
         @if (canWrite()) {
-          <div class="card p-5 space-y-4">
-            <h2 class="card-title flex items-center gap-2">
-              <mat-icon class="text-ink-2 icon-md">group_add</mat-icon>Add recipients
-            </h2>
+          <section class="card mt-2 px-5 py-4">
+            <h2 class="card-title flex items-center gap-2"><app-icon name="group_add" [size]="18" /> {{ 'nx.mk.d.addRecipients' | translate }}</h2>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="relative flex-1 min-w-[200px]">
-                <mat-icon class="absolute left-3 top-1/2 -translate-y-1/2 text-ink-4 pointer-events-none icon-md">search</mat-icon>
-                <input [ngModel]="search()" (ngModelChange)="search.set($event)" type="text" placeholder="Search contacts by name, email or phone..."
-                       class="input-field w-full pl-9! pr-3" />
-              </div>
-              <select [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)" class="input-field cursor-pointer">
-                <option [ngValue]="null">All types</option>
-                @for (t of partnerTypes; track t.value) { <option [ngValue]="t.value">{{ t.label }}</option> }
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <label class="relative block min-w-[200px] flex-1">
+                <app-icon name="search" [size]="18" class="absolute start-3 top-3 text-faint" />
+                <input class="field ps-10" type="search" name="q" [ngModel]="search()" (ngModelChange)="search.set($event)" [placeholder]="'nx.mk.d.searchPh' | translate" [attr.aria-label]="'nx.mk.d.searchPh' | translate" />
+              </label>
+              <select class="field w-auto" name="type" [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)" [attr.aria-label]="'nx.mk.d.allTypes' | translate">
+                <option [ngValue]="null">{{ 'nx.mk.d.allTypes' | translate }}</option>
+                @for (t of partnerTypes; track t.value) { <option [ngValue]="t.value">{{ 'nx.e.type.' + t.value + '.many' | translate }}</option> }
               </select>
-              <select [ngModel]="groupFilter()" (ngModelChange)="groupFilter.set($event)" class="input-field cursor-pointer max-w-[180px]">
-                <option [ngValue]="null">All groups</option>
-                @for (g of audienceGroups; track g.key) { <option [ngValue]="g.key">{{ g.label }}</option> }
+              <select class="field w-auto max-w-[200px]" name="group" [ngModel]="groupFilter()" (ngModelChange)="groupFilter.set($event)" [attr.aria-label]="'nx.mk.d.allGroups' | translate">
+                <option [ngValue]="null">{{ 'nx.mk.d.allGroups' | translate }}</option>
+                @for (g of audienceGroups; track g.key) { <option [ngValue]="g.key">{{ groupKey(g.key) | translate }}</option> }
               </select>
               @if (typeFilter() || groupFilter() || search()) {
-                <button (click)="clearFilters()" class="text-xs text-ink-3 hover:text-ink px-2 py-2 transition-colors">Clear</button>
+                <button type="button" class="btn btn-white btn-sm" (click)="clearFilters()">{{ 'whatsapp.clear' | translate }}</button>
               }
             </div>
 
-            <div class="flex items-center justify-between px-1">
-              <label class="flex items-center gap-2 text-xs font-medium text-ink-2 cursor-pointer select-none">
-                <input type="checkbox" [checked]="allFilteredSelected()" [disabled]="filteredPartners().length === 0"
-                       (change)="toggleSelectAllFiltered()" class="cursor-pointer" />
-                Select all {{ filteredPartners().length }} filtered
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
+              <label class="flex cursor-pointer select-none items-center gap-2 text-[12px] font-medium text-secondary">
+                <input type="checkbox" [checked]="allFilteredSelected()" [disabled]="filteredPartners().length === 0" (change)="toggleSelectAllFiltered()" />
+                {{ 'nx.mk.d.selectAllFiltered' | translate: { n: filteredPartners().length } }}
               </label>
-              <span class="text-xs text-ink-3">{{ selectedIds().size }} selected</span>
+              <span class="num text-[12px] text-secondary">{{ 'nx.mk.nSelected' | translate: { n: selectedIds().size } }}</span>
             </div>
 
-            <div class="border border-line rounded-xl max-h-72 overflow-y-auto divide-y divide-line-soft">
+            <div class="tile-white mt-2 max-h-72 overflow-y-auto p-1">
               @for (p of filteredPartners(); track p.id) {
-                <button (click)="toggleSelect(p.id)" type="button"
-                        class="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-subtle transition-colors"
-                        [class.bg-subtle]="selectedIds().has(p.id)">
-                  <div class="check-box" [class.is-checked]="selectedIds().has(p.id)">
-                    @if (selectedIds().has(p.id)) { <mat-icon class="icon-xs">check</mat-icon> }
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="text-sm font-medium text-ink truncate">{{ p.name }}</div>
-                    <div class="text-xs text-ink-3 truncate">{{ contactHint(c, p) }}<span class="text-ink-3"> · </span>{{ p.type }}</div>
-                  </div>
-                  @if (isEnrolled(p.id)) {
-                    <span class="badge badge-neutral shrink-0">Added</span>
-                  }
+                <button type="button" class="flex w-full items-center gap-3 rounded-[10px] border-0 px-3 py-2 text-start" [class]="selectedIds().has(p.id) ? 'bg-surface' : 'bg-transparent'"
+                  [attr.aria-pressed]="selectedIds().has(p.id)" (click)="toggleSelect(p.id)">
+                  <span class="grid size-[18px] flex-none place-items-center rounded-[5px] border" [class]="selectedIds().has(p.id) ? 'border-black bg-black text-white' : 'border-bar bg-white'">
+                    @if (selectedIds().has(p.id)) { <app-icon name="check" [size]="14" /> }
+                  </span>
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate text-[13px] font-medium">{{ p.name }}</span>
+                    <span class="block truncate text-[12px] text-secondary">{{ hint(c, p) }} · {{ typeText(p.type) }}</span>
+                  </span>
+                  @if (isEnrolled(p.id)) { <span class="chip chip-neutral flex-none">{{ 'nx.mk.d.added' | translate }}</span> }
                 </button>
               } @empty {
-                <div class="px-3 py-6 text-center text-sm text-ink-3">No contacts match these filters.</div>
+                <p class="px-3 py-6 text-center text-[13px] text-secondary">{{ 'nx.mk.d.noMatch' | translate }}</p>
               }
             </div>
-            <button (click)="addSelected(c)" [disabled]="selectedIds().size === 0"
-                    class="btn-primary">
-              Add {{ selectedIds().size || '' }} selected
+            <button type="button" class="btn btn-black mt-3" [disabled]="selectedIds().size === 0" (click)="addSelected(c)">
+              {{ (selectedIds().size ? 'nx.mk.d.addN' : 'nx.mk.d.addNone') | translate: { n: selectedIds().size } }}
             </button>
-          </div>
+          </section>
         }
 
         <!-- Recipients -->
-        <div class="card overflow-hidden">
-          <div class="p-4 border-b border-line-soft flex items-center justify-between">
-            <h2 class="card-title">Recipients <span class="text-ink-3 font-normal">({{ wa.recipients().length }})</span></h2>
+        <section class="card mt-2 px-3 pb-3 pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-2 pb-2">
+            <h2 class="card-title">{{ 'nx.mk.recipients' | translate }} <span class="num font-normal text-secondary">({{ wa.recipients().length }})</span></h2>
             @if (isWhatsApp(c) && (c.status === 'Sending' || c.status === 'Active')) {
-              <span class="text-xs text-ink-3">Auto-refreshing every 5s</span>
+              <span class="text-[12px] text-secondary">{{ 'nx.mk.autoRefresh' | translate }}</span>
             }
           </div>
-          <div class="overflow-x-auto">
-            <table class="data-table">
+          <div class="hscroll">
+            <table class="ptable">
               <thead>
                 <tr>
-                  <th>Contact</th>
-                  <th>Status</th>
-                  @if (canWrite()) { <th></th> }
+                  <th scope="col">{{ 'nx.mk.col.contact' | translate }}</th>
+                  <th scope="col">{{ 'nx.col.status' | translate }}</th>
+                  @if (canWrite()) { <th scope="col" class="t-num"><span class="sr-only">{{ 'nx.mk.col.actions' | translate }}</span></th> }
                 </tr>
               </thead>
               <tbody>
                 @for (r of wa.recipients(); track r.id) {
                   <tr>
                     <td>
-                      <div class="text-sm font-medium text-ink">{{ r.partnerName }}</div>
-                      <div class="text-xs text-ink-3 font-mono">{{ r.email || r.phone || '—' }}</div>
+                      <div class="font-medium">{{ r.partnerName }}</div>
+                      <div class="num text-[12px] text-secondary" dir="ltr">{{ r.email || r.phone || '—' }}</div>
                     </td>
                     <td>
-                      <span [class]="statusClass(r.status)" class="badge">{{ statusLabel(r.status) }}</span>
-                      @if (r.errorTitle) { <div class="text-meta text-danger-ink mt-1 max-w-xs">{{ r.errorTitle }}</div> }
+                      <span class="chip" [class]="statusTone(r.status)">{{ statusKey(r.status) | translate }}</span>
+                      @if (r.errorTitle) { <div class="mt-1 max-w-[320px] text-[11px] text-danger">{{ r.errorTitle }}</div> }
                     </td>
                     @if (canWrite()) {
-                      <td class="text-right">
-                        <button (click)="removeRecipient(c, r)" title="Remove" class="btn-icon btn-sm btn-danger-hover">
-                          <mat-icon class="icon-sm">close</mat-icon>
-                        </button>
+                      <td class="t-num">
+                        <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" (click)="removeRecipient(c, r)" [attr.aria-label]="'nx.mk.d.remove' | translate" [title]="'nx.mk.d.remove' | translate"><app-icon name="close" [size]="16" /></button>
                       </td>
                     }
                   </tr>
                 } @empty {
-                  <tr><td [attr.colspan]="canWrite() ? 3 : 2" class="text-center text-ink-3">No recipients yet — add some above.</td></tr>
+                  <tr><td [attr.colspan]="canWrite() ? 3 : 2" class="t-muted text-center">{{ 'nx.mk.d.noRecipients' | translate }}</td></tr>
                 }
               </tbody>
             </table>
           </div>
-        </div>
-      } @else if (loading()) {
-        <div class="card p-12 text-center text-sm text-ink-3">Loading campaign…</div>
-      } @else {
-        <div class="card p-12 text-center space-y-3">
-          <mat-icon class="text-ink-4 block mx-auto icon-xl">campaign</mat-icon>
-          <p class="text-sm text-ink-3">This campaign doesn't exist or you don't have access to it.</p>
-          <a routerLink="/marketing" class="inline-block bg-muted text-ink border border-line px-4 py-2 rounded-xl text-xs font-semibold">Return to Marketing</a>
-        </div>
-      }
-    </div>
+        </section>
+      </app-page>
+    } @else if (loading()) {
+      <app-page [label]="'nx.pill.campaigns' | translate" figure="—" [loading]="true">
+        <section class="card grid place-items-center px-6 py-16 text-center text-[13px] text-secondary" aria-busy="true">{{ 'nx.mk.d.loading' | translate }}</section>
+      </app-page>
+    } @else {
+      <app-page [label]="'nx.pill.campaigns' | translate" figure="—">
+        <section class="card grid place-items-center gap-2 px-6 py-16 text-center">
+          <app-icon name="campaign" [size]="32" class="text-secondary" />
+          <p class="text-[14px] font-medium">{{ 'nx.mk.d.notFound' | translate }}</p>
+          <a routerLink="/marketing" class="btn btn-white btn-sm">{{ 'nx.mk.d.return' | translate }}</a>
+        </section>
+      </app-page>
+    }
   `
 })
 export class CampaignDetailComponent {
@@ -516,7 +465,7 @@ export class CampaignDetailComponent {
 
   async deleteCampaign(c: Campaign): Promise<void> {
     if (!this.canDelete()) return;
-    if (await this.confirmDialog.ask({ title: 'Delete campaign?', message: `"${c.title}" and its delivery history will be permanently deleted.`, confirmLabel: 'Delete campaign', danger: true })) {
+    if (await this.confirmDialog.ask({ title: this.t('nx.mk.d.deleteTitle'), message: this.t('nx.mk.d.deleteText', { title: c.title }), confirmLabel: this.t('nx.mk.d.delete'), danger: true })) {
       this.campaignsService.deleteCampaign(c.id);
       this.router.navigate(['/marketing']);
     }
@@ -624,11 +573,6 @@ export class CampaignDetailComponent {
 
   isWhatsApp(c: Campaign): boolean { return c.type === 'WhatsApp'; }
 
-  contactHint(c: Campaign, p: Partner): string {
-    if (c.type === 'Email') return p.email || 'No email';
-    return p.phone || 'No phone';
-  }
-
   channelIcon(type: string): string {
     switch (type) {
       case 'WhatsApp': return 'chat';
@@ -637,28 +581,84 @@ export class CampaignDetailComponent {
     }
   }
 
-  channelColor(type: string): string {
-    switch (type) {
-      case 'WhatsApp': return 'badge-success';
-      case 'SMS': return 'badge-violet';
-      default: return 'badge-info';
-    }
-  }
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private i18n = inject(TranslationService);
+  private t(key: string, params?: Record<string, string | number>): string { this.i18n.currentLang(); return this.i18n.t(key, params); }
 
-  statusLabel(status: string): string {
-    return status === 'OPTED_OUT' ? 'Opted out' : status.charAt(0) + status.slice(1).toLowerCase();
-  }
+  readonly statuses: Campaign['status'][] = ['Draft', 'Scheduled', 'Sending', 'Active', 'Completed'];
+  /** Literal placeholders a message template may contain, shown in the hint and the example. */
+  readonly nameToken = '{{name}}';
+  readonly companyToken = '{{company}}';
 
-  statusClass(status: string): string {
+  /** Launch is offered for a WhatsApp draft to a user who may edit campaigns, as in bento-crm. */
+  canLaunch(c: Campaign): boolean { return this.isWhatsApp(c) && c.status === 'Draft' && this.canWrite(); }
+
+  channelText(type: string): string { return ['Email', 'WhatsApp', 'SMS'].includes(type) ? this.t('nx.e.channel.' + type) : type; }
+  channelTone(type: string): string { return type === 'WhatsApp' ? 'chip-pos' : type === 'SMS' ? 'chip-axis' : 'chip-white'; }
+  typeText(type: string): string { return ['Lead', 'Prospect', 'Customer', 'Vendor'].includes(type) ? this.t('nx.e.type.' + type) : type; }
+  /** Translation key of a smart group: 'valid-leads' → nx.e.agroup.validleads */
+  groupKey(key: string): string { return 'nx.e.agroup.' + key.replace(/[^A-Za-z0-9]/g, ''); }
+  /** Translation key of a recipient status: OPTED_OUT → nx.e.rstatus.OPTEDOUT */
+  statusKey(status: string): string { return 'nx.e.rstatus.' + String(status).replace(/[^A-Za-z0-9]/g, ''); }
+
+  statusTone(status: string): string {
     switch (status) {
-      case 'REPLIED': return 'badge-success';
-      case 'READ': return 'badge-info';
-      case 'DELIVERED': return 'badge-info';
-      case 'SENT': return 'bg-muted text-ink-2';
-      case 'FAILED': return 'badge-danger';
-      case 'OPTED_OUT': return 'badge-warning';
-      case 'SKIPPED': return 'badge-warning';
-      default: return 'bg-muted text-ink-2';
+      case 'REPLIED': return 'chip-pos';
+      case 'READ': case 'DELIVERED': return 'chip-axis';
+      case 'FAILED': return 'chip-neg';
+      case 'OPTED_OUT': case 'SKIPPED': return 'chip-white text-conf-mid';
+      default: return 'chip-white';
     }
   }
+
+  /** The contact detail this campaign's channel would use: email for Email, phone otherwise. */
+  hint(c: Campaign, p: Partner): string {
+    return c.type === 'Email' ? p.email || this.t('nx.mk.noEmail') : p.phone || this.t('nx.mk.noPhone');
+  }
+
+  /** "Created by, on": what the old created-by badge showed. */
+  created(c: { createdBy?: string; createdAt?: string }): string {
+    const who = this.state.users().find(u => u.id === c.createdBy)?.displayName || c.createdBy || '';
+    const when = c.createdAt ? new Date(c.createdAt).toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    return [who, when].filter(Boolean).join(' · ');
+  }
+
+  // Voice commands of this page (voice/commands/marketing.commands.ts) act through these.
+  private current(): Campaign {
+    const c = this.campaign();
+    if (!c) throw new VoiceError('nx.voice.notFound', { name: this.t('nx.mk.campaign') });
+    return c;
+  }
+  private byName<T>(list: T[], nameOf: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(nameOf(x)) === wanted) ?? list.find(x => normalize(nameOf(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private voiceActions = this.destroyRef.onDestroy(inject(VoiceRegistry).provide({
+    'campaign.rename': title => { const c = this.current(); this.startEditTitle(c); this.draftTitle = String(title); this.saveTitle(); },
+    'campaign.status': status => { this.current(); this.patch({ status: String(status) as Campaign['status'] }); },
+    'campaign.audience': text => { const c = this.current(); this.draftAudience = String(text); this.saveAudience(c); },
+    'campaign.launch': () => {
+      const c = this.current();
+      if (!this.canLaunch(c) || this.pendingCount() === 0) throw new VoiceError('nx.mk.voice.cannotLaunch');
+      this.launch(c);
+    },
+    'campaign.delete': () => this.deleteCampaign(this.current()),
+    'campaign.followups.cancel': () => this.cancelFollowups(this.current()),
+    'campaign.template': name => { const c = this.current(); this.onTemplateChange(c, this.byName(this.templatesForChannel(c), t => t.name, name).id); },
+    'campaign.template.new': () => { this.current(); this.openNewTemplate(); },
+    'campaign.search': query => this.search.set(String(query)),
+    'campaign.filter.type': type => this.typeFilter.set(String(type) as 'Lead' | 'Prospect' | 'Customer' | 'Vendor'),
+    'campaign.filter.group': key => this.groupFilter.set(String(key)),
+    'campaign.filter.clear': () => this.clearFilters(),
+    'campaign.selectAll': () => { if (!this.allFilteredSelected()) this.toggleSelectAllFiltered(); },
+    'campaign.addSelected': () => this.addSelected(this.current()),
+    'campaign.recipient.add': name => {
+      const c = this.current();
+      this.selectedIds.set(new Set([this.byName(this.partnersService.allPartners(), p => p.name, name).id]));
+      this.addSelected(c);
+    },
+    'campaign.recipient.remove': name => { const c = this.current(); this.removeRecipient(c, this.byName(this.wa.recipients(), r => r.partnerName, name)); },
+  }));
 }

@@ -1,3 +1,4 @@
+import { isDevMode } from '@angular/core';
 import {Routes} from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
@@ -35,6 +36,8 @@ export const routes: Routes = [
   { path: 'inbox-documents', canActivate: [authGuard, authorityGuard('INVOICES_READ', 'PAYMENTS_READ')], loadComponent: () => import('./pages/inbound-documents.component').then(m => m.InboundDocumentsComponent) },
   { path: 'm/:key', canActivate: [authGuard], loadComponent: () => import('./pages/module-hub.component').then(m => m.ModuleHubComponent) },
   { path: 'bank', canActivate: [authGuard, authorityGuard('PAYMENTS_READ')], loadComponent: () => import('./pages/bank.component').then(m => m.BankComponent) },
+  { path: 'payroll', canActivate: [authGuard, authorityGuard('LEDGER_READ')], loadComponent: () => import('./pages/payroll.component').then(m => m.PayrollComponent) },
+  { path: 'cash-plan', canActivate: [authGuard, authorityGuard('PAYMENTS_READ')], loadComponent: () => import('./pages/cash-plan.component').then(m => m.CashPlanComponent) },
   { path: 'ledger', canActivate: [authGuard, authorityGuard('LEDGER_READ')], loadComponent: () => import('./pages/ledger.component').then(m => m.LedgerComponent) },
   // General ledger phase 4: customer and supplier balances (Accounts Receivable / Payable) and a partner's statement.
   { path: 'receivables/balances', canActivate: [authGuard, authorityGuard('LEDGER_READ')], data: { type: 'CUSTOMER' }, loadComponent: () => import('./pages/partner-balances/partner-balances.component').then(m => m.PartnerBalancesComponent) },
@@ -65,7 +68,7 @@ export const routes: Routes = [
       // Same component as the top-level 'groups' route below, intentionally:
       // this one renders inside the settings shell's sidebar layout, the
       // other is the standalone main-nav entry point.
-      { path: 'groups', data: { embedded: true }, loadComponent: () => import('./pages/groups.component').then(m => m.GroupsComponent) },
+      { path: 'groups', loadComponent: () => import('./pages/groups.component').then(m => m.GroupsComponent) },
       { path: 'whatsapp', canActivate: [authorityGuard('WHATSAPP_ADMIN')], loadComponent: () => import('./pages/settings-whatsapp.component').then(m => m.SettingsWhatsAppComponent) },
       { path: 'billing', loadComponent: () => import('./pages/settings-billing.component').then(m => m.SettingsBillingComponent) },
       { path: 'payments', loadComponent: () => import('./pages/settings-payments.component').then(m => m.SettingsPaymentsComponent) },
@@ -79,6 +82,7 @@ export const routes: Routes = [
   },
   { path: 'groups', canActivate: [authGuard], loadComponent: () => import('./pages/groups.component').then(m => m.GroupsComponent) },
   { path: 'profile', canActivate: [authGuard], loadComponent: () => import('./pages/user-profile.component').then(m => m.UserProfileComponent) },
-  { path: 'settings/users/:userId', canActivate: [authGuard], loadComponent: () => import('./pages/user-profile.component').then(m => m.UserProfileComponent) }
+  { path: 'settings/users/:userId', canActivate: [authGuard], loadComponent: () => import('./pages/user-profile.component').then(m => m.UserProfileComponent) },
+  // Phase 1 review page (PLAN.md section 6): development builds only.
+  ...(isDevMode() ? [{ path: 'gallery', canActivate: [authGuard], loadComponent: () => import('./pages/gallery/gallery.component').then(m => m.GalleryComponent) }] : []),
 ];
-

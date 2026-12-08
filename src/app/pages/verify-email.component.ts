@@ -1,62 +1,54 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
-import { BrandMarkComponent } from '../shared/ui/brand-mark.component';
 import { AuthApiService } from '../core/services/auth-api.service';
+import { TranslationService } from '../services/translation.service';
 import { TranslatePipe } from '../pipes/translate.pipe';
+import { AuthFrameComponent } from '../kit/auth-frame.component';
+import { IconComponent } from '../kit/icon.component';
 
 /**
  * Opened from the "Confirm your email address" link. Public: the person has no session until
- * their address is confirmed, so the token in the link is the only credential.
+ * their address is confirmed, so the token in the link is the only credential. Logic and calls
+ * are bento-crm's (af1c5ff); only the template is new.
  */
 @Component({
   selector: 'app-verify-email',
-  standalone: true,
-  imports: [BrandMarkComponent, MatIconModule, TranslatePipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [TranslatePipe, AuthFrameComponent, IconComponent],
   template: `
-    <div class="min-h-screen flex items-center justify-center bg-canvas p-6">
-      <div class="card w-full max-w-[440px] px-8 pt-10 pb-8 text-center">
-        <div class="flex items-center justify-center gap-2.5 mb-8">
-          <app-brand-mark [size]="28" />
-          <span class="font-semibold text-xl tracking-tight text-ink">Bento</span>
-        </div>
-
+    <app-auth-frame label="Bento" [title]="title()">
+      <div class="card p-6">
         @switch (state()) {
           @case ('checking') {
-            <div class="py-6 space-y-3" role="status">
-              <div class="w-8 h-8 mx-auto border-2 border-line border-t-accent rounded-full animate-spin"></div>
-              <p class="text-body text-ink-3">{{ 'verify.checking' | translate }}</p>
-            </div>
+            <p class="flex items-center gap-3 py-8 text-[13px] text-secondary" role="status"><app-icon name="progress_activity" class="animate-spin" /> {{ 'verify.checking' | translate }}</p>
           }
           @case ('done') {
-            <div class="space-y-4" role="status">
-              <div class="w-12 h-12 mx-auto bg-accent-soft text-accent-ink rounded-full flex items-center justify-center">
-                <mat-icon class="icon-lg">verified</mat-icon>
-              </div>
-              <p class="text-sm font-semibold text-ink">{{ 'verify.done' | translate }}</p>
-              <a href="/" class="btn-primary w-full">{{ 'verify.signIn' | translate }}</a>
+            <div class="grid gap-4" role="status">
+              <span class="grid size-11 place-items-center rounded-[12px] bg-primary"><app-icon name="verified" /></span>
+              <p class="text-[13px] font-semibold">{{ 'verify.done' | translate }}</p>
+              <a href="/" class="btn btn-black h-11">{{ 'verify.signIn' | translate }}</a>
             </div>
           }
           @default {
-            <div class="space-y-4" role="alert">
-              <div class="w-12 h-12 mx-auto bg-muted text-ink-3 rounded-full flex items-center justify-center">
-                <mat-icon class="icon-lg">link_off</mat-icon>
-              </div>
-              <p class="text-sm font-semibold text-ink">{{ 'verify.failed' | translate }}</p>
-              <p class="text-xs text-ink-2 leading-relaxed">{{ 'verify.failedHelp' | translate }}</p>
-              <a href="/" class="btn-primary w-full">{{ 'verify.signIn' | translate }}</a>
+            <div class="grid gap-4" role="alert">
+              <span class="grid size-11 place-items-center rounded-[12px] bg-white"><app-icon name="link_off" /></span>
+              <p class="text-[13px] font-semibold">{{ 'verify.failed' | translate }}</p>
+              <p class="text-[12px] leading-relaxed text-secondary">{{ 'verify.failedHelp' | translate }}</p>
+              <a href="/" class="btn btn-white h-11">{{ 'verify.signIn' | translate }}</a>
             </div>
           }
         }
       </div>
-    </div>
-  `
+    </app-auth-frame>
+  `,
 })
 export class VerifyEmailComponent {
   private route = inject(ActivatedRoute);
   private authApi = inject(AuthApiService);
+  private i18n = inject(TranslationService);
 
   state = signal<'checking' | 'done' | 'failed'>('checking');
+  protected title = computed(() => { this.i18n.currentLang(); return this.i18n.t('nx.id.verifyTitle'); });
 
   constructor() {
     const token = this.route.snapshot.queryParamMap.get('token') ?? '';

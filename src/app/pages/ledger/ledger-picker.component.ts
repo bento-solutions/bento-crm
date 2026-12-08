@@ -16,39 +16,38 @@ let nextId = 0;
 /**
  * A searchable picker for long lists (accounts by code or name, partners by name). The list opens
  * in a fixed-position panel so it is not clipped by a modal or a scrolling table.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ledger-picker',
+  host: { class: 'block min-w-0' },
   template: `
-    <input #box class="input-field w-full" type="text" autocomplete="off" role="combobox"
+    <input #box class="field" type="text" autocomplete="off" role="combobox"
            [attr.aria-controls]="listId" [attr.aria-expanded]="open()" [attr.aria-label]="ariaLabel() || placeholder()"
            [placeholder]="placeholder()" [disabled]="disabled()"
            [value]="open() ? query() : selectedText()"
            (focus)="show()" (click)="show()" (input)="onInput($event)" (blur)="hide()" (keydown)="onKey($event)" />
     @if (open()) {
-      <div class="menu ledger-picker-panel" role="listbox" [id]="listId" [style.top.px]="pos().top" [style.left.px]="pos().left" [style.width.px]="pos().width">
+      <!-- The panel is placed from the input's viewport rectangle, so its position is physical on purpose. -->
+      <div class="popover fixed z-[75] max-h-[280px] overflow-y-auto p-1" role="listbox" [id]="listId" [style.top.px]="pos().top" [style.left.px]="pos().left" [style.width.px]="pos().width">
         @if (allowClear() && value()) {
-          <button type="button" class="menu-item" (mousedown)="$event.preventDefault(); pick(null)">
-            <span class="text-ink-3">{{ clearLabel() }}</span>
+          <button type="button" class="flex w-full items-center gap-2 rounded-[8px] border-0 bg-transparent px-2.5 py-2 text-start text-[13px] hover:bg-surface" (mousedown)="$event.preventDefault(); pick(null)">
+            <span class="text-secondary">{{ clearLabel() }}</span>
           </button>
         }
         @for (o of shown(); track o.id; let i = $index) {
-          <button type="button" class="menu-item" role="option" [attr.aria-selected]="o.id === value()"
-                  [class.bg-subtle]="i === active()" (mousedown)="$event.preventDefault(); pick(o.id)">
-            @if (o.code) { <span class="num text-ink shrink-0">{{ o.code }}</span> }
+          <button type="button" class="flex w-full items-center gap-2 rounded-[8px] border-0 px-2.5 py-2 text-start text-[13px] hover:bg-surface" role="option" [attr.aria-selected]="o.id === value()"
+                  [class]="i === active() ? 'bg-surface' : 'bg-transparent'" (mousedown)="$event.preventDefault(); pick(o.id)">
+            @if (o.code) { <span class="num shrink-0 font-medium">{{ o.code }}</span> }
             <span class="truncate">{{ o.label }}</span>
-            @if (o.hint) { <span class="text-meta text-ink-3 ms-auto shrink-0">{{ o.hint }}</span> }
+            @if (o.hint) { <span class="ms-auto shrink-0 text-[11px] text-secondary">{{ o.hint }}</span> }
           </button>
         } @empty {
-          <div class="px-2 py-2 text-xs text-ink-3">{{ emptyLabel() }}</div>
+          <div class="px-2.5 py-2 text-[12px] text-secondary">{{ emptyLabel() }}</div>
         }
       </div>
     }
   `,
-  styles: [`
-    :host { display: block; min-width: 0; }
-    .ledger-picker-panel { position: fixed; z-index: calc(var(--z-modal) + 5); max-height: 280px; overflow-y: auto; }
-  `],
 })
 export class LedgerPickerComponent implements OnDestroy {
   items = input<PickerOption[]>([]);

@@ -1,78 +1,79 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { errorDetail } from '../../pages/bank/bank-labels';
 import { formatMoney, shortDate } from '../../shared/bank.util';
+import { HeroComponent } from '../../kit/hero.component';
+import { IconComponent } from '../../kit/icon.component';
 import { PortalApi, PortalHome } from '../portal-api.service';
 import { PortalSessionStore } from '../portal-session';
+import { PortalNoticeComponent, heroParts } from '../portal-ui';
 
-/** Portal home: what the firm is waiting for from the client, and what the client owes or has coming. */
+/** Portal home: what the firm is waiting for from the client, and what the client owes or has coming. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-portal-home',
-  imports: [MatIconModule, RouterLink, TranslatePipe],
+  imports: [RouterLink, TranslatePipe, HeroComponent, IconComponent, PortalNoticeComponent],
   template: `
-    <div class="space-y-5">
-      <div>
-        <h1 class="t-title">{{ 'portal.home.hello' | translate: { name: me()?.displayName || me()?.email || '' } }}</h1>
-        <p class="text-sm text-ink-3">{{ 'portal.home.subtitle' | translate: { firm: me()?.firmName || '' } }}</p>
-      </div>
+    <div class="grid gap-5">
+      <app-hero [label]="'portal.home.subtitle' | translate: { firm: me()?.firmName || '' }" [figure]="hello().figure" [trailing]="hello().trailing" [compact]="true" />
 
-      @if (error()) { <div class="alert alert-danger text-sm">{{ error() }}</div> }
+      @if (error()) { <app-portal-notice tone="danger">{{ error() }}</app-portal-notice> }
 
       @if (home(); as h) {
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <a routerLink="/portal/checklists" class="card card-interactive p-4 flex items-start gap-3">
-            <span class="icon-chip shrink-0"><mat-icon>checklist</mat-icon></span>
+        <div class="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
+          <a routerLink="/portal/checklists" class="card flex items-start gap-3 px-5 py-4 text-black no-underline">
+            <span class="grid size-9 flex-none place-items-center rounded-[10px] bg-white"><app-icon name="checklist" [size]="18" /></span>
             <span class="min-w-0 flex-1">
-              <span class="block text-sm text-ink-2">{{ 'portal.home.documents' | translate }}</span>
-              <span class="block text-2xl text-ink num" [class.text-warning-ink]="h.documentsMissing > 0">{{ h.documentsMissing }}</span>
-              <span class="block text-xs text-ink-3">{{ (h.documentsMissing > 0 ? 'portal.home.documentsMissing' : 'portal.home.documentsNone') | translate }}</span>
+              <span class="block text-[13px] text-secondary">{{ 'portal.home.documents' | translate }}</span>
+              <span class="num block text-kpi font-medium" [class.text-conf-mid]="h.documentsMissing > 0">{{ h.documentsMissing }}</span>
+              <span class="block text-[12px] text-secondary">{{ (h.documentsMissing > 0 ? 'portal.home.documentsMissing' : 'portal.home.documentsNone') | translate }}</span>
             </span>
-            <mat-icon class="text-ink-4 rtl:rotate-180">chevron_right</mat-icon>
+            <app-icon name="chevron_right" [size]="18" class="text-faint rtl:-scale-x-100" />
           </a>
 
-          <a routerLink="/portal/invoices" class="card card-interactive p-4 flex items-start gap-3">
-            <span class="icon-chip shrink-0"><mat-icon>receipt_long</mat-icon></span>
+          <a routerLink="/portal/invoices" class="card flex items-start gap-3 px-5 py-4 text-black no-underline">
+            <span class="grid size-9 flex-none place-items-center rounded-[10px] bg-white"><app-icon name="receipt_long" [size]="18" /></span>
             <span class="min-w-0 flex-1">
-              <span class="block text-sm text-ink-2">{{ 'portal.home.amountDue' | translate }}</span>
-              <span class="block text-2xl text-ink num">{{ money(h.amountDue) }}</span>
-              <span class="block text-xs text-ink-3">
+              <span class="block text-[13px] text-secondary">{{ 'portal.home.amountDue' | translate }}</span>
+              <span class="num block text-kpi font-medium">{{ money(h.amountDue) }}</span>
+              <span class="block text-[12px] text-secondary">
                 {{ 'portal.home.openInvoices' | translate: { n: h.openInvoices } }}
-                @if (h.overdueInvoices > 0) { · <span class="text-danger-ink">{{ 'portal.home.overdueInvoices' | translate: { n: h.overdueInvoices } }}</span> }
+                @if (h.overdueInvoices > 0) { · <span class="text-danger">{{ 'portal.home.overdueInvoices' | translate: { n: h.overdueInvoices } }}</span> }
               </span>
             </span>
-            <mat-icon class="text-ink-4 rtl:rotate-180">chevron_right</mat-icon>
+            <app-icon name="chevron_right" [size]="18" class="text-faint rtl:-scale-x-100" />
           </a>
 
-          <a routerLink="/portal/tax" class="card card-interactive p-4 flex items-start gap-3">
-            <span class="icon-chip shrink-0"><mat-icon>event_note</mat-icon></span>
+          <a routerLink="/portal/tax" class="card flex items-start gap-3 px-5 py-4 text-black no-underline">
+            <span class="grid size-9 flex-none place-items-center rounded-[10px] bg-white"><app-icon name="event_note" [size]="18" /></span>
             <span class="min-w-0 flex-1">
-              <span class="block text-sm text-ink-2">{{ 'portal.home.nextTax' | translate }}</span>
+              <span class="block text-[13px] text-secondary">{{ 'portal.home.nextTax' | translate }}</span>
               @if (h.nextTaxDeadline) {
-                <span class="block text-2xl text-ink num">{{ date(h.nextTaxDeadline) }}</span>
-                <span class="block text-xs text-ink-3 truncate">{{ ('tax.kind.' + h.nextTaxDeadlineKind) | translate }}</span>
+                <span class="num block text-kpi font-medium">{{ date(h.nextTaxDeadline) }}</span>
+                <span class="block truncate text-[12px] text-secondary">{{ ('tax.kind.' + h.nextTaxDeadlineKind) | translate }}</span>
               } @else {
-                <span class="block text-2xl text-ink">—</span>
-                <span class="block text-xs text-ink-3">{{ 'portal.home.noTax' | translate }}</span>
+                <span class="block text-kpi font-medium">—</span>
+                <span class="block text-[12px] text-secondary">{{ 'portal.home.noTax' | translate }}</span>
               }
             </span>
-            <mat-icon class="text-ink-4 rtl:rotate-180">chevron_right</mat-icon>
+            <app-icon name="chevron_right" [size]="18" class="text-faint rtl:-scale-x-100" />
           </a>
 
-          <a routerLink="/portal/missions" class="card card-interactive p-4 flex items-start gap-3">
-            <span class="icon-chip shrink-0"><mat-icon>work</mat-icon></span>
+          <a routerLink="/portal/missions" class="card flex items-start gap-3 px-5 py-4 text-black no-underline">
+            <span class="grid size-9 flex-none place-items-center rounded-[10px] bg-white"><app-icon name="work" [size]="18" /></span>
             <span class="min-w-0 flex-1">
-              <span class="block text-sm text-ink-2">{{ 'portal.home.missions' | translate }}</span>
-              <span class="block text-2xl text-ink num">{{ h.missionsInProgress }}</span>
-              <span class="block text-xs text-ink-3">{{ 'portal.home.missionsHint' | translate }}</span>
+              <span class="block text-[13px] text-secondary">{{ 'portal.home.missions' | translate }}</span>
+              <span class="num block text-kpi font-medium">{{ h.missionsInProgress }}</span>
+              <span class="block text-[12px] text-secondary">{{ 'portal.home.missionsHint' | translate }}</span>
             </span>
-            <mat-icon class="text-ink-4 rtl:rotate-180">chevron_right</mat-icon>
+            <app-icon name="chevron_right" [size]="18" class="text-faint rtl:-scale-x-100" />
           </a>
         </div>
       } @else if (!error()) {
-        <div class="card p-10 flex justify-center"><div class="w-8 h-8 border-2 border-line border-t-accent rounded-full animate-spin"></div></div>
+        <div class="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2" role="status" [attr.aria-label]="'nx.common.loading' | translate">
+          @for (i of placeholders; track i) { <div class="skeleton h-[104px] rounded-card"></div> }
+        </div>
       }
     </div>
   `,
@@ -98,4 +99,13 @@ export class PortalHomeComponent implements OnInit {
 
   money(v: number | null | undefined): string { return formatMoney(v); }
   date(iso: string | null | undefined): string { return shortDate(iso); }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly placeholders = [0, 1, 2, 3];
+
+  /** The greeting as the header's figure; recomputed when the language or the client's name changes. */
+  protected hello = computed(() => {
+    this.i18n.currentLang();
+    return heroParts(this.i18n.t('portal.home.hello', { name: this.me()?.displayName || this.me()?.email || '' }));
+  });
 }

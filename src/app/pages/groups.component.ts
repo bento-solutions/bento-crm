@@ -1,449 +1,275 @@
-import { Component, computed, inject, signal, ViewChild, ElementRef, AfterViewChecked, OnDestroy } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, computed, inject, signal, ViewChild, ElementRef, AfterViewChecked, OnDestroy } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { CrmStateService, CrmGroup, GroupMessage, GroupMeeting, CrmUser } from '../services/crm-state.service';
 import { ApiService } from '../services/api.service';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
-import { AvatarStackComponent } from '../shared/avatar-stack.component';
-import { MatIconModule } from '@angular/material/icon';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { AvatarStackComponent } from '../kit/avatar-stack.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+/** A chat message as the API and the live stream send it (the old page read it untyped). */
+interface RawGroupMessage { id: string | number; groupId: string | number; authorUserId?: string | number; senderUserId?: string | number; content: string; createdAt?: string; sentAt?: string | Date; readByUserIds?: (string | number)[] }
+
+/** Collaboration groups: group list, live chat and meetings. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-groups',
-  standalone: true,
-  imports: [CommonModule, FormsModule, UserAvatarComponent, AvatarStackComponent, MatIconModule, PageHeaderComponent, EmptyStateComponent],
-  styles: [`
-    .chat-bubble-other {
-      background-color: var(--color-surface-hover);
-      border: 1px solid var(--color-border);
-      color: var(--color-text-primary);
-    }
-    .chat-bubble-me {
-      background-color: var(--color-primary);
-      color: var(--color-on-primary);
-    }
-  `],
+  imports: [FormsModule, TranslatePipe, PageComponent, SegmentedComponent, DialogComponent, AvatarComponent, AvatarStackComponent, IconComponent],
   template: `
-    <!-- The create and edit forms share one list of chosen members: only one is open at a time. -->
-    <ng-template #memberPicker>
-      <div class="field">
-        <span class="field-label">Members</span>
-        <div class="relative">
-          <input
-            #searchBox
-            type="text"
-            placeholder="Search active users…"
-            aria-label="Search active users"
-            (input)="searchUsers(searchBox.value)"
-            (focus)="searchUsers(searchBox.value)"
-            (blur)="clearSearchDelay()"
-            class="input-field"
-          />
-          @if (userSearchMatches().length > 0) {
-            <div class="card absolute left-0 right-0 mt-1 z-20 overflow-hidden max-h-36 overflow-y-auto">
-              @for (match of userSearchMatches(); track match.id) {
-                <button
-                  (click)="addMember(match.id); searchBox.value = ''"
-                  class="menu-item"
-                >
-                  <app-user-avatar [userId]="match.id" [size]="20"></app-user-avatar>
-                  <span>{{ match.displayName }}</span>
-                </button>
-              }
-            </div>
-          }
-        </div>
-        @if (memberIds().length > 0) {
-          <div class="flex flex-wrap gap-1.5">
-            @for (id of memberIds(); track id) {
-              <span class="chip">
-                {{ getSenderName(id) }}
-                <button type="button" (click)="removeMember(id)" class="inline-flex items-center text-ink-3 hover:text-ink" [attr.aria-label]="'Remove ' + getSenderName(id)">
-                  <mat-icon class="icon-xs">close</mat-icon>
-                </button>
-              </span>
-            }
-          </div>
-        }
-      </div>
-    </ng-template>
+    <app-page [label]="'nx.grp.title' | translate" [figure]="'' + state.groups().length" [trailing]="heroTrailing()"
+      [action]="canCreateGroup() ? ('nx.grp.create' | translate) : ''" (act)="toggleCreateGroupForm()">
 
-    <div class="page">
-    <app-page-header [size]="embedded ? 'section' : 'page'" title="Groups" subtitle="Team chat, meetings and shared files">
-      @if (canCreateGroup()) {
-        <button actions (click)="toggleCreateGroupForm()" class="btn-primary">
-          <mat-icon>add</mat-icon>
-          New group
-        </button>
-      }
-    </app-page-header>
+      <div class="grid gap-2 min-[1024px]:h-[calc(100dvh-20rem)] min-[1024px]:min-h-[520px] min-[1024px]:grid-cols-[300px_minmax(0,1fr)]">
 
-    <div class="flex card overflow-hidden h-[calc(100dvh-14rem)] min-h-[480px]">
-
-      <!-- LEFT PANEL: Group list. On phones the list and the open group take turns on screen. -->
-      <aside
-        class="w-full lg:w-72 lg:border-e border-line flex-col shrink-0 min-h-0 lg:flex"
-        [class.flex]="!phoneShowsGroup()"
-        [class.hidden]="phoneShowsGroup()"
-      >
-        <div class="card-header">
-          <h2 class="card-title">Collaboration groups</h2>
-          <span class="count-pill">{{ state.groups().length }}</span>
-        </div>
-
-        <div class="flex-1 min-h-0 overflow-y-auto">
-          <!-- Inline Create Group Form -->
-          @if (showCreateForm()) {
-          <div class="p-4 space-y-3 border-b border-line">
-            <h3 class="card-title">New group</h3>
-
-            <input
-              [(ngModel)]="newGroupName"
-              placeholder="Group name (e.g. Finance sync)"
-              aria-label="Group name"
-              class="input-field"
-            />
-
-            <textarea
-              [(ngModel)]="newGroupDesc"
-              placeholder="Description (optional)"
-              aria-label="Description"
-              rows="2"
-              class="input-field"
-            ></textarea>
-
-            <ng-container [ngTemplateOutlet]="memberPicker" />
-
-            <div class="flex justify-end gap-2">
-              <button (click)="closeCreateGroupForm()" class="btn-secondary btn-sm">Cancel</button>
-              <button
-                (click)="saveGroup()"
-                [disabled]="savingGroup() || !newGroupName.trim() || memberIds().length === 0"
-                class="btn-primary btn-sm"
-              >
-                Create
-              </button>
-            </div>
-          </div>
-          }
-
-          <!-- Groups scroll list -->
-          @for (grp of state.groups(); track grp.id) {
-            @let lastMsg = getGroupLastMessage(grp.id);
-            <button
-              type="button"
-              (click)="openGroup(grp.id)"
-              [class.bg-accent-soft]="selectedGroupId() === grp.id"
-              [attr.aria-current]="selectedGroupId() === grp.id ? 'true' : null"
-              class="w-full text-start px-4 py-3 border-b border-line-soft cursor-pointer hover:bg-muted transition-colors flex items-start justify-between gap-2"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="row-title truncate">{{ grp.name }}</span>
-                <span class="row-hint truncate">{{ lastMsg ? lastMsg.content : 'No messages yet' }}</span>
-                @if (lastMsg) {
-                  <span class="block text-meta text-ink-3 font-mono mt-0.5">{{ getRelativeTime(lastMsg.sentAt) }}</span>
-                }
-              </span>
-
-              <!-- Unread badge -->
-              @let unreadCount = getUnreadCount(grp.id);
-              @if (unreadCount > 0) {
-                <span class="badge badge-accent num">{{ unreadCount }}</span>
-              }
-            </button>
-          } @empty {
-            <app-empty-state icon="forum" title="No groups yet" [text]="canCreateGroup() ? 'Create one to start a shared chat.' : 'You have not been added to a group.'" />
-          }
-        </div>
-      </aside>
-
-      <!-- RIGHT PANEL: Group workspace -->
-      <section
-        class="flex-1 flex-col min-h-0 min-w-0 bg-subtle lg:flex"
-        [class.flex]="phoneShowsGroup()"
-        [class.hidden]="!phoneShowsGroup()"
-      >
-        @if (selectedGroup(); as grp) {
-          <!-- Header -->
-          <div class="px-4 py-3 bg-surface border-b border-line flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <button type="button" class="btn-icon btn-sm lg:hidden shrink-0" (click)="closeGroupOnPhone()" aria-label="Back to groups">
-                <mat-icon class="icon-sm rtl:rotate-180">arrow_back</mat-icon>
-              </button>
-              <div class="min-w-0">
-                <h2 class="card-title truncate">{{ grp.name }}</h2>
-                <p class="row-hint num">{{ grp.memberUserIds.length }} member{{ grp.memberUserIds.length === 1 ? '' : 's' }}</p>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-1 ms-auto">
-              @if (canWriteGroup()) {
-                <button (click)="toggleEditGroupForm(grp)" class="btn-icon btn-sm" title="Edit group" aria-label="Edit group">
-                  <mat-icon class="icon-sm">edit</mat-icon>
-                </button>
-              }
-              @if (canDeleteGroup()) {
-                <button (click)="openDeleteGroupModal(grp)" class="btn-icon btn-sm btn-danger-hover" title="Delete group" aria-label="Delete group">
-                  <mat-icon class="icon-sm">delete</mat-icon>
-                </button>
-              }
-              <div class="segmented ms-1" role="group" aria-label="Group sections">
-                <button (click)="activeTab.set('chat')" [class.is-active]="activeTab() === 'chat'" class="segmented__item">Chat</button>
-                <button (click)="activeTab.set('meetings')" [class.is-active]="activeTab() === 'meetings'" class="segmented__item">Meetings</button>
-              </div>
-            </div>
+        <!-- Group list -->
+        <aside class="card flex max-h-[420px] min-h-0 flex-col overflow-hidden min-[1024px]:max-h-none">
+          <div class="px-5 pb-3 pt-5">
+            <h2 class="card-title">{{ 'nx.grp.listTitle' | translate }}</h2>
+            <p class="card-desc mt-1">{{ 'nx.grp.subtitle' | translate }}</p>
           </div>
 
-          <!-- Inline Edit Group Form -->
-          @if (showEditGroupForm()) {
-          <div class="p-4 space-y-3 bg-surface border-b border-line">
-            <h3 class="card-title">Edit group</h3>
-            <input [(ngModel)]="editGroupName" placeholder="Group name" aria-label="Group name" class="input-field" />
-            <textarea [(ngModel)]="editGroupDesc" placeholder="Description (optional)" aria-label="Description" rows="2" class="input-field"></textarea>
-            <ng-container [ngTemplateOutlet]="memberPicker" />
-            <div class="flex justify-end gap-2">
-              <button (click)="closeEditGroupForm()" class="btn-secondary btn-sm">Cancel</button>
-              <button (click)="saveGroupEdit(grp)" [disabled]="!editGroupName.trim() || memberIds().length === 0" class="btn-primary btn-sm">Save</button>
-            </div>
-          </div>
-          }
-
-          <!-- TAB CONTENT: Chat -->
-          @if (activeTab() === 'chat') {
-            <div class="flex-1 flex flex-col min-h-0">
-              <!-- Scrollable thread -->
-              <div
-                #messageThread
-                id="message-thread"
-                class="flex-1 overflow-y-auto p-4 space-y-4"
-              >
-                @for (msg of getGroupMessages(grp.id); track msg.id) {
-                  @let isMe = msg.senderUserId === state.currentUserId();
-                  <div
-                    class="flex flex-col max-w-[85%] md:max-w-[70%]"
-                    [class.ml-auto]="isMe"
-                    [class.items-end]="isMe"
-                    [class.items-start]="!isMe"
-                  >
-                    <!-- Username / Avatar -->
-                    <div class="flex items-center gap-1.5 mb-1 text-xs text-ink-3">
-                      @if (!isMe) {
-                        <app-user-avatar [userId]="msg.senderUserId" [size]="20"></app-user-avatar>
-                        <span>{{ getSenderName(msg.senderUserId) }}</span>
-                      } @else {
-                        <span>You</span>
-                      }
-                    </div>
-
-                    <!-- Message Bubble -->
-                    <div
-                      [class]="isMe ? 'chat-bubble-me' : 'chat-bubble-other'"
-                      class="px-3 py-2 rounded-xl text-sm break-words whitespace-pre-wrap"
-                    >
-                      {{ msg.content }}
-                    </div>
-
-                    <!-- Timestamp -->
-                    <span class="text-meta text-ink-3 font-mono mt-1">
-                      {{ msg.sentAt | date: 'HH:mm' }}
-                    </span>
-                  </div>
-                }
-              </div>
-
-              <!-- Input row -->
-              @if (canWriteGroup()) {
-                <div class="p-3 bg-surface border-t border-line flex gap-2 shrink-0">
-                  <input
-                    [(ngModel)]="chatInputValue"
-                    (keydown.enter)="sendMessage(grp.id)"
-                    type="text"
-                    placeholder="Type your message…"
-                    aria-label="Message"
-                    class="input-field flex-1"
-                  />
-                  <button
-                    (click)="sendMessage(grp.id)"
-                    [disabled]="!chatInputValue.trim()"
-                    class="btn-primary"
-                  >
-                    Send
-                  </button>
-                </div>
-              }
-            </div>
-          }
-
-          <!-- TAB CONTENT: Meetings -->
-          @if (activeTab() === 'meetings') {
-            <div class="flex-1 overflow-y-auto p-4 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="card-title">Meetings <span class="count-pill ms-1">{{ getMeetingsList(grp.id).length }}</span></h3>
-                @if (canWriteGroup()) {
-                  <button (click)="toggleScheduleForm()" class="btn-secondary btn-sm">
-                    <mat-icon class="icon-sm">event</mat-icon>
-                    Schedule meeting
-                  </button>
-                }
-              </div>
-
-              <!-- Inline Schedule form -->
-              @if (canWriteGroup() && showScheduleForm()) {
-              <section class="card">
-                <div class="card-header">
-                  <h4 class="card-title">New meeting</h4>
-                </div>
-                <div class="card-body space-y-3">
-                  <label class="field">
-                    <span class="field-label">Title *</span>
-                    <input [(ngModel)]="meetTitle" placeholder="e.g. Post-mortem briefing" class="input-field" />
-                  </label>
-
-                  <label class="field">
-                    <span class="field-label">Date and time *</span>
-                    <input [(ngModel)]="meetDateStr" type="datetime-local" class="input-field num" />
-                  </label>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="field">
-                      <span class="field-label">Duration</span>
-                      <select [(ngModel)]="meetDuration" class="input-field">
-                        <option value="30">30 min</option>
-                        <option value="60">60 min</option>
-                        <option value="90">90 min</option>
-                        <option value="120">120 min</option>
-                      </select>
-                    </label>
-
-                    <label class="field">
-                      <span class="field-label">Description</span>
-                      <input [(ngModel)]="meetDesc" placeholder="Agenda details…" class="input-field" />
-                    </label>
-                  </div>
-
-                  <!-- Attendees checkboxes with avatars -->
-                  <fieldset class="field">
-                    <legend class="field-label mb-1.5">Attendees</legend>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-36 overflow-y-auto border border-line rounded-lg p-2">
-                      @for (uid of grp.memberUserIds; track uid) {
-                        <label class="flex items-center gap-2 cursor-pointer p-1 rounded-lg hover:bg-muted select-none">
-                          <input
-                            type="checkbox"
-                            [checked]="meetAttendeeIds().includes(uid)"
-                            (change)="toggleMeetingAttendee(uid)"
-                          />
-                          <app-user-avatar [userId]="uid" [size]="24"></app-user-avatar>
-                          <span class="text-sm text-ink-2 truncate">{{ getSenderName(uid) }}</span>
-                        </label>
-                      }
-                    </div>
-                  </fieldset>
-                </div>
-
-                <div class="card-footer">
-                  <button (click)="closeScheduleForm()" class="btn-secondary">Cancel</button>
-                  <button
-                    (click)="saveMeeting(grp.id)"
-                    [disabled]="!meetTitle.trim() || !meetDateStr || meetAttendeeIds().length === 0"
-                    class="btn-primary"
-                  >
-                    Schedule meeting
-                  </button>
-                </div>
-              </section>
-              }
-
-              <!-- Meetings Cards -->
-              <div class="space-y-4">
-                @for (meet of getMeetingsList(grp.id); track meet.id) {
-                  <div class="card p-5 flex flex-col justify-between gap-4">
-                    <div class="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 class="card-title">{{ meet.title }}</h4>
-                        @if (meet.description) {
-                          <p class="row-hint">{{ meet.description }}</p>
+          <!-- Create group, inline -->
+          @if (canCreateGroup()) {
+            <div class="grid flex-none transition-[grid-template-rows] duration-200" [class]="showCreateForm() ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'" [attr.inert]="showCreateForm() ? null : ''">
+              <div class="min-h-0 overflow-hidden">
+                <div class="tile mx-3 mb-3 grid gap-3 p-3">
+                  <h3 class="text-[13px] font-semibold">{{ 'nx.grp.create' | translate }}</h3>
+                  <label><span class="field-label">{{ 'nx.grp.name' | translate }} *</span>
+                    <input class="field" [(ngModel)]="newGroupName" [placeholder]="'nx.grp.namePh' | translate" /></label>
+                  <label><span class="field-label">{{ 'nx.grp.description' | translate }}</span>
+                    <textarea class="field h-auto py-2.5" rows="2" [(ngModel)]="newGroupDesc" [placeholder]="'nx.grp.descPh' | translate"></textarea></label>
+                  <div>
+                    <label><span class="field-label">{{ 'nx.grp.members' | translate }} *</span>
+                      <input #searchBox class="field" type="text" [placeholder]="'nx.grp.searchUsers' | translate"
+                        (input)="searchUsers(searchBox.value)" (focus)="searchUsers(searchBox.value)" (blur)="clearSearchDelay()" /></label>
+                    @if (userSearchMatches().length > 0) {
+                      <div class="tile-white mt-1 max-h-36 overflow-y-auto p-1">
+                        @for (match of userSearchMatches(); track match.id) {
+                          <button type="button" class="flex w-full items-center gap-2 rounded-[10px] border-0 bg-transparent px-2 py-1.5 text-start text-[13px]" (click)="addMemberChip(match)">
+                            <app-avatar [name]="match.displayName" [size]="22" />
+                            <span class="truncate">{{ match.displayName }}</span>
+                          </button>
                         }
                       </div>
-                      
-                      <span
-                        [class]="getMeetingStatusClass(meet.status)"
-                        class="badge"
-                      >
-                        {{ meet.status }}
-                      </span>
-                    </div>
-
-                    <!-- Details -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-ink-2 border-t border-line-soft pt-3">
-                      <div class="space-y-1">
-                        <span class="eyebrow block">Time</span>
-                        <div class="flex items-center gap-1 text-ink-2">
-                          <mat-icon class="icon-xs">schedule</mat-icon>
-                          <span>{{ meet.scheduledAt | date: 'dd MMM, HH:mm' }}@if (meet.durationMinutes) { ({{ meet.durationMinutes }} min)}</span>
-                        </div>
+                    }
+                    @if (selectedMemberChips().length > 0) {
+                      <div class="mt-2 flex flex-wrap gap-1.5">
+                        @for (chip of selectedMemberChips(); track chip.id) {
+                          <span class="chip chip-white h-6 pe-1">
+                            {{ chip.displayName.split(' ')[0] }}
+                            <button type="button" class="grid size-4 place-items-center rounded-full border-0 bg-transparent p-0 text-secondary" (click)="removeMemberChip(chip.id)"
+                              [attr.aria-label]="'nx.grp.removeMember' | translate: { name: chip.displayName }" [title]="'nx.grp.removeMember' | translate: { name: chip.displayName }"><app-icon name="close" [size]="14" /></button>
+                          </span>
+                        }
                       </div>
-
-                      <div class="space-y-1">
-                        <span class="eyebrow block">Organizer</span>
-                        <div class="flex items-center gap-1.5 text-ink-2">
-                          <app-user-avatar [userId]="meet.organizerUserId" [size]="20"></app-user-avatar>
-                          <span>{{ getSenderName(meet.organizerUserId) }}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Attendee Stack -->
-                    <div class="flex items-center justify-between border-t border-line-soft pt-3">
-                      <span class="eyebrow">Attendees</span>
-                      <app-avatar-stack [userIds]="meet.attendeeUserIds" [size]="24" [maxVisible]="3"></app-avatar-stack>
-                    </div>
+                    }
                   </div>
-                } @empty {
-                  <section class="card">
-                    <app-empty-state icon="event" title="No scheduled meetings" text="Schedule one to align with group members." />
-                  </section>
-                }
+                  <div class="flex justify-end gap-1">
+                    <button type="button" class="btn btn-white btn-sm" (click)="closeCreateGroupForm()">{{ 'nx.common.cancel' | translate }}</button>
+                    <button type="button" class="btn btn-black btn-sm" (click)="saveGroup()" [disabled]="!newGroupName.trim() || selectedMemberChips().length === 0">{{ 'nx.grp.createBtn' | translate }}</button>
+                  </div>
+                </div>
               </div>
             </div>
           }
-        } @else {
-          <!-- Empty select group state -->
-          <div class="flex-1 flex flex-col items-center justify-center">
-            <app-empty-state icon="forum" title="Select a group" text="Pick a group from the list to open its chat and meetings." />
-          </div>
-        }
-      </section>
-    </div>
 
-    <!-- Delete Group Confirmation Modal -->
-    @if (deleteGroupModalOpen() && groupToDelete()) {
-      <div class="modal-backdrop">
-        <div class="modal modal-sm">
-          <div class="modal-header">
-            <h3 class="modal-title">Delete group</h3>
-            <button (click)="cancelDeleteGroup()" class="btn-icon btn-sm">
-              <mat-icon class="icon-sm">close</mat-icon>
-            </button>
+          <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            @for (grp of state.groups(); track grp.id) {
+              @let lastMsg = getGroupLastMessage(grp.id);
+              @let unreadCount = getUnreadCount(grp.id);
+              <button type="button" class="flex w-full items-start justify-between gap-2 rounded-[14px] border-s-4 px-3 py-3 text-start transition-colors"
+                [class]="selectedGroupId() === grp.id ? 'border-primary bg-white' : 'border-transparent bg-transparent'"
+                [attr.aria-current]="selectedGroupId() === grp.id ? 'true' : null" (click)="selectGroup(grp.id)">
+                <span class="block min-w-0 flex-1">
+                  <span class="block truncate text-[14px] font-medium">{{ grp.name }}</span>
+                  <span class="mt-0.5 block truncate text-[12px] text-secondary">{{ lastMsg ? lastMsg.content : ('nx.grp.noMessages' | translate) }}</span>
+                  @if (lastMsg) { <span class="num mt-0.5 block text-[11px] text-faint">{{ getRelativeTime(lastMsg.sentAt) }}</span> }
+                </span>
+                @if (unreadCount > 0) {
+                  <span class="chip num flex-none bg-black text-white" [attr.aria-label]="'nx.grp.unread' | translate: { n: unreadCount }">{{ unreadCount }}</span>
+                }
+              </button>
+            } @empty {
+              <p class="px-3 py-8 text-center text-[12px] text-secondary">{{ 'nx.grp.none' | translate }}</p>
+            }
           </div>
-          <p class="text-sm text-ink-2">
-            Are you sure you want to delete <span class="font-medium text-ink">{{ groupToDelete()?.name }}</span>? Its chat history and meetings will be removed.
-          </p>
-          <div class="modal-footer">
-            <button (click)="cancelDeleteGroup()" class="btn-secondary">
-              Cancel
-            </button>
-            <button (click)="confirmDeleteGroup()" class="btn-danger">
-              <mat-icon class="icon-sm">delete</mat-icon>
-              Delete
-            </button>
-          </div>
-        </div>
+        </aside>
+
+        <!-- Workspace -->
+        <section class="card flex h-[70dvh] min-h-[420px] min-w-0 flex-col overflow-hidden min-[1024px]:h-auto min-[1024px]:min-h-0">
+          @if (selectedGroup(); as grp) {
+            <div class="flex flex-none flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-5">
+              <div class="min-w-0">
+                <h2 class="card-title truncate">{{ grp.name }}</h2>
+                <p class="card-desc mt-0.5 num">{{ 'nx.grp.membersInSync' | translate: { n: grp.memberUserIds.length } }}</p>
+              </div>
+              <div class="flex items-center gap-1">
+                @if (canWriteGroup()) {
+                  <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditGroupForm(grp)" [attr.aria-expanded]="showEditGroupForm()"
+                    [attr.aria-label]="'nx.grp.edit' | translate" [title]="'nx.grp.edit' | translate"><app-icon name="edit" [size]="16" /></button>
+                }
+                @if (canDeleteGroup()) {
+                  <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" (click)="openDeleteGroupModal(grp)"
+                    [attr.aria-label]="'nx.grp.delete' | translate" [title]="'nx.grp.delete' | translate"><app-icon name="delete" [size]="16" /></button>
+                }
+                <app-segmented class="w-[220px] max-w-full" [options]="tabs()" [value]="activeTab()" (valueChange)="setTab($event)" />
+              </div>
+            </div>
+
+            <!-- Edit group, inline -->
+            <div class="grid flex-none transition-[grid-template-rows] duration-200" [class]="showEditGroupForm() ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'" [attr.inert]="showEditGroupForm() ? null : ''">
+              <div class="min-h-0 overflow-hidden">
+                <div class="tile mx-5 mb-3 grid gap-3 p-4">
+                  <h3 class="text-[13px] font-semibold">{{ 'nx.grp.edit' | translate }}</h3>
+                  <label><span class="field-label">{{ 'nx.grp.name' | translate }} *</span>
+                    <input class="field" [(ngModel)]="editGroupName" [placeholder]="'nx.grp.name' | translate" /></label>
+                  <label><span class="field-label">{{ 'nx.grp.description' | translate }}</span>
+                    <textarea class="field h-auto py-2.5" rows="2" [(ngModel)]="editGroupDesc" [placeholder]="'nx.grp.descPh' | translate"></textarea></label>
+                  <div class="flex justify-end gap-1">
+                    <button type="button" class="btn btn-white btn-sm" (click)="closeEditGroupForm()">{{ 'nx.common.cancel' | translate }}</button>
+                    <button type="button" class="btn btn-black btn-sm" (click)="saveGroupEdit(grp)" [disabled]="!editGroupName.trim()">{{ 'nx.common.save' | translate }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Chat -->
+            @if (activeTab() === 'chat') {
+              <div class="flex min-h-0 flex-1 flex-col">
+                <div #messageThread id="message-thread" class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-3" role="log" [attr.aria-label]="'nx.grp.chat' | translate">
+                  @for (msg of getGroupMessages(grp.id); track msg.id) {
+                    @let isMe = msg.senderUserId === state.currentUserId();
+                    <div class="flex max-w-[70%] flex-col" [class]="isMe ? 'ms-auto items-end' : 'items-start'">
+                      <div class="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-secondary">
+                        @if (!isMe) {
+                          <app-avatar [name]="getSenderName(msg.senderUserId)" [size]="20" />
+                          <span>{{ getSenderName(msg.senderUserId) }}</span>
+                        } @else {
+                          <span>{{ 'nx.grp.you' | translate }}</span>
+                        }
+                      </div>
+                      <div class="whitespace-pre-wrap break-words rounded-[16px] px-3.5 py-2 text-[13px] leading-relaxed"
+                        [class]="isMe ? 'rounded-se-none bg-primary text-black' : 'rounded-ss-none bg-white text-black'">{{ msg.content }}</div>
+                      <span class="num mt-1 text-[11px] text-faint">{{ clock(msg.sentAt) }}</span>
+                    </div>
+                  }
+                </div>
+                @if (canWriteGroup()) {
+                  <div class="flex flex-none gap-2 px-5 pb-5 pt-2">
+                    <input class="field flex-1" type="text" [(ngModel)]="chatInputValue" (keydown.enter)="sendMessage(grp.id)"
+                      [placeholder]="'nx.grp.messagePh' | translate" [attr.aria-label]="'nx.grp.messagePh' | translate" />
+                    <button type="button" class="btn btn-black" (click)="sendMessage(grp.id)" [disabled]="!chatInputValue.trim()"><app-icon name="send" [size]="18" /> {{ 'nx.grp.send' | translate }}</button>
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Meetings -->
+            @if (activeTab() === 'meetings') {
+              @let meetings = getMeetingsList(grp.id);
+              <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-1">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3">
+                  <h3 class="text-[13px] font-semibold num">{{ 'nx.grp.meetingsCount' | translate: { n: meetings.length } }}</h3>
+                  @if (canWriteGroup()) {
+                    <button type="button" class="btn btn-white btn-sm" (click)="toggleScheduleForm()" [attr.aria-expanded]="showScheduleForm()"><app-icon name="event" [size]="16" /> {{ 'nx.grp.schedule' | translate }}</button>
+                  }
+                </div>
+
+                @if (canWriteGroup()) {
+                  <div class="grid transition-[grid-template-rows] duration-200" [class]="showScheduleForm() ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'" [attr.inert]="showScheduleForm() ? null : ''">
+                    <div class="min-h-0 overflow-hidden">
+                      <div class="tile mb-3 grid gap-3 p-4">
+                        <h4 class="text-[13px] font-semibold">{{ 'nx.grp.scheduleTitle' | translate }}</h4>
+                        <label><span class="field-label">{{ 'nx.grp.m.title' | translate }} *</span>
+                          <input class="field" [(ngModel)]="meetTitle" [placeholder]="'nx.grp.m.titlePh' | translate" /></label>
+                        <label><span class="field-label">{{ 'nx.grp.m.dateTime' | translate }} *</span>
+                          <input class="field num" type="datetime-local" [(ngModel)]="meetDateStr" /></label>
+                        <div class="grid gap-3 min-[560px]:grid-cols-2">
+                          <label><span class="field-label">{{ 'nx.grp.m.duration' | translate }}</span>
+                            <select class="field" [(ngModel)]="meetDuration">
+                              @for (d of [30, 60, 90, 120]; track d) { <option [value]="d">{{ 'nx.grp.m.min' | translate: { n: d } }}</option> }
+                            </select></label>
+                          <label><span class="field-label">{{ 'nx.grp.description' | translate }}</span>
+                            <input class="field" [(ngModel)]="meetDesc" [placeholder]="'nx.grp.m.descPh' | translate" /></label>
+                        </div>
+                        <fieldset>
+                          <legend class="field-label">{{ 'nx.grp.m.attendees' | translate }}</legend>
+                          <div class="tile-white grid max-h-36 gap-1 overflow-y-auto p-2 min-[560px]:grid-cols-2">
+                            @for (uid of grp.memberUserIds; track uid) {
+                              <label class="flex cursor-pointer select-none items-center gap-2 rounded-[10px] px-2 py-1.5">
+                                <input type="checkbox" [checked]="meetAttendeeIds().includes(uid)" (change)="toggleMeetingAttendee(uid)" />
+                                <app-avatar [name]="getSenderName(uid)" [size]="24" />
+                                <span class="truncate text-[12px] font-medium">{{ getSenderName(uid) }}</span>
+                              </label>
+                            }
+                          </div>
+                        </fieldset>
+                        <div class="flex justify-end gap-1">
+                          <button type="button" class="btn btn-white btn-sm" (click)="closeScheduleForm()">{{ 'nx.common.cancel' | translate }}</button>
+                          <button type="button" class="btn btn-black btn-sm" (click)="saveMeeting(grp.id)" [disabled]="!meetTitle.trim() || !meetDateStr || meetAttendeeIds().length === 0">{{ 'nx.grp.schedule' | translate }}</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                }
+
+                <div class="grid gap-2">
+                  @for (meet of meetings; track meet.id) {
+                    <article class="tile-white grid gap-3 p-5">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <h4 class="text-[15px] font-medium">{{ meet.title }}</h4>
+                          @if (meet.description) { <p class="card-desc mt-1">{{ meet.description }}</p> }
+                        </div>
+                        <span class="chip flex-none" [class]="meetingTone(meet.status)">{{ 'nx.e.meetingStatus.' + meet.status | translate }}</span>
+                      </div>
+                      <dl class="grid gap-3 border-t border-line pt-3 text-[12px] min-[560px]:grid-cols-2">
+                        <div><dt class="text-secondary">{{ 'nx.grp.m.time' | translate }}</dt>
+                          <dd class="mt-1 flex items-center gap-1.5 font-medium"><app-icon name="schedule" [size]="16" /><span class="num">{{ meetingWhen(meet.scheduledAt) }} ({{ 'nx.grp.m.min' | translate: { n: meet.durationMinutes } }})</span></dd></div>
+                        <div><dt class="text-secondary">{{ 'nx.grp.m.organizer' | translate }}</dt>
+                          <dd class="mt-1 flex items-center gap-1.5 font-medium"><app-avatar [name]="getSenderName(meet.organizerUserId)" [size]="20" /><span class="truncate">{{ getSenderName(meet.organizerUserId) }}</span></dd></div>
+                      </dl>
+                      <div class="flex items-center justify-between border-t border-line pt-3 text-[12px]">
+                        <span class="text-secondary">{{ 'nx.grp.m.attendeesShort' | translate }}</span>
+                        <app-avatar-stack [names]="attendeeNames(meet)" [size]="24" [max]="3" />
+                      </div>
+                    </article>
+                  } @empty {
+                    <p class="tile-white px-5 py-8 text-center text-[12px] text-secondary">{{ 'nx.grp.noMeetings' | translate }}</p>
+                  }
+                </div>
+              </div>
+            }
+          } @else {
+            <div class="grid flex-1 place-items-center p-8 text-center">
+              <div class="max-w-[360px]">
+                <span class="mx-auto grid size-11 place-items-center rounded-[12px] bg-white"><app-icon name="forum" /></span>
+                <h2 class="card-title mt-4">{{ 'nx.grp.selectTitle' | translate }}</h2>
+                <p class="card-desc mt-1.5">{{ 'nx.grp.selectText' | translate }}</p>
+              </div>
+            </div>
+          }
+        </section>
       </div>
-    }
-    </div>
-  `
+    </app-page>
+
+    <!-- Delete group -->
+    <app-dialog [open]="deleteGroupModalOpen() && !!groupToDelete()" [title]="'nx.grp.delete' | translate" [width]="420" [closeLabel]="'nx.common.close' | translate" (closed)="cancelDeleteGroup()">
+      <p class="card-desc">{{ 'nx.grp.deleteText' | translate }}</p>
+      <p class="card mt-3 px-4 py-3 text-[14px] font-semibold">{{ groupToDelete()?.name }}</p>
+      <div class="mt-6 flex justify-end gap-2">
+        <button type="button" class="btn btn-ghost" (click)="cancelDeleteGroup()">{{ 'nx.common.cancel' | translate }}</button>
+        <button type="button" class="btn bg-danger text-white" (click)="confirmDeleteGroup()"><app-icon name="delete" [size]="18" /> {{ 'nx.common.delete' | translate }}</button>
+      </div>
+    </app-dialog>
+  `,
 })
 export class GroupsComponent implements AfterViewChecked, OnDestroy {
   state = inject(CrmStateService);
@@ -451,16 +277,7 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
   private api = inject(ApiService);
   private eventSource: EventSource | null = null;
 
-  /** True on the Settings route, where this page sits under the Settings header. */
-  readonly embedded = !!this.route.snapshot.data['embedded'];
-
   selectedGroupId = signal<string | null>(null);
-  /**
-   * On phones the list and the open group take turns on screen; large screens show both. The list
-   * comes back on its own when the selection is gone, or a phone would be left with nothing to go back from.
-   */
-  private phoneOpenedGroup = signal(false);
-  phoneShowsGroup = computed(() => this.phoneOpenedGroup() && !!this.selectedGroup());
   activeTab = signal<'chat' | 'meetings'>('chat');
 
   // Chat signals
@@ -477,16 +294,15 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
 
   // Create group signals
   showCreateGroup = signal<boolean>(false);
-  savingGroup = signal(false);
   newGroupName = '';
   newGroupDesc = '';
-  memberIds = signal<string[]>([]);
+  selectedMemberChips = signal<CrmUser[]>([]);
   userSearchMatches = signal<CrmUser[]>([]);
 
   constructor() {
     this.route.queryParams.subscribe(params => {
       if (params['groupId']) {
-        this.openGroup(params['groupId']);
+        this.selectGroup(params['groupId']);
       } else {
         // Auto-select first group for visual richness on landing
         const first = this.state.groups()[0];
@@ -518,9 +334,6 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
     if (!this.canWriteGroup()) return;
     this.editGroupName = group.name;
     this.editGroupDesc = group.description || '';
-    this.memberIds.set(group.memberUserIds);
-    this.userSearchMatches.set([]);
-    this.showCreateGroup.set(false);
     this.showEditGroupForm.set(!this.showEditGroupForm());
   }
 
@@ -530,7 +343,7 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
 
   saveGroupEdit(group: CrmGroup) {
     if (!this.canWriteGroup() || !this.editGroupName.trim()) return;
-    this.state.updateGroup(group.id, { name: this.editGroupName.trim(), description: this.editGroupDesc.trim(), memberUserIds: this.memberIds() });
+    this.state.updateGroup(group.id, { name: this.editGroupName.trim(), description: this.editGroupDesc.trim() });
     this.showEditGroupForm.set(false);
   }
 
@@ -571,37 +384,26 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
     }
   }
 
-  openGroup(groupId: string) {
-    this.selectGroup(groupId);
-    this.phoneOpenedGroup.set(true);
-  }
-
-  closeGroupOnPhone() {
-    this.phoneOpenedGroup.set(false);
-  }
-
   selectGroup(groupId: string) {
     this.selectedGroupId.set(groupId);
     this.markMessagesAsRead(groupId);
     this.closeScheduleForm();
-    this.closeEditGroupForm();
     this.activeTab.set('chat');
     this.loadGroupMessages(groupId);
-    this.state.loadGroupMeetings(groupId);
     this.connectGroupStream(groupId);
     setTimeout(() => this.scrollChatToBottom(true), 50);
   }
 
   private loadGroupMessages(groupId: string): void {
     this.api.getGroupMessages(groupId).subscribe({
-      next: (messages: any[]) => {
+      next: (messages: RawGroupMessage[]) => {
         const mapped: GroupMessage[] = messages.map(raw => ({
           id: String(raw.id),
           groupId: String(raw.groupId),
           senderUserId: String(raw.authorUserId || raw.senderUserId),
           content: raw.content,
           sentAt: raw.createdAt ? new Date(raw.createdAt) : (raw.sentAt ? new Date(raw.sentAt) : new Date()),
-          readByUserIds: (raw.readByUserIds || []).map((u: any) => String(u))
+          readByUserIds: (raw.readByUserIds || []).map(u => String(u))
         }));
         this.state.groupMessages.update(list => {
           const otherGroups = list.filter(m => m.groupId !== groupId);
@@ -625,7 +427,7 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
       this.eventSource = new EventSource(streamUrl, { withCredentials: true });
       this.eventSource.addEventListener('message', (event: MessageEvent) => {
         try {
-          const raw = JSON.parse(event.data);
+          const raw = JSON.parse(event.data) as RawGroupMessage | null;
           if (!raw || !raw.id) return;
           const incoming: GroupMessage = {
             id: String(raw.id),
@@ -633,7 +435,7 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
             senderUserId: String(raw.authorUserId || raw.senderUserId),
             content: raw.content,
             sentAt: raw.createdAt ? new Date(raw.createdAt) : (raw.sentAt ? new Date(raw.sentAt) : new Date()),
-            readByUserIds: (raw.readByUserIds || []).map((u: any) => String(u))
+            readByUserIds: (raw.readByUserIds || []).map(u => String(u))
           };
           this.state.groupMessages.update(list => {
             if (list.some(m => m.id === incoming.id)) {
@@ -690,7 +492,7 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
 
   getUnreadCount(groupId: string): number {
     const meId = this.state.currentUserId();
-    return this.state.groupMessages().filter(m => 
+    return this.state.groupMessages().filter(m =>
       m.groupId === groupId && !m.readByUserIds.includes(meId)
     ).length;
   }
@@ -770,11 +572,9 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
     if (!this.canCreateGroup()) return;
     this.showCreateGroup.set(!this.showCreateGroup());
     if (this.showCreateGroup()) {
-      this.closeGroupOnPhone();
-      this.closeEditGroupForm();
       this.newGroupName = '';
       this.newGroupDesc = '';
-      this.memberIds.set([]);
+      this.selectedMemberChips.set([]);
       this.userSearchMatches.set([]);
     }
   }
@@ -793,12 +593,11 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
       this.userSearchMatches.set([]);
       return;
     }
-    const chosen = this.memberIds();
+    const currentChips = this.selectedMemberChips().map(c => c.id);
     const candidates = this.state.users().filter(u =>
       u.isActive &&
-      // Whoever creates a group is added to it by the server, so only editing can list them.
-      (this.showEditGroupForm() || u.id !== this.state.currentUserId()) &&
-      !chosen.includes(u.id) &&
+      u.id !== this.state.currentUserId() &&
+      !currentChips.includes(u.id) &&
       u.displayName.toLowerCase().includes(cleaned)
     );
     this.userSearchMatches.set(candidates);
@@ -810,62 +609,132 @@ export class GroupsComponent implements AfterViewChecked, OnDestroy {
     }, 200);
   }
 
-  addMember(userId: string) {
-    this.memberIds.update(ids => [...ids, userId]);
+  addMemberChip(user: CrmUser) {
+    this.selectedMemberChips.update(chips => [...chips, user]);
     this.userSearchMatches.set([]);
   }
 
-  removeMember(userId: string) {
-    this.memberIds.update(ids => ids.filter(id => id !== userId));
+  removeMemberChip(userId: string) {
+    this.selectedMemberChips.update(chips => chips.filter(c => c.id !== userId));
   }
 
   saveGroup() {
-    if (!this.canCreateGroup() || !this.newGroupName.trim() || this.savingGroup()) return;
+    if (!this.canCreateGroup() || !this.newGroupName.trim()) return;
 
-    this.savingGroup.set(true);
-    this.state.createGroup(
-      {
-        name: this.newGroupName.trim(),
-        description: this.newGroupDesc.trim() || undefined,
-        memberUserIds: this.memberIds()
-      },
-      (grp) => {
-        this.savingGroup.set(false);
-        this.showCreateGroup.set(false);
-        this.openGroup(grp.id);
-      },
-      // The form stays open with what was typed, so a failed save can simply be retried.
-      () => this.savingGroup.set(false)
-    );
+    const meId = this.state.currentUserId();
+    const members = Array.from(new Set([
+      meId,
+      ...this.selectedMemberChips().map(c => c.id)
+    ]));
+
+    const grp = this.state.createGroup({
+      name: this.newGroupName.trim(),
+      description: this.newGroupDesc.trim() || undefined,
+      createdByUserId: meId,
+      memberUserIds: members
+    });
+
+    this.showCreateGroup.set(false);
+    this.selectGroup(grp.id);
   }
 
   // Helpers
   getSenderName(userId: string): string {
-    return this.state.users().find(u => u.id === userId)?.displayName || 'Unknown';
-  }
-
-  getMeetingStatusClass(status: string): string {
-    switch (status) {
-      case 'completed': return 'badge-success';
-      case 'cancelled': return 'badge-danger';
-      case 'scheduled':
-      default:
-        return 'badge-info';
-    }
+    return this.state.users().find(u => u.id === userId)?.displayName || this.t('nx.grp.unknown');
   }
 
   getRelativeTime(date: Date): string {
     const diffMs = new Date().getTime() - new Date(date).getTime();
     const diffHrs = Math.floor(diffMs / 3600000);
-    
+
     if (diffHrs < 1) {
       const mins = Math.floor(diffMs / 60000);
-      return mins <= 1 ? 'just now' : `${mins}m ago`;
+      return mins <= 1 ? this.t('nx.grp.rel.now') : this.t('nx.grp.rel.min', { n: mins });
     }
     if (diffHrs < 24) {
-      return `${diffHrs}h ago`;
+      return this.t('nx.grp.rel.hour', { n: diffHrs });
     }
     const days = Math.floor(diffHrs / 24);
-    return days === 1 ? 'yesterday' : `${days}d ago`;
+    return days === 1 ? this.t('nx.grp.rel.yesterday') : this.t('nx.grp.rel.days', { n: days });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private i18n = inject(TranslationService);
+  private t = (key: string, params?: Record<string, string | number>): string => { this.i18n.currentLang(); return this.i18n.t(key, params); };
+
+  /** Grey part of the hero figure: unread messages across the groups loaded this session. */
+  heroTrailing = computed(() => {
+    const meId = this.state.currentUserId();
+    const unread = this.state.groupMessages().filter(m => !m.readByUserIds.includes(meId)).length;
+    return unread > 0 ? ' · ' + this.t('nx.grp.unread', { n: unread }) : '';
+  });
+
+  tabs = computed<SegOption[]>(() => [{ value: 'chat', label: this.t('nx.grp.chat') }, { value: 'meetings', label: this.t('nx.grp.meetings') }]);
+  setTab(value: string): void { this.activeTab.set(value as 'chat' | 'meetings'); }
+
+  /** Replaces the old status badge class helper (getMeetingStatusClass). */
+  meetingTone(status: string): string { return status === 'completed' ? 'chip-pos' : status === 'cancelled' ? 'chip-neg' : 'chip-axis'; }
+
+  /** HH:mm */
+  clock(date: Date): string { return new Date(date).toLocaleTimeString(this.i18n.currentLang(), { hour: '2-digit', minute: '2-digit', hour12: false }); }
+  /** dd MMM, HH:mm */
+  meetingWhen(date: Date): string { return new Date(date).toLocaleString(this.i18n.currentLang(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); }
+  attendeeNames(meet: GroupMeeting): string[] { return meet.attendeeUserIds.map(id => this.getSenderName(id)); }
+
+  // Voice commands of this page (voice/commands/groups.commands.ts) act through these.
+  private groupByName(spoken: unknown): CrmGroup {
+    const wanted = normalize(String(spoken));
+    const list = this.state.groups();
+    const hit = list.find(g => normalize(g.name) === wanted) ?? list.find(g => normalize(g.name).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private currentGroup(): CrmGroup {
+    const grp = this.selectedGroup();
+    if (!grp) throw new VoiceError('nx.grp.voice.noGroup');
+    return grp;
+  }
+  private openScheduleByVoice(title: unknown): void {
+    this.currentGroup();
+    this.activeTab.set('meetings');
+    if (!this.showSchedule()) this.toggleScheduleForm();
+    this.meetTitle = String(title ?? '');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'groups.form': name => { if (!this.showCreateGroup()) this.toggleCreateGroupForm(); this.newGroupName = String(name ?? ''); },
+    'groups.create': (name, member) => {
+      const wanted = normalize(String(member));
+      const user = this.state.users().find(u => u.isActive && u.id !== this.state.currentUserId() && normalize(u.displayName).includes(wanted));
+      if (!user) throw new VoiceError('nx.voice.notFound', { name: String(member) });
+      if (!this.showCreateGroup()) this.toggleCreateGroupForm();
+      this.newGroupName = String(name);
+      this.selectedMemberChips.set([user]);
+      this.saveGroup();
+    },
+    'groups.open': name => this.selectGroup(this.groupByName(name).id),
+    'groups.tab': tab => { this.currentGroup(); this.setTab(String(tab)); },
+    'groups.message': (text, group) => {
+      if (group) this.selectGroup(this.groupByName(group).id);
+      const grp = this.currentGroup();
+      this.chatInputValue = String(text);
+      this.sendMessage(grp.id);
+    },
+    'groups.meeting.form': title => this.openScheduleByVoice(title),
+    'groups.meeting.new': (title, hour) => {
+      this.openScheduleByVoice(title);
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      const two = (n: number): string => String(n).padStart(2, '0');
+      this.meetDateStr = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(Math.min(23, Math.max(0, Math.floor(Number(hour)))))}:00`;
+      this.saveMeeting(this.currentGroup().id);
+    },
+    'groups.edit': () => { const grp = this.currentGroup(); if (!this.showEditGroupForm()) this.toggleEditGroupForm(grp); },
+    'groups.rename': name => {
+      const grp = this.currentGroup();
+      this.editGroupName = String(name);
+      this.editGroupDesc = grp.description || '';
+      this.saveGroupEdit(grp);
+    },
+    'groups.delete': name => this.openDeleteGroupModal(name ? this.groupByName(name) : this.currentGroup()),
+  }));
 }

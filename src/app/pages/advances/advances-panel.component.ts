@@ -1,5 +1,4 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { CrmStateService, Invoice } from '../../services/crm-state.service';
@@ -7,44 +6,47 @@ import { AdvancesApi } from '../../services/domains/advances.service';
 import { InvoicesService } from '../../services/domains/invoices.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { AdvanceInvoiceDialogComponent } from './advance-invoice-dialog.component';
+import { IconComponent } from '../../kit/icon.component';
 
 /**
  * The advance invoices of a deal or a quote, with their paid status, and "Create advance invoice".
- * Reads GET /invoices?dealId= (or ?proposalId=) and keeps the ADVANCE ones.
+ * Reads GET /invoices?dealId= (or ?proposalId=) and keeps the ADVANCE ones. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-advances-panel',
-  imports: [MatIconModule, RouterLink, TranslatePipe, AdvanceInvoiceDialogComponent],
-  template: `
-    @if (canRead()) {
-      <section class="space-y-2">
+  imports: [RouterLink, TranslatePipe, AdvanceInvoiceDialogComponent, IconComponent],
+  host: { class: 'contents' },
+  template: `@if (canRead()) {
+      <section class="card px-5 py-4">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-sm font-semibold text-ink">{{ 'advances.title' | translate }}</h3>
+          <h3 class="card-title">{{ 'advances.title' | translate }}</h3>
           @if (advances().length) {
-            <span class="text-xs text-ink-3">{{ 'advances.summary' | translate: { total: money(total()), paid: money(paid()) } }}</span>
+            <span class="num text-[12px] text-secondary">{{ 'advances.summary' | translate: { total: money(total()), paid: money(paid()) } }}</span>
           }
           @if (canCreate() && partnerId()) {
-            <button class="btn-secondary btn-sm ms-auto" (click)="open.set(true)"><mat-icon>request_quote</mat-icon>{{ 'advances.create' | translate }}</button>
+            <button type="button" class="btn btn-white btn-sm ms-auto" (click)="open.set(true)"><app-icon name="request_quote" [size]="16" />{{ 'advances.create' | translate }}</button>
           }
         </div>
-        @for (a of advances(); track a.id) {
-          <div class="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
-            <div class="min-w-0">
-              <div class="text-sm text-ink truncate">
-                <span class="badge badge-info me-1">{{ 'advances.badge' | translate }}</span>{{ a.invoiceNumber || ('advances.draftNumber' | translate) }}
+        <div class="mt-2 grid gap-1">
+          @for (a of advances(); track a.id) {
+            <div class="tile-white flex items-center justify-between gap-2 px-3 py-2">
+              <div class="min-w-0">
+                <div class="truncate text-[13px] font-medium">
+                  <span class="chip chip-axis me-1">{{ 'advances.badge' | translate }}</span>{{ a.invoiceNumber || ('advances.draftNumber' | translate) }}
+                </div>
+                <div class="num text-[11px] text-secondary">{{ date(a.invoiceDate || a.createdAt) }}</div>
               </div>
-              <div class="text-meta text-ink-3">{{ date(a.invoiceDate || a.createdAt) }}</div>
+              <div class="shrink-0 text-end">
+                <div class="num text-[13px] font-semibold">{{ money(a.amount) }}</div>
+                <span class="chip" [class]="statusBadge(a)">{{ ('advances.status.' + a.status) | translate }}</span>
+              </div>
             </div>
-            <div class="text-end shrink-0">
-              <div class="num text-sm text-ink">{{ money(a.amount) }}</div>
-              <span class="badge" [class]="statusBadge(a)">{{ ('advances.status.' + a.status) | translate }}</span>
-            </div>
-          </div>
-        } @empty {
-          <p class="text-xs text-ink-3">{{ 'advances.none' | translate }}</p>
-        }
+          } @empty {
+            <p class="text-[12px] text-secondary">{{ 'advances.none' | translate }}</p>
+          }
+        </div>
         @if (advances().length) {
-          <a class="text-xs text-accent-ink hover:underline" routerLink="/finance">{{ 'advances.openInvoices' | translate }}</a>
+          <a class="mt-2 inline-block text-[12px] font-medium underline" routerLink="/finance">{{ 'advances.openInvoices' | translate }}</a>
         }
       </section>
 
@@ -53,8 +55,7 @@ import { AdvanceInvoiceDialogComponent } from './advance-invoice-dialog.componen
                                     [baseAmount]="baseAmount()" [sourceLabel]="sourceLabel()"
                                     (created)="onCreated()" (closed)="open.set(false)" />
       }
-    }
-  `,
+    }`,
 })
 export class AdvancesPanelComponent {
   private api = inject(AdvancesApi);
@@ -103,12 +104,13 @@ export class AdvancesPanelComponent {
     this.invoices.load(undefined, true);
   }
 
+  /** The status chip's tone (same cases as bento-crm's badge). */
   statusBadge(a: Invoice): string {
     switch (a.status) {
-      case 'Paid': return 'badge-success';
-      case 'Overdue': return 'badge-danger';
-      case 'Pending': return (a.amountPaid || 0) > 0 ? 'badge-warning' : 'badge-neutral';
-      default: return 'badge-neutral';
+      case 'Paid': return 'chip-pos';
+      case 'Overdue': return 'chip-neg';
+      case 'Pending': return (a.amountPaid || 0) > 0 ? 'chip-neutral text-conf-mid' : 'chip-neutral';
+      default: return 'chip-neutral';
     }
   }
 

@@ -1,66 +1,60 @@
 import { Component, computed, inject, input, model, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RelatedEntityService } from '../services/related-entity.service';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
 import { EntityLink, findKind, isLinked } from './related-entity.model';
 
 /**
  * Optional "what is this about?" picker: choose a kind of record (deal, proposal, customer,
  * prospect, …) and then the record itself. Leaving either empty means no link, which is a valid
- * state — nothing here is mandatory.
+ * state: nothing here is mandatory.
  *
  * Two-way bound via the `link` model, so the same control serves the create and the edit flows
- * of both tasks and tickets.
+ * of both tasks and tickets. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-related-entity-picker',
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule, TranslatePipe],
+  host: { class: 'block' },
   template: `
-    <div class="space-y-3">
-      <div>
-        <label for="kind-select" class="field-label mb-1.5">
-          {{ label() }} <span class="text-ink-3 normal-case font-medium">(optional)</span>
-        </label>
-        <select
-          id="kind-select"
-          [ngModel]="selectedKind()"
-          (ngModelChange)="onKindChange($event)"
-          class="input-field w-full">
-          <option value="">Not linked</option>
+    <div class="grid gap-3">
+      <label>
+        <span class="field-label">{{ label() || ('nx.atk.rel.label' | translate) }} <span class="font-normal text-faint">{{ 'nx.atk.optional' | translate }}</span></span>
+        <select class="field" [ngModel]="selectedKind()" (ngModelChange)="onKindChange($event)">
+          <option value="">{{ 'nx.atk.rel.notLinked' | translate }}</option>
           @for (kind of kinds(); track kind.key) {
-            <option [value]="kind.key">{{ kind.label }}</option>
+            <option [value]="kind.key">{{ kindLabel(kind.key) }}</option>
           }
         </select>
-      </div>
+      </label>
 
       @if (selectedKind()) {
-        <div>
-          <label for="entity-select" class="field-label mb-1.5">{{ selectedKindLabel() }}</label>
-          <select
-            id="entity-select"
-            [ngModel]="selectedId()"
-            (ngModelChange)="onEntityChange($event)"
-            class="input-field w-full">
-            <option value="">Select…</option>
+        <label>
+          <span class="field-label">{{ selectedKindLabel() }}</span>
+          <select class="field" [ngModel]="selectedId()" (ngModelChange)="onEntityChange($event)">
+            <option value="">{{ 'nx.atk.rel.select' | translate }}</option>
             @for (option of options(); track option.id) {
               <option [value]="option.id">{{ option.label }}</option>
             }
           </select>
           @if (options().length === 0) {
-            <p class="text-xs text-ink-3 italic mt-1">No {{ selectedKindLabel().toLowerCase() }} records yet.</p>
+            <span class="mt-1 block text-[12px] text-secondary">{{ 'nx.atk.rel.noRecords' | translate: { kind: selectedKindLabel().toLowerCase() } }}</span>
           }
-        </div>
+        </label>
       }
     </div>
-  `
+  `,
 })
 export class RelatedEntityPickerComponent {
   private related = inject(RelatedEntityService);
+  private i18n = inject(TranslationService);
 
   /** Two-way bound link. An empty object (or a half-filled one) means "not linked". */
   link = model<EntityLink>({});
 
-  label = input('Related To');
+  /** Already translated; empty shows "Related to". */
+  label = input('');
 
   /** Restricts the offered kinds; defaults to every kind. */
   kindKeys = input<readonly string[] | undefined>(undefined);
@@ -68,7 +62,7 @@ export class RelatedEntityPickerComponent {
   kinds = computed(() => this.related.kindsFor(this.kindKeys()));
 
   /**
-   * Holds the kind while no record has been picked yet — at that point the link is empty and so
+   * Holds the kind while no record has been picked yet: at that point the link is empty and so
    * carries no kind of its own. Once a record is chosen the link is authoritative, which also
    * keeps the two in step when the parent swaps in a different task's link.
    */
@@ -80,7 +74,7 @@ export class RelatedEntityPickerComponent {
     return kind && this.kinds().some(k => k.key === kind.key) ? kind.key : '';
   });
 
-  selectedKindLabel = computed(() => findKind(this.selectedKind())?.label ?? 'Record');
+  selectedKindLabel = computed(() => findKind(this.selectedKind()) ? this.kindLabel(this.selectedKind()) : this.i18n.t('nx.atk.rel.record'));
   selectedId = computed(() => (isLinked(this.link()) ? this.link().relatedEntityId! : ''));
   options = computed(() => this.related.optionsFor(this.selectedKind()));
 
@@ -95,4 +89,7 @@ export class RelatedEntityPickerComponent {
     const kind = findKind(this.selectedKind());
     this.link.set(kind && id ? { relatedEntityType: kind.type, relatedEntityId: id } : {});
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  kindLabel(key: string): string { return this.i18n.t('nx.e.relKind.' + key); }
 }

@@ -1,393 +1,284 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { CrmStateService, CrmUser, RoleId } from '../services/crm-state.service';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
 import { RoleBadgeComponent } from '../shared/role-badge.component';
 import { errorMessage } from '../shared/error-message.util';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslationService } from '../services/translation.service';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { SegOption, SegmentedComponent } from '../kit/segmented.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
+import { ToggleComponent } from '../kit/toggle.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
 import { AuthApiService } from '../core/services/auth-api.service';
 
+const ROLE_IDS: RoleId[] = ['admin', 'manager', 'salesperson', 'support', 'viewer'];
+const THEMES: CrmUser['preferences']['theme'][] = ['light', 'dark', 'system'];
+type NotifyKey = 'notifyOnLeadAssign' | 'notifyOnDealUpdate' | 'notifyOnMention';
+
+/**
+ * A user's profile: /profile for the signed-in user, /settings/users/:userId for anyone else.
+ * Identity (name, job title, phone), role and team, notification / appearance / language
+ * preferences, collaboration groups, activity and deactivation. Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-user-profile',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, UserAvatarComponent, RoleBadgeComponent, MatIconModule, PageHeaderComponent, EmptyStateComponent],
+  imports: [FormsModule, RouterLink, DatePipe, TranslatePipe, RoleBadgeComponent, PageComponent, SegmentedComponent, AvatarComponent, IconComponent, ToggleComponent, EmptyStateComponent],
   template: `
-    <div class="page">
-      <app-page-header
-        [title]="isOwnProfile() ? 'My profile' : 'User profile'"
-        [subtitle]="isOwnProfile() ? 'Your details, preferences and activity' : 'Account details, role and activity'"
-        [backLink]="isOwnProfile() ? null : '/settings/users'"
-        backLabel="Users" />
+    <app-page [label]="(isOwnProfile() ? 'nx.sta.profile.mine' : 'nx.sta.profile.user') | translate" [figure]="heroFigure()" [trailing]="heroTrailing()">
+      <p class="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-secondary">
+        @if (!isOwnProfile()) {
+          <a routerLink="/settings/users" class="btn btn-white btn-sm">
+            <app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" />{{ 'nx.set.users' | translate }}
+          </a>
+        }
+        <span>{{ (isOwnProfile() ? 'nx.sta.profile.mineSubtitle' : 'nx.sta.profile.userSubtitle') | translate }}</span>
+      </p>
 
       @if (user(); as u) {
-        <!-- PROFILE HEADER CARD -->
-        <div class="card p-5 space-y-5">
-          <div class="flex items-start justify-between gap-3">
-            <div class="flex items-start gap-4 min-w-0">
-              <!-- Avatar size 56 -->
-              <div class="shrink-0"><app-user-avatar [userId]="u.id" [size]="56"></app-user-avatar></div>
+        <div class="grid gap-2">
+          <!-- Identity -->
+          <section class="card px-5 py-4">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex min-w-0 flex-col items-center gap-4 min-[640px]:flex-row min-[640px]:items-start">
+                <app-avatar [name]="u.displayName" [size]="56" />
+                <div class="min-w-0 text-center min-[640px]:text-start">
+                  <div class="flex flex-wrap items-center justify-center gap-2 min-[640px]:justify-start">
+                    @if (isEditingName()) {
+                      <input class="field h-9 w-56" [(ngModel)]="editName" [attr.aria-label]="'nx.sta.users.displayName' | translate" (keydown.enter)="toggleEditName()" />
+                    } @else {
+                      <h2 class="text-[18px] font-medium">{{ u.displayName }}</h2>
+                    }
+                    @if (canEdit()) {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditName()"
+                        [attr.aria-label]="(isEditingName() ? 'nx.sta.profile.saveName' : 'nx.sta.profile.editName') | translate">
+                        <app-icon [name]="isEditingName() ? 'check' : 'edit'" [size]="16" /></button>
+                    }
+                  </div>
 
-              <div class="min-w-0 space-y-1">
-                <div class="flex items-center gap-2 flex-wrap">
-                  @if (isEditingName()) {
-                    <input
-                      [(ngModel)]="editName"
-                      class="input-field"
-                    />
-                  } @else {
-                    <h2 class="section-title">{{ u.displayName }}</h2>
-                  }
-                  @if (canEdit()) {
-                    <button
-                      (click)="toggleEditName()"
-                      class="btn-icon btn-sm"
-                      [attr.aria-label]="isEditingName() ? 'Save name' : 'Edit name'"
-                    >
-                      <mat-icon class="icon-sm">
-                        {{ isEditingName() ? 'check' : 'edit' }}
-                      </mat-icon>
-                    </button>
-                  }
+                  <div class="mt-1 flex flex-wrap items-center justify-center gap-2 min-[640px]:justify-start">
+                    @if (isEditingJobTitle()) {
+                      <input class="field h-9 w-56" [(ngModel)]="editJobTitle" [attr.aria-label]="'nx.sta.users.jobTitle' | translate" (keydown.enter)="toggleEditJobTitle()" />
+                    } @else {
+                      <span class="text-[14px] text-secondary">{{ u.jobTitle || ('profile.noJobTitle' | translate) }}</span>
+                    }
+                    @if (canEdit()) {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditJobTitle()"
+                        [attr.aria-label]="(isEditingJobTitle() ? 'nx.sta.profile.saveJobTitle' : 'nx.sta.profile.editJobTitle') | translate">
+                        <app-icon [name]="isEditingJobTitle() ? 'check' : 'edit'" [size]="16" /></button>
+                    }
+                  </div>
+
+                  <p class="mt-1.5 text-[12px] text-secondary">{{ 'nx.sta.idLabel' | translate }} <span dir="ltr">{{ u.id }}</span></p>
                 </div>
-
-                <div class="flex items-center gap-1 flex-wrap">
-                  @if (isEditingJobTitle()) {
-                    <input
-                      [(ngModel)]="editJobTitle"
-                      class="input-field"
-                    />
-                  } @else {
-                    <span class="text-sm text-ink-3">{{ u.jobTitle || 'No job title' }}</span>
-                  }
-                  @if (canEdit()) {
-                    <button
-                      (click)="toggleEditJobTitle()"
-                      class="btn-icon btn-sm"
-                      [attr.aria-label]="isEditingJobTitle() ? 'Save job title' : 'Edit job title'"
-                    >
-                      <mat-icon class="icon-sm">
-                        {{ isEditingJobTitle() ? 'check' : 'edit' }}
-                      </mat-icon>
-                    </button>
-                  }
-                </div>
-
-                <div class="t-mono text-ink-3 break-all">ID: {{ u.id }}</div>
               </div>
+              <span class="chip flex-none" [class]="u.isActive ? 'chip-pos' : 'chip-neutral'">{{ (u.isActive ? 'profile.active' : 'profile.inactive') | translate }}</span>
             </div>
 
-            <!-- Active / Inactive Badge -->
-            <span
-              [class]="u.isActive ? 'badge-success' : 'badge-neutral'"
-              class="badge"
-            >
-              {{ u.isActive ? 'Active' : 'Inactive' }}
-            </span>
-          </div>
-
-          <!-- Email & Phone info grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-line-soft">
-            <div>
-              <span class="field-label mb-1">Email (can't be changed)</span>
-              <span class="text-sm text-ink break-all">{{ u.email }}</span>
-            </div>
-            <div>
-              <div class="flex items-center gap-1 mb-1 min-h-7">
-                <span class="field-label">Phone</span>
-                @if (canEdit()) {
-                  <button
-                    (click)="toggleEditPhone()"
-                    class="btn-icon btn-sm"
-                    [attr.aria-label]="isEditingPhone() ? 'Save phone' : 'Edit phone'"
-                  >
-                    <mat-icon class="icon-sm">
-                      {{ isEditingPhone() ? 'check' : 'edit' }}
-                    </mat-icon>
-                  </button>
-                }
-              </div>
-              @if (isEditingPhone()) {
-                <input
-                  [(ngModel)]="editPhone"
-                  class="input-field w-full max-w-xs"
-                />
-              } @else {
-                <span class="text-sm text-ink num">{{ u.phone || '—' }}</span>
-              }
-            </div>
-          </div>
-        </div>
-
-        <!-- Tabs -->
-        <div class="tabs" role="tablist">
-          @for (tab of visibleTabs(); track tab.id) {
-            <button role="tab" class="tab" [class.is-active]="profileTab() === tab.id" [attr.aria-selected]="profileTab() === tab.id" (click)="profileTab.set(tab.id)">
-              {{ tab.label }}
-            </button>
-          }
-        </div>
-
-        @if (profileTab() === 'profile') {
-        <!-- ROLE & TEAM SECTION -->
-        <div class="card p-5 space-y-4">
-          <h3 class="card-title">Role and team</h3>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <!-- Role -->
-            <div class="space-y-2">
-              <label for="system_role" class="field-label">System role</label>
-              @if (isAdmin()) {
-                <div class="space-y-1">
-                  <select id="system_role"
-                    [value]="u.roleId"
-                    (change)="updateUserRole(u.id, $event)"
-                    class="input-field max-w-xs"
-                  >
-                    <option value="admin">Admin</option>
-                    <option value="manager">Manager</option>
-                    <option value="salesperson">Sales</option>
-                    <option value="support">Support</option>
-                    <option value="viewer">Viewer</option>
-                  </select>
-                  @if (roleError()) {
-                    <p class="field-error">{{ roleError() }}</p>
-                  }
-                </div>
-              } @else {
-                <div>
-                  <app-role-badge [roleId]="u.roleId"></app-role-badge>
-                </div>
-              }
-            </div>
-
-            <!-- Team -->
-            <div class="space-y-2">
-              <span class="field-label">Team</span>
+            <div class="mt-4 grid gap-4 border-t border-line pt-4 min-[640px]:grid-cols-2">
               <div>
-                @if (u.teamId) {
-                  <a
-                    routerLink="/settings/teams"
-                    class="btn-secondary btn-sm"
-                  >
-                    <mat-icon class="icon-sm">groups</mat-icon>
-                    {{ getTeamName(u.teamId) }}
-                  </a>
+                <p class="field-label">{{ 'nx.col.email' | translate }} ({{ 'profile.immutable' | translate }})</p>
+                <p class="text-[14px] font-semibold" dir="ltr">{{ u.email }}</p>
+              </div>
+              <div>
+                <div class="mb-1.5 flex items-center gap-1.5">
+                  <span class="text-[12px] font-medium text-secondary">{{ 'profile.phone' | translate }}</span>
+                  @if (canEdit()) {
+                    <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditPhone()"
+                      [attr.aria-label]="(isEditingPhone() ? 'nx.sta.profile.savePhone' : 'nx.sta.profile.editPhone') | translate">
+                      <app-icon [name]="isEditingPhone() ? 'check' : 'edit'" [size]="16" /></button>
+                  }
+                </div>
+                @if (isEditingPhone()) {
+                  <input class="field max-w-[320px]" dir="ltr" [(ngModel)]="editPhone" [attr.aria-label]="'profile.phone' | translate" (keydown.enter)="toggleEditPhone()" />
                 } @else {
-                  <span class="text-sm text-ink-3">Unassigned</span>
+                  <p class="text-[14px] font-semibold" dir="ltr">{{ u.phone || '—' }}</p>
                 }
               </div>
             </div>
-          </div>
-        </div>
-        }
+          </section>
 
-        @if (profileTab() === 'preferences') {
-        <!-- PREFERENCES SECTION -->
-        <div class="card p-5 space-y-5">
-          <h3 class="card-title">Notification preferences</h3>
+          <app-segmented class="max-w-[560px]" [options]="segments()" [value]="profileTab()" (valueChange)="profileTab.set($event)" />
 
-          <div class="space-y-4">
-            <label class="switch-row" for="pref-lead-assign">
-              <button type="button" id="pref-lead-assign" role="switch" class="switch" [attr.aria-checked]="u.preferences.notifyOnLeadAssign"
-                      aria-label="Notify on lead assignment" (click)="togglePreference(u, 'notifyOnLeadAssign')"></button>
-              <span>
-                <span class="row-title">Notify on lead assignment</span>
-                <span class="row-hint">Send alerts when a lead is assigned to you</span>
-              </span>
-            </label>
-
-            <label class="switch-row" for="pref-deal-update">
-              <button type="button" id="pref-deal-update" role="switch" class="switch" [attr.aria-checked]="u.preferences.notifyOnDealUpdate"
-                      aria-label="Notify on deal updates" (click)="togglePreference(u, 'notifyOnDealUpdate')"></button>
-              <span>
-                <span class="row-title">Notify on deal updates</span>
-                <span class="row-hint">Receive updates when status or stage changes on your deals</span>
-              </span>
-            </label>
-
-            <label class="switch-row" for="pref-mention">
-              <button type="button" id="pref-mention" role="switch" class="switch" [attr.aria-checked]="u.preferences.notifyOnMention"
-                      aria-label="Notify on mentions" (click)="togglePreference(u, 'notifyOnMention')"></button>
-              <span>
-                <span class="row-title">Notify on mentions</span>
-                <span class="row-hint">Get notified immediately when mentioned in group chats</span>
-              </span>
-            </label>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-5 border-t border-line-soft">
-            <label class="field">
-              <span class="field-label">Appearance</span>
-              <select [value]="u.preferences.theme" (change)="changeTheme(u, $event)" class="input-field">
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-                <option value="system">System</option>
-              </select>
-            </label>
-
-            <label class="field">
-              <span class="field-label">Interface language</span>
-              <select [value]="u.preferences.language" (change)="changeLanguage(u, $event)" class="input-field">
-                @for (lang of translation.availableLanguages; track lang.code) {
-                  <option [value]="lang.code">{{ lang.nativeLabel }} ({{ lang.code }})</option>
-                }
-              </select>
-            </label>
-          </div>
-        </div>
-        }
-
-        @if (profileTab() === 'groups') {
-        <!-- GROUPS SECTION -->
-        <div class="card p-5 space-y-4">
-          <div class="flex items-center gap-2">
-            <h3 class="card-title">Collaboration groups</h3>
-            <span class="badge badge-neutral">
-              {{ getUserGroups(u.id).length }}
-            </span>
-          </div>
-
-          <div class="flex flex-wrap gap-2">
-            @for (grp of getUserGroups(u.id); track grp.id) {
-              <a
-                [routerLink]="['/groups']"
-                [queryParams]="{ groupId: grp.id }"
-                class="btn-secondary btn-sm"
-              >
-                {{ grp.name }}
-              </a>
-            } @empty {
-              <span class="text-sm text-ink-3">This user does not belong to any collaboration groups.</span>
-            }
-          </div>
-        </div>
-        }
-
-        @if (profileTab() === 'security' && isOwnProfile()) {
-        <!-- SECURITY: the account's password and sessions, and this organization's membership -->
-        <div class="card p-5 space-y-4">
-          <h3 class="card-title">Password</h3>
-          <p class="text-sm text-ink-2">One password for every organization you belong to. Changing it signs you out on your other devices.</p>
-          @if (passwordMessage()) {
-            <div class="alert alert-success" role="status">{{ passwordMessage() }}</div>
-          }
-          @if (passwordError()) {
-            <div class="alert alert-danger" role="alert">{{ passwordError() }}</div>
-          }
-          <form (ngSubmit)="changePassword()" class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-            <div>
-              <label for="current_password" class="field-label mb-1.5">Current password</label>
-              <input id="current_password" [(ngModel)]="currentPassword" name="currentPassword" type="password"
-                autocomplete="current-password" required class="input-field w-full" />
-            </div>
-            <div>
-              <label for="new_password" class="field-label mb-1.5">New password</label>
-              <input id="new_password" [(ngModel)]="newPassword" name="newPassword" type="password"
-                autocomplete="new-password" required minlength="12" class="input-field w-full" />
-            </div>
-            <div>
-              <label for="confirm_new_password" class="field-label mb-1.5">Confirm new password</label>
-              <input id="confirm_new_password" [(ngModel)]="confirmNewPassword" name="confirmNewPassword" type="password"
-                autocomplete="new-password" required class="input-field w-full" />
-            </div>
-            <div class="sm:col-span-3 flex justify-end">
-              <button type="submit" class="btn-primary btn-sm" [disabled]="busy()">Change password</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="card p-5 space-y-3">
-          <h3 class="card-title">Sessions</h3>
-          <p class="text-sm text-ink-2">Sign out of Bento on every device and in every organization, this one included. Use it if a device was lost or shared.</p>
-          @if (confirmSignOutEverywhere()) {
-            <div class="alert alert-danger flex-col items-stretch" role="alert">
-              <p>Sign out everywhere now?</p>
-              <div class="flex flex-wrap items-center gap-2">
-                <button (click)="confirmSignOutEverywhere.set(false)" class="btn-secondary btn-sm">Cancel</button>
-                <button (click)="signOutEverywhere()" class="btn-danger btn-sm" [disabled]="busy()">Sign out everywhere</button>
-              </div>
-            </div>
-          } @else {
-            <button (click)="confirmSignOutEverywhere.set(true)" class="btn-secondary btn-sm">Sign out everywhere</button>
-          }
-        </div>
-
-        <div class="card border-danger-line p-5 space-y-3">
-          <h3 class="card-title text-danger-ink">Leave {{ state.organization().name || 'this organization' }}</h3>
-          <p class="text-sm text-ink-2">You lose access to this organization's data. Your other organizations aren't affected, and an admin can invite you back.</p>
-          @if (leaveError()) {
-            <div class="alert alert-danger" role="alert">{{ leaveError() }}</div>
-          }
-          @if (confirmLeave()) {
-            <div class="alert alert-danger flex-col items-stretch" role="alert">
-              <p>Leave {{ state.organization().name || 'this organization' }}?</p>
-              <div class="flex flex-wrap items-center gap-2">
-                <button (click)="confirmLeave.set(false)" class="btn-secondary btn-sm">Cancel</button>
-                <button (click)="leaveOrganization()" class="btn-danger btn-sm" [disabled]="busy()">Leave</button>
-              </div>
-            </div>
-          } @else {
-            <button (click)="confirmLeave.set(true)" class="btn-danger-soft btn-sm">Leave organization</button>
-          }
-        </div>
-        }
-
-        @if (profileTab() === 'activity') {
-        <!-- ACTIVITY SECTION -->
-        <div class="card p-5 space-y-4">
-          <h3 class="card-title">Activity details</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-ink">
-            <div>
-              <span class="field-label mb-1">Member since</span>
-              <span>{{ u.createdAt | date: 'dd MMMM yyyy, HH:mm' }}</span>
-            </div>
-            <div>
-              <span class="field-label mb-1">Last active</span>
-              <span>{{ getRelativeTime(u.lastActiveAt) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- DANGER ZONE (Admin only & not viewing own profile) -->
-        @if (isAdmin() && u.id !== state.currentUserId()) {
-          <div class="card border-danger-line p-5 space-y-3">
-            <h3 class="card-title text-danger-ink">Danger zone</h3>
-            <p class="text-sm text-ink-2">
-              Deactivating this user will remove them from all assigned teams. They will not be able to log in or schedule meetings until reactivated.
-            </p>
-
-            @if (showDeactivateConfirm()) {
-              <div class="alert alert-danger flex-col items-stretch" role="alert">
-                <p>Are you absolutely sure you want to deactivate {{ u.displayName }}?</p>
-                <div class="flex flex-wrap items-center gap-2">
-                  <button (click)="showDeactivateConfirm.set(false)" class="btn-secondary btn-sm">Cancel</button>
-                  <button (click)="deactivateAccount(u.id)" class="btn-danger btn-sm">Confirm deactivation</button>
-                  @if (deactivateError()) {
-                    <span class="field-error">{{ deactivateError() }}</span>
+          @if (profileTab() === 'profile') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'profile.roleTeam' | translate }}</h2>
+              <div class="mt-3 grid gap-6 min-[640px]:grid-cols-2">
+                <div>
+                  @if (isAdmin()) {
+                    <label class="field-label" for="profile-role">{{ 'profile.systemRole' | translate }}</label>
+                    <select id="profile-role" class="field max-w-[320px]" [value]="u.roleId" (change)="updateUserRole(u.id, $event)">
+                      @for (r of roleIds; track r) { <option [value]="r" [selected]="r === u.roleId">{{ 'roles.' + r | translate }}</option> }
+                    </select>
+                    @if (roleError()) { <p class="field-error mt-1">{{ roleError() }}</p> }
+                  } @else {
+                    <p class="field-label">{{ 'profile.systemRole' | translate }}</p>
+                    <app-role-badge [roleId]="u.roleId" />
+                  }
+                </div>
+                <div>
+                  <p class="field-label">{{ 'profile.teamLink' | translate }}</p>
+                  @if (u.teamId) {
+                    <a routerLink="/settings/teams" class="btn btn-white btn-sm"><app-icon name="groups" [size]="16" />{{ getTeamName(u.teamId) }}</a>
+                  } @else {
+                    <span class="text-[13px] font-semibold text-secondary">— {{ 'nx.sta.unassigned' | translate }}</span>
                   }
                 </div>
               </div>
-            } @else {
-              <button (click)="showDeactivateConfirm.set(true)" class="btn-danger-soft btn-sm">Deactivate account</button>
+            </section>
+          }
+
+          @if (profileTab() === 'preferences') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'profile.notificationPrefs' | translate }}</h2>
+              <div class="mt-3 grid max-w-[480px] gap-2">
+                @for (p of notifyRows; track p.key) {
+                  <div class="tile flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div aria-hidden="true">
+                      <span class="block text-[13px] font-semibold">{{ p.label | translate }}</span>
+                      <span class="block text-[12px] text-secondary">{{ p.hint | translate }}</span>
+                    </div>
+                    <app-toggle [checked]="u.preferences[p.key]" (checkedChange)="togglePreference(u, p.key)" [label]="p.label | translate" />
+                  </div>
+                }
+              </div>
+
+              <div class="mt-4 border-t border-line pt-4">
+                <label class="field-label" for="profile-theme">{{ 'nx.sta.profile.appearance' | translate }}</label>
+                <select id="profile-theme" class="field max-w-[320px]" [value]="u.preferences.theme" (change)="changeTheme(u, $event)">
+                  @for (t of themes; track t) { <option [value]="t" [selected]="t === u.preferences.theme">{{ 'nx.e.theme.' + t | translate }}</option> }
+                </select>
+              </div>
+
+              <div class="mt-4 border-t border-line pt-4">
+                <label class="field-label" for="profile-language">{{ 'profile.interfaceLanguage' | translate }}</label>
+                <select id="profile-language" class="field max-w-[320px]" [value]="u.preferences.language" (change)="changeLanguage(u, $event)">
+                  @for (lang of translation.availableLanguages; track lang.code) {
+                    <option [value]="lang.code" [selected]="lang.code === u.preferences.language">{{ lang.nativeLabel }} ({{ lang.code }})</option>
+                  }
+                </select>
+              </div>
+            </section>
+          }
+
+          @if (profileTab() === 'groups') {
+            <section class="card px-5 py-4">
+              <div class="flex items-center gap-2">
+                <h2 class="card-title">{{ 'nx.sta.profile.groups' | translate }}</h2>
+                <span class="chip chip-neutral num">{{ getUserGroups(u.id).length }}</span>
+              </div>
+              <div class="mt-3 flex flex-wrap gap-1.5">
+                @for (grp of getUserGroups(u.id); track grp.id) {
+                  <a [routerLink]="['/groups']" [queryParams]="{ groupId: grp.id }" class="btn btn-white btn-sm"># {{ grp.name }}</a>
+                } @empty {
+                  <span class="text-[13px] text-secondary">{{ 'nx.sta.profile.noGroups' | translate }}</span>
+                }
+              </div>
+            </section>
+          }
+
+          @if (profileTab() === 'security' && isOwnProfile()) {
+            <!-- The account's password and sessions, and this organization's membership (bento-crm af1c5ff). -->
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'nx.id.sec.password' | translate }}</h2>
+              <p class="mt-1 text-[13px] text-secondary">{{ 'nx.id.sec.passwordText' | translate }}</p>
+              @if (passwordMessage()) { <p class="tile mt-3 px-4 py-3 text-[13px]" role="status">{{ passwordMessage() }}</p> }
+              @if (passwordError()) { <p class="field-error mt-3" role="alert">{{ passwordError() }}</p> }
+              <form (ngSubmit)="changePassword()" class="mt-3 grid grid-cols-1 items-end gap-4 min-[640px]:grid-cols-3">
+                <div><label for="current_password" class="field-label">{{ 'nx.id.sec.current' | translate }}</label>
+                  <input id="current_password" class="field" [(ngModel)]="currentPassword" name="currentPassword" type="password" autocomplete="current-password" required /></div>
+                <div><label for="new_password" class="field-label">{{ 'nx.id.sec.new' | translate }}</label>
+                  <input id="new_password" class="field" [(ngModel)]="newPassword" name="newPassword" type="password" autocomplete="new-password" required minlength="12" /></div>
+                <div><label for="confirm_new_password" class="field-label">{{ 'nx.id.sec.confirm' | translate }}</label>
+                  <input id="confirm_new_password" class="field" [(ngModel)]="confirmNewPassword" name="confirmNewPassword" type="password" autocomplete="new-password" required /></div>
+                <div class="flex justify-end min-[640px]:col-span-3"><button type="submit" class="btn btn-black btn-sm" [disabled]="busy()">{{ 'nx.id.sec.change' | translate }}</button></div>
+              </form>
+            </section>
+
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'nx.id.sec.sessions' | translate }}</h2>
+              <p class="mt-1 text-[13px] text-secondary">{{ 'nx.id.sec.sessionsText' | translate }}</p>
+              @if (confirmSignOutEverywhere()) {
+                <div class="tile mt-3 p-4" role="alert">
+                  <p class="text-[13px] font-semibold">{{ 'nx.id.sec.signOutAllConfirm' | translate }}</p>
+                  <div class="mt-3 flex flex-wrap items-center gap-1">
+                    <button type="button" class="btn btn-white btn-sm" (click)="confirmSignOutEverywhere.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+                    <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="signOutEverywhere()" [disabled]="busy()">{{ 'nx.id.sec.signOutAll' | translate }}</button>
+                  </div>
+                </div>
+              } @else {
+                <button type="button" class="btn btn-white btn-sm mt-3" (click)="confirmSignOutEverywhere.set(true)">{{ 'nx.id.sec.signOutAll' | translate }}</button>
+              }
+            </section>
+
+            <section class="card px-5 py-4">
+              <h2 class="card-title text-danger">{{ 'nx.id.sec.leave' | translate: { name: state.organization().name || ('nx.id.sec.thisOrg' | translate) } }}</h2>
+              <p class="mt-1 text-[13px] text-secondary">{{ 'nx.id.sec.leaveText' | translate }}</p>
+              @if (leaveError()) { <p class="field-error mt-3" role="alert">{{ leaveError() }}</p> }
+              @if (confirmLeave()) {
+                <div class="tile mt-3 p-4" role="alert">
+                  <p class="text-[13px] font-semibold">{{ 'nx.id.sec.leaveConfirm' | translate: { name: state.organization().name || ('nx.id.sec.thisOrg' | translate) } }}</p>
+                  <div class="mt-3 flex flex-wrap items-center gap-1">
+                    <button type="button" class="btn btn-white btn-sm" (click)="confirmLeave.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+                    <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="leaveOrganization()" [disabled]="busy()">{{ 'nx.id.sec.leaveButton' | translate }}</button>
+                  </div>
+                </div>
+              } @else {
+                <button type="button" class="btn btn-sm mt-3 bg-neg-bg text-neg" (click)="confirmLeave.set(true)">{{ 'nx.id.sec.leaveOrg' | translate }}</button>
+              }
+            </section>
+          }
+
+          @if (profileTab() === 'activity') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'nx.sta.profile.activityDetails' | translate }}</h2>
+              <div class="mt-3 grid gap-4 min-[640px]:grid-cols-2">
+                <div>
+                  <p class="field-label">{{ 'nx.sta.profile.memberSince' | translate }}</p>
+                  <p class="num text-[13px] font-semibold">{{ u.createdAt | date: 'dd MMMM yyyy, HH:mm' }}</p>
+                </div>
+                <div>
+                  <p class="field-label">{{ 'nx.sta.profile.lastActive' | translate }}</p>
+                  <p class="text-[13px] font-semibold">{{ getRelativeTime(u.lastActiveAt) }}</p>
+                </div>
+              </div>
+            </section>
+
+            <!-- Danger zone: admins only, never on one's own profile. -->
+            @if (isAdmin() && u.id !== state.currentUserId()) {
+              <section class="card px-5 py-4">
+                <h2 class="card-title text-danger">{{ 'nx.sta.dangerZone' | translate }}</h2>
+                <p class="mt-2 text-[13px] text-secondary">{{ 'nx.sta.profile.dangerText' | translate }}</p>
+                @if (showDeactivateConfirm()) {
+                  <div class="tile mt-3 p-4">
+                    <p class="text-[13px] font-semibold">{{ 'nx.sta.profile.deactivateConfirm' | translate: { name: u.displayName } }}</p>
+                    <div class="mt-3 flex flex-wrap items-center gap-1">
+                      <button type="button" class="btn btn-white btn-sm" (click)="showDeactivateConfirm.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+                      <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="deactivateAccount(u.id)">{{ 'nx.sta.confirmDeactivation' | translate }}</button>
+                      @if (deactivateError()) { <span class="field-error ms-2">{{ deactivateError() }}</span> }
+                    </div>
+                  </div>
+                } @else {
+                  <button type="button" class="btn btn-sm mt-3 bg-neg-bg text-neg" (click)="showDeactivateConfirm.set(true)">{{ 'nx.sta.profile.deactivateAccount' | translate }}</button>
+                }
+              </section>
             }
-          </div>
-        }
-        }
+          }
+        </div>
       } @else {
-        <!-- 404 Empty State -->
-        <section class="card">
-          <app-empty-state icon="error_outline" title="User profile not found" text="The requested user account does not exist or may have been deleted permanently.">
-            <a routerLink="/settings/users" class="btn-secondary btn-sm">Return to list</a>
+        <section class="card px-5 py-4">
+          <app-empty-state icon="error" [title]="'nx.sta.profile.notFoundTitle' | translate" [text]="'nx.sta.profile.notFoundText' | translate">
+            <a routerLink="/settings/users" class="btn btn-white btn-sm">{{ 'nx.sta.profile.returnToList' | translate }}</a>
           </app-empty-state>
         </section>
       }
-    </div>
-  `
+    </app-page>
+  `,
 })
 export class UserProfileComponent {
   state = inject(CrmStateService);
@@ -399,86 +290,11 @@ export class UserProfileComponent {
   userId = signal<string | null>(null);
   profileTab = signal('profile');
   readonly profileTabs = [
-    { id: 'profile', label: 'Profile' },
-    { id: 'preferences', label: 'Preferences' },
-    { id: 'groups', label: 'Groups' },
-    { id: 'activity', label: 'Activity' },
+    { id: 'profile', label: 'profile.profile' },
+    { id: 'preferences', label: 'profile.preferences' },
+    { id: 'groups', label: 'profile.groups' },
+    { id: 'activity', label: 'profile.activity' },
   ];
-
-  /** The Security tab is about the signed-in person's own account, so it never shows on someone else's profile. */
-  visibleTabs = computed(() => this.isOwnProfile()
-    ? [...this.profileTabs, { id: 'security', label: 'Security' }]
-    : this.profileTabs);
-
-  // Security tab
-  currentPassword = '';
-  newPassword = '';
-  confirmNewPassword = '';
-  busy = signal(false);
-  passwordMessage = signal('');
-  passwordError = signal('');
-  confirmSignOutEverywhere = signal(false);
-  confirmLeave = signal(false);
-  leaveError = signal('');
-
-  changePassword(): void {
-    this.passwordMessage.set('');
-    this.passwordError.set('');
-    if (this.newPassword.length < 12) {
-      this.passwordError.set('Use at least 12 characters for the new password');
-      return;
-    }
-    if (this.newPassword !== this.confirmNewPassword) {
-      this.passwordError.set('The new passwords do not match');
-      return;
-    }
-    this.busy.set(true);
-    this.authApi.changePassword(this.currentPassword, this.newPassword).subscribe({
-      next: (session) => {
-        // The change ended every session, this one included; the answer is this device's new one.
-        this.state.startSession(session);
-        this.busy.set(false);
-        this.currentPassword = this.newPassword = this.confirmNewPassword = '';
-        this.passwordMessage.set('Password changed. You are signed out on your other devices.');
-      },
-      error: (err) => {
-        this.busy.set(false);
-        this.passwordError.set(errorMessage(err, 'Could not change the password. Please try again.'));
-      }
-    });
-  }
-
-  signOutEverywhere(): void {
-    this.busy.set(true);
-    this.authApi.signOutEverywhere().subscribe({
-      next: () => this.endLocalSession(),
-      error: (err) => {
-        this.busy.set(false);
-        this.confirmSignOutEverywhere.set(false);
-        this.passwordError.set(errorMessage(err, 'Could not sign out everywhere. Please try again.'));
-      }
-    });
-  }
-
-  leaveOrganization(): void {
-    this.leaveError.set('');
-    this.busy.set(true);
-    this.authApi.leaveOrganization().subscribe({
-      // This organization's session is over; signing in again opens one of the others.
-      next: () => this.endLocalSession(),
-      error: (err) => {
-        this.busy.set(false);
-        this.confirmLeave.set(false);
-        this.leaveError.set(errorMessage(err, 'Could not leave the organization. Please try again.'));
-      }
-    });
-  }
-
-  private endLocalSession(): void {
-    this.busy.set(false);
-    this.state.logout();
-    this.router.navigate(['/']);
-  }
 
   // Edit fields
   isEditingName = signal(false);
@@ -524,7 +340,7 @@ export class UserProfileComponent {
     const meId = this.state.currentUserId();
     const targetUser = this.user();
     if (!targetUser) return false;
-    
+
     // Admin can edit anyone, users can edit their own profiles
     return meId === targetUser.id || this.isAdmin();
   }
@@ -647,7 +463,7 @@ export class UserProfileComponent {
       this.state.updateUserRole(userId, val);
       this.roleError.set(null);
     } catch (err: unknown) {
-      this.roleError.set(errorMessage(err, 'Operation failed'));
+      this.roleError.set(errorMessage(err, this.translation.t('users.operationFailed')));
       // Reset select element visual state
       event.preventDefault();
     }
@@ -660,7 +476,7 @@ export class UserProfileComponent {
       this.deactivateError.set(null);
       this.router.navigate(['/settings/users']);
     } catch (err: unknown) {
-      this.deactivateError.set(errorMessage(err, 'Operation failed'));
+      this.deactivateError.set(errorMessage(err, this.translation.t('users.operationFailed')));
     }
   }
 
@@ -677,15 +493,206 @@ export class UserProfileComponent {
     const now = new Date();
     const diffMs = now.getTime() - new Date(date).getTime();
     const diffHrs = Math.floor(diffMs / (3600000));
-    
+
     if (diffHrs < 1) {
       const mins = Math.floor(diffMs / 60000);
-      return mins <= 1 ? 'Just active' : `Active ${mins} minutes ago`;
+      return mins <= 1 ? this.translation.t('nx.sta.profile.justActive') : this.translation.t('nx.sta.profile.activeMinutes', { n: mins });
     }
     if (diffHrs < 24) {
-      return `Active ${diffHrs} hours ago`;
+      return this.translation.t('nx.sta.profile.activeHours', { n: diffHrs });
     }
     const days = Math.floor(diffHrs / 24);
-    return days === 1 ? 'Active yesterday' : `Active ${days} days ago`;
+    return days === 1 ? this.translation.t('nx.sta.profile.activeYesterday') : this.translation.t('nx.sta.profile.activeDays', { n: days });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly roleIds = ROLE_IDS;
+  protected readonly themes = THEMES;
+  protected readonly notifyRows: { key: NotifyKey; label: string; hint: string }[] = [
+    { key: 'notifyOnLeadAssign', label: 'profile.notifyLeadAssign', hint: 'profile.notifyLeadAssignDesc' },
+    { key: 'notifyOnDealUpdate', label: 'profile.notifyDealUpdate', hint: 'profile.notifyDealUpdateDesc' },
+    { key: 'notifyOnMention', label: 'profile.notifyMentions', hint: 'profile.notifyMentionsDesc' },
+  ];
+  /** The Security tab is about the signed-in person's own account, so it never shows on someone else's profile. */
+  visibleTabs = computed(() => this.isOwnProfile() ? [...this.profileTabs, { id: 'security', label: 'nx.id.sec.tab' }] : this.profileTabs);
+
+  // Security tab (bento-crm af1c5ff)
+  currentPassword = '';
+  newPassword = '';
+  confirmNewPassword = '';
+  busy = signal(false);
+  passwordMessage = signal('');
+  passwordError = signal('');
+  confirmSignOutEverywhere = signal(false);
+  confirmLeave = signal(false);
+  leaveError = signal('');
+
+  changePassword(): void {
+    this.passwordMessage.set('');
+    this.passwordError.set('');
+    if (this.newPassword.length < 12) {
+      this.passwordError.set(this.translation.t('nx.id.sec.tooShort'));
+      return;
+    }
+    if (this.newPassword !== this.confirmNewPassword) {
+      this.passwordError.set(this.translation.t('nx.id.sec.mismatch'));
+      return;
+    }
+    this.busy.set(true);
+    this.authApi.changePassword(this.currentPassword, this.newPassword).subscribe({
+      next: session => {
+        // The change ended every session, this one included; the answer is this device's new one.
+        this.state.startSession(session);
+        this.busy.set(false);
+        this.currentPassword = this.newPassword = this.confirmNewPassword = '';
+        this.passwordMessage.set(this.translation.t('nx.id.sec.changed'));
+      },
+      error: err => {
+        this.busy.set(false);
+        this.passwordError.set(errorMessage(err, this.translation.t('nx.id.sec.changeFailed')));
+      },
+    });
+  }
+
+  signOutEverywhere(): void {
+    this.busy.set(true);
+    this.authApi.signOutEverywhere().subscribe({
+      next: () => this.endLocalSession(),
+      error: err => {
+        this.busy.set(false);
+        this.confirmSignOutEverywhere.set(false);
+        this.passwordError.set(errorMessage(err, this.translation.t('nx.id.sec.signOutFailed')));
+      },
+    });
+  }
+
+  leaveOrganization(): void {
+    this.leaveError.set('');
+    this.busy.set(true);
+    this.authApi.leaveOrganization().subscribe({
+      // This organization's session is over; signing in again opens one of the others.
+      next: () => this.endLocalSession(),
+      error: err => {
+        this.busy.set(false);
+        this.confirmLeave.set(false);
+        this.leaveError.set(errorMessage(err, this.translation.t('nx.id.sec.leaveFailed')));
+      },
+    });
+  }
+
+  private endLocalSession(): void {
+    this.busy.set(false);
+    this.state.logout();
+    void this.router.navigate(['/']);
+  }
+
+  protected segments = computed<SegOption[]>(() => this.visibleTabs().map(t => ({ value: t.id, label: this.translation.t(t.label) })));
+  /** Hero figure: how many collaboration groups the user is in. */
+  protected heroFigure(): string {
+    const u = this.user();
+    return u ? '' + this.getUserGroups(u.id).length : '—';
+  }
+  protected heroTrailing(): string {
+    const u = this.user();
+    if (!u) return '';
+    return ' ' + this.translation.t(this.getUserGroups(u.id).length === 1 ? 'nx.sta.profile.group1' : 'nx.sta.profile.groupN');
+  }
+
+  // Voice commands of this page (voice/commands/admin.commands.ts) act through these.
+  /** The profile on screen, once the user list has arrived. */
+  private async shown(): Promise<CrmUser> {
+    for (let waited = 0; !this.user() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const u = this.user();
+    if (!u) throw new VoiceError('nx.sta.voice.noProfile');
+    return u;
+  }
+  private async editable(): Promise<CrmUser> {
+    const u = await this.shown();
+    if (!this.canEdit()) throw new VoiceError('nx.sta.voice.notAllowed');
+    return u;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'profile.tab': tab => {
+      if (!this.visibleTabs().some(t => t.id === tab)) throw new VoiceError('nx.voice.notFound', { name: String(tab) });
+      this.profileTab.set(String(tab));
+    },
+    // Name, job title, phone: typed into the inline field, then saved by the field's own check button.
+    'profile.name': async to => {
+      await this.editable();
+      if (!this.isEditingName()) this.toggleEditName();
+      this.editName = String(to);
+      this.toggleEditName();
+    },
+    'profile.jobTitle': async to => {
+      await this.editable();
+      if (!this.isEditingJobTitle()) this.toggleEditJobTitle();
+      this.editJobTitle = String(to);
+      this.toggleEditJobTitle();
+    },
+    'profile.phone': async to => {
+      await this.editable();
+      if (!this.isEditingPhone()) this.toggleEditPhone();
+      this.editPhone = String(to);
+      this.toggleEditPhone();
+    },
+    /** A notification switch: flipped only when it is not already as asked. */
+    'profile.notify': async (key, on) => {
+      const u = await this.editable();
+      const k = key as NotifyKey;
+      this.profileTab.set('preferences');
+      if (u.preferences[k] !== (on === true)) this.togglePreference(u, k);
+    },
+    'profile.theme': async theme => {
+      const u = await this.editable();
+      const value = String(theme) as CrmUser['preferences']['theme'];
+      if (!THEMES.includes(value)) throw new VoiceError('nx.voice.notFound', { name: String(theme) });
+      this.profileTab.set('preferences');
+      // Same two paths as the Appearance selector.
+      if (this.isSelf()) {
+        this.state.updateOwnProfile({ theme: value });
+        this.applyTheme(value);
+        return;
+      }
+      this.state.updateUser(u.id, { preferences: { ...u.preferences, theme: value } });
+    },
+    /** The role selector of the profile: administrators only, as on the page. */
+    'profile.role': async role => {
+      const u = await this.shown();
+      if (!this.isAdmin()) throw new VoiceError('nx.sta.voice.notAllowed');
+      const roleId = String(role) as RoleId;
+      if (!ROLE_IDS.includes(roleId)) throw new VoiceError('nx.voice.notFound', { name: String(role) });
+      this.profileTab.set('profile');
+      try {
+        this.state.updateUserRole(u.id, roleId);
+        this.roleError.set(null);
+      } catch (err: unknown) {
+        this.roleError.set(errorMessage(err, this.translation.t('users.operationFailed')));
+        throw new VoiceError('nx.voice.failed');
+      }
+    },
+    /** Opens the Security tab on the part asked for; leaving and signing out everywhere still wait for the button. */
+    'profile.security': async part => {
+      await this.shown();
+      if (!this.isOwnProfile()) throw new VoiceError('nx.sta.voice.notAllowed');
+      this.profileTab.set('security');
+      if (part === 'signOutAll') this.confirmSignOutEverywhere.set(true);
+      else if (part === 'leave') this.confirmLeave.set(true);
+      else setTimeout(() => document.getElementById('current_password')?.focus());
+    },
+    /** Opens the danger zone's own confirmation; the account is deactivated when the user confirms there. */
+    'profile.deactivate': async () => {
+      const u = await this.shown();
+      if (!this.isAdmin() || u.id === this.state.currentUserId()) throw new VoiceError('nx.sta.voice.notAllowed');
+      this.profileTab.set('activity');
+      this.showDeactivateConfirm.set(true);
+    },
+    // Shared with the Users page: the one "confirm / cancel the deactivation" command answers whichever confirmation is on screen.
+    'users.deactivate.confirm': async () => {
+      const u = await this.shown();
+      if (!this.isAdmin() || u.id === this.state.currentUserId()) throw new VoiceError('nx.sta.voice.notAllowed');
+      if (!this.showDeactivateConfirm()) throw new VoiceError('nx.sta.voice.nothingPending');
+      this.deactivateAccount(u.id);
+    },
+    'users.deactivate.cancel': () => this.showDeactivateConfirm.set(false),
+  }));
 }

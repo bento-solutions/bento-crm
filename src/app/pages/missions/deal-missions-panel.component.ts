@@ -1,5 +1,4 @@
 import { Component, effect, inject, input, signal, untracked } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
@@ -8,41 +7,43 @@ import { CrmStateService } from '../../services/crm-state.service';
 import { MissionApi, MissionDetail, MissionStatus, MissionSummary } from '../../services/domains/mission.service';
 import { formatMoney } from '../../shared/bank.util';
 import { errorDetail } from '../bank/bank-labels';
+import { IconComponent } from '../../kit/icon.component';
 
 /**
  * The missions of a deal (GET /missions?dealId=), and "Create mission" when there is none
- * (POST /deals/{id}/mission: name, client and fee from the deal).
+ * (POST /deals/{id}/mission: name, client and fee from the deal). Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-deal-missions-panel',
-  imports: [MatIconModule, RouterLink, TranslatePipe],
-  template: `
-    @if (canRead()) {
-      <section class="space-y-2">
+  imports: [RouterLink, TranslatePipe, IconComponent],
+  host: { class: 'contents' },
+  template: `@if (canRead()) {
+      <section class="card px-5 py-4">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-sm font-semibold text-ink">{{ 'missions.dealPanel.title' | translate }}</h3>
+          <h3 class="card-title">{{ 'missions.dealPanel.title' | translate }}</h3>
           @if (loaded() && !missions().length && canWrite()) {
-            <button class="btn-secondary btn-sm ms-auto" [disabled]="busy()" (click)="create()"><mat-icon>work</mat-icon>{{ 'missions.dealPanel.create' | translate }}</button>
+            <button type="button" class="btn btn-white btn-sm ms-auto" [disabled]="busy()" (click)="create()"><app-icon name="work" [size]="16" />{{ 'missions.dealPanel.create' | translate }}</button>
           }
         </div>
-        @for (m of missions(); track m.id) {
-          <a class="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 hover:bg-subtle"
-             routerLink="/missions" [queryParams]="{ mission: m.id }">
-            <div class="min-w-0">
-              <div class="text-sm text-ink truncate">{{ m.name }}</div>
-              <div class="text-meta text-ink-3">{{ 'missions.deliveredOf' | translate: { done: m.delivered, total: m.deliverables } }}</div>
-            </div>
-            <div class="text-end shrink-0">
-              @if (m.feeAmount !== null && m.feeAmount !== undefined) { <div class="num text-sm text-ink">{{ money(m.feeAmount) }}</div> }
-              <span class="badge" [class]="statusBadge(m.status)">{{ ('missions.statusName.' + m.status) | translate }}</span>
-            </div>
-          </a>
-        } @empty {
-          @if (loaded()) { <p class="text-xs text-ink-3">{{ 'missions.dealPanel.none' | translate }}</p> }
-        }
+        <div class="mt-2 grid gap-1">
+          @for (m of missions(); track m.id) {
+            <a class="tile-white flex items-center justify-between gap-2 px-3 py-2"
+               routerLink="/missions" [queryParams]="{ mission: m.id }">
+              <span class="block min-w-0">
+                <span class="block truncate text-[13px] font-medium">{{ m.name }}</span>
+                <span class="num block text-[11px] text-secondary">{{ 'missions.deliveredOf' | translate: { done: m.delivered, total: m.deliverables } }}</span>
+              </span>
+              <span class="block shrink-0 text-end">
+                @if (m.feeAmount !== null && m.feeAmount !== undefined) { <span class="num block text-[13px] font-semibold">{{ money(m.feeAmount) }}</span> }
+                <span class="chip" [class]="statusBadge(m.status)">{{ ('missions.statusName.' + m.status) | translate }}</span>
+              </span>
+            </a>
+          } @empty {
+            @if (loaded()) { <p class="text-[12px] text-secondary">{{ 'missions.dealPanel.none' | translate }}</p> }
+          }
+        </div>
       </section>
-    }
-  `,
+    }`,
 })
 export class DealMissionsPanelComponent {
   private api = inject(MissionApi);
@@ -98,12 +99,13 @@ export class DealMissionsPanelComponent {
     });
   }
 
+  /** The status chip's tone (same cases as bento-crm's badge). */
   statusBadge(s: MissionStatus): string {
     switch (s) {
-      case 'IN_PROGRESS': return 'badge-info';
-      case 'DONE': return 'badge-success';
-      case 'CANCELLED': return 'badge-neutral';
-      default: return 'badge-warning';
+      case 'IN_PROGRESS': return 'chip-axis';
+      case 'DONE': return 'chip-pos';
+      case 'CANCELLED': return 'chip-neutral';
+      default: return 'chip-neutral text-conf-mid';
     }
   }
 

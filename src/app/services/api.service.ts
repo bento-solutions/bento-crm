@@ -4,7 +4,7 @@ import { map } from 'rxjs/operators';
 import { BaseApiService } from '../core/services/base-api.service';
 import { CurrentUser } from '../core/services/auth-api.service';
 import type {
-  Organization, CrmUser, CrmTeam, GroupDto, GroupMeetingDto, GroupMessage,
+  Organization, CrmUser, CrmTeam, CrmGroup, GroupMessage, GroupMeeting,
   Partner, LeadContact, LeadActivity, LeadStatusHistory, CustomerCard,
   Deal, Proposal, ProposalTemplate, Task, Ticket, Invoice, PurchaseOrder,
   Campaign, AutomationRule, Notification, Brand, BusinessType, LeadKpiStats, Category
@@ -328,21 +328,21 @@ export class ApiService extends BaseApiService {
   }
 
   // Groups
-  getGroups(): Observable<GroupDto[]> {
-    return this.get<PageResponse<GroupDto>>(`/groups`).pipe(
+  getGroups(): Observable<CrmGroup[]> {
+    return this.get<PageResponse<CrmGroup>>(`/groups`).pipe(
       map(response => response.content || [])
     );
   }
 
-  getGroup(id: string): Observable<GroupDto> {
+  getGroup(id: string): Observable<CrmGroup> {
     return this.get(`/groups/${id}`);
   }
 
-  createGroup(group: unknown): Observable<GroupDto> {
+  createGroup(group: unknown): Observable<CrmGroup> {
     return this.post(`/groups`, group);
   }
 
-  updateGroup(id: string, group: unknown): Observable<GroupDto> {
+  updateGroup(id: string, group: unknown): Observable<CrmGroup> {
     return this.patch(`/groups/${id}`, group);
   }
 
@@ -377,13 +377,13 @@ export class ApiService extends BaseApiService {
   }
 
   // Meetings
-  getGroupMeetings(groupId: string): Observable<GroupMeetingDto[]> {
-    return this.get<PageResponse<GroupMeetingDto>>(`/groups/${groupId}/meetings`).pipe(
+  getGroupMeetings(groupId: string): Observable<GroupMeeting[]> {
+    return this.get<PageResponse<GroupMeeting>>(`/groups/${groupId}/meetings`).pipe(
       map(response => response.content || [])
     );
   }
 
-  createGroupMeeting(groupId: string, meeting: unknown): Observable<GroupMeetingDto> {
+  createGroupMeeting(groupId: string, meeting: unknown): Observable<GroupMeeting> {
     return this.post(`/groups/${groupId}/meetings`, meeting);
   }
 

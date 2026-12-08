@@ -1,134 +1,109 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
-import { Router, RouterLink } from '@angular/router';
+import { TrashButtonComponent } from '../shared/trash/trash-button.component';
+import { ApplicationRef, Component, DestroyRef, inject, signal, computed, viewChild } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CrmStateService } from '../services/crm-state.service';
 import { CampaignsService, Campaign } from '../services/domains';
 import { WhatsAppCampaignsService } from '../services/domains/whatsapp-campaigns.service';
-import { CommonModule } from '@angular/common';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
-import { DataStatusBannerComponent } from '../shared/data-status-banner.component';
-import { PaginatorComponent } from '../shared/paginator.component';
-import { WhatsAppCampaignModalComponent } from '../shared/whatsapp-campaign-modal.component';
-import { SimpleCampaignModalComponent } from '../shared/simple-campaign-modal.component';
-import { PageHeaderComponent } from '../shared/ui/page-header.component';
-import { EmptyStateComponent } from '../shared/ui/empty-state.component';
-import { StatCardComponent } from '../shared/ui/stat-card.component';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { KpiCardComponent } from '../kit/kpi-card.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { PaginatorComponent } from '../kit/paginator.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { IconComponent } from '../kit/icon.component';
+import { WhatsAppCampaignModalComponent } from './marketing/whatsapp-campaign-modal.component';
+import { SimpleCampaignModalComponent } from './marketing/simple-campaign-modal.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+/** Campaigns: the email, WhatsApp and SMS campaign lists. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-marketing',
-  imports: [MatIconModule, CommonModule, RouterLink, CreatedByBadgeComponent, DataStatusBannerComponent, PaginatorComponent,
-            WhatsAppCampaignModalComponent, SimpleCampaignModalComponent, PageHeaderComponent, EmptyStateComponent, StatCardComponent],
+  imports: [TrashButtonComponent, RouterLink, TranslatePipe, PageComponent, KpiCardComponent, SegmentedComponent, PaginatorComponent, DialogComponent, IconComponent,
+    WhatsAppCampaignModalComponent, SimpleCampaignModalComponent],
   template: `
-    <div class="page">
-      <app-page-header title="Marketing" subtitle="Plan, send and track campaigns across email, WhatsApp and SMS">
-        <button actions class="btn-primary" (click)="onNewCampaign()">
-          <mat-icon>add</mat-icon>
-          New Campaign
-        </button>
-      </app-page-header>
+    <app-page [label]="'nx.mk.title' | translate" [figure]="'' + campaignCount()" [trailing]="' ' + ('nx.mk.heroTrail' | translate: { channel: channelKey(activeTab()) | translate })"
+      [action]="'nx.mk.new' | translate" [loading]="campaignsService.isLoading$()" (act)="onNewCampaign()">
+      <p class="card-desc mb-2">{{ 'nx.mk.subtitle' | translate }}</p>
 
-      <app-data-status-banner [loading]="campaignsService.isLoading$()" [error]="campaignsService.error$()" />
-
-      <div class="stat-grid">
-        <app-stat-card label="Active Campaigns" [value]="activeCount()" icon="campaign" tone="amber" />
-        <app-stat-card label="Messages Sent" [value]="messagesSent()" icon="send" tone="amber" />
-        <app-stat-card [label]="activeTab() + ' Campaigns'" [value]="campaignCount()" [icon]="activeTab() === 'Email' ? 'email' : activeTab() === 'WhatsApp' ? 'chat' : 'sms'" tone="amber" />
-      </div>
-
-      <div class="tabs" role="tablist">
-        @for (tab of channelTabs; track tab.id) {
-          <button
-            role="tab"
-            class="tab"
-            [class.is-active]="activeTab() === tab.id"
-            [attr.aria-selected]="activeTab() === tab.id"
-            (click)="activeTab.set(tab.id); state.breadcrumbLabel.set(tab.id); campaignsPage.set(1)"
-          >
-            <mat-icon>{{ tab.icon }}</mat-icon>
-            {{ tab.id }}
-            <span class="count-pill">{{ filteredByType(tab.id).length }}</span>
-          </button>
-        }
-      </div>
-
-      @if (activeTab() === 'WhatsApp' && wa.account(); as account) {
-        <div class="flex items-center gap-2 text-xs text-ink-2">
-          <span class="w-2 h-2 rounded-full bg-success"></span>
-          <span>Connected: <span class="font-mono">{{ account.displayPhoneNumber }}</span></span>
-          @if (account.provider === 'MOCK') {
-            <span class="badge badge-warning">Simulated</span>
-          }
-        </div>
+      @if (campaignsService.error$()) {
+        <p class="card mb-2 flex items-center gap-2 px-5 py-3 text-[13px] text-danger" role="alert"><app-icon name="error" [size]="18" /> {{ 'nx.mk.loadFailed' | translate }}</p>
       }
 
-      <div class="table-card">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Campaign Title</th>
-              <th scope="col">Target Audience</th>
-              <th scope="col">Sent/Delivery</th>
-              <th scope="col">Status</th>
-              <th scope="col">Created By</th>
-              <th scope="col" class="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (campaign of paginatedCampaigns(); track campaign.id) {
-              <tr>
-                <td class="whitespace-nowrap">
-                  <div class="text-sm font-medium text-ink flex items-center gap-2">
-                    <a [routerLink]="['/campaigns', campaign.id]" class="table-name-link text-left" [title]="'View ' + campaign.title">{{campaign.title}}</a>
-                    <mat-icon class="text-ink-4 icon-sm">chevron_right</mat-icon>
-                  </div>
-                </td>
-                <td class="whitespace-nowrap">
-                  <div class="text-sm text-ink-3">{{ audienceLabel(campaign) }}</div>
-                </td>
-                <td class="whitespace-nowrap font-mono text-ink-2">
-                  {{campaign.sentCount}}
-                </td>
-                <td class="whitespace-nowrap">
-                  <span [class]="getStatusColor(campaign.status)" class="badge">
-                    {{campaign.status}}
-                  </span>
-                </td>
-                <td class="whitespace-nowrap">
-                  <app-created-by-badge [createdBy]="campaign.createdBy" [createdAt]="campaign.createdAt" />
-                </td>
-                <td class="whitespace-nowrap text-right" (click)="$event.stopPropagation()">
-                  <div class="flex items-center justify-end gap-1">
-                    @if (canWriteCampaign() && !isWhatsApp(campaign)) {
-                      <button (click)="openEditCampaign(campaign)" class="btn-icon btn-sm" title="Edit Campaign">
-                        <mat-icon class="icon-sm">edit</mat-icon>
-                      </button>
-                    }
-                    @if (canDeleteCampaign()) {
-                      <button (click)="openDeleteCampaignModal(campaign)" class="btn-icon btn-sm btn-danger-hover" title="Delete Campaign">
-                        <mat-icon class="icon-sm">delete</mat-icon>
-                      </button>
-                    }
-                  </div>
-                </td>
-              </tr>
-            } @empty {
-              <tr>
-                <td colspan="6" class="row-empty">
-                  <app-empty-state icon="campaign" [title]="'No ' + activeTab() + ' campaigns yet'" [text]="'Create a campaign to reach your audience.'" />
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-        @if (filteredCampaigns().length > 0) {
-          <app-paginator
-            [currentPage]="campaignsPage()"
-            [totalPages]="campaignsTotalPages()"
-            [pageSize]="campaignsPageSize()"
-            (pageChange)="campaignsPage.set($event)"
-            (pageSizeChange)="campaignsPageSize.set($event)" />
-        }
+      <div class="grid grid-cols-2 gap-2 min-[1024px]:grid-cols-3">
+        <app-kpi-card [value]="'' + activeCount()" [label]="'nx.mk.kpi.active' | translate" [loading]="campaignsService.isLoading$()" />
+        <app-kpi-card [value]="'' + messagesSent()" [label]="'nx.mk.kpi.sent' | translate" [loading]="campaignsService.isLoading$()" />
+        <app-kpi-card class="col-span-2 min-[1024px]:col-span-1" [value]="'' + campaignCount()" [label]="'nx.mk.kpi.channel' | translate: { channel: channelKey(activeTab()) | translate }" [loading]="campaignsService.isLoading$()" />
       </div>
+
+      <section class="card mt-2 px-3 pb-4 pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <app-segmented class="w-[min(460px,100%)]" [options]="tabOptions()" [value]="activeTab()" (valueChange)="pickTab($event)" />
+          @if (activeTab() === 'WhatsApp' && wa.account(); as account) {
+            <p class="flex flex-wrap items-center gap-2 px-2 text-[12px] text-secondary">
+              <span class="size-2 flex-none rounded-full bg-primary"></span>
+              <span>{{ 'nx.mk.connected' | translate }} <span class="num text-black" dir="ltr">{{ account.displayPhoneNumber }}</span></span>
+              @if (account.provider === 'MOCK') { <span class="chip chip-white text-conf-mid">{{ 'nx.mk.simulated' | translate }}</span> }
+            </p>
+          }
+          <app-trash-button type="campaigns" (restored)="trashRestored()" />
+        </div>
+
+        @if (campaignsService.isLoading$()) {
+          <div class="mt-3 grid gap-2 px-2" aria-busy="true">@for (i of [1, 2, 3, 4, 5]; track i) { <div class="skeleton h-10"></div> }</div>
+        } @else {
+          <div class="hscroll mt-2">
+            <table class="ptable min-w-[820px]">
+              <thead><tr>
+                <th scope="col">{{ 'nx.mk.col.title' | translate }}</th><th scope="col">{{ 'nx.mk.col.audience' | translate }}</th><th scope="col" class="t-num">{{ 'nx.mk.col.sent' | translate }}</th>
+                <th scope="col">{{ 'nx.col.status' | translate }}</th><th scope="col">{{ 'nx.mk.col.createdBy' | translate }}</th><th scope="col" class="t-num">{{ 'nx.mk.col.actions' | translate }}</th>
+              </tr></thead>
+              <tbody>
+                @for (campaign of paginatedCampaigns(); track campaign.id) {
+                  <tr>
+                    <td>
+                      <a [routerLink]="['/campaigns', campaign.id]" class="inline-flex items-center gap-1 font-medium text-black" [title]="'nx.mk.view' | translate: { title: campaign.title }">
+                        <span>{{ campaign.title }}</span><app-icon name="chevron_right" [size]="16" class="text-faint rtl:-scale-x-100" />
+                      </a>
+                    </td>
+                    <td class="t-muted">{{ audienceText(campaign) }}</td>
+                    <td class="t-num">{{ campaign.sentCount }}</td>
+                    <td><span class="chip" [class]="statusTone(campaign.status)">{{ statusText(campaign.status) }}</span></td>
+                    <td class="t-muted text-[12px]">{{ created(campaign) }}</td>
+                    <td class="t-num">
+                      <div class="inline-flex gap-1">
+                        @if (canWriteCampaign() && !isWhatsApp(campaign)) {
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="openEditCampaign(campaign)" [attr.aria-label]="'nx.mk.edit' | translate" [title]="'nx.mk.edit' | translate"><app-icon name="edit" [size]="16" /></button>
+                        }
+                        @if (canDeleteCampaign()) {
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" (click)="openDeleteCampaignModal(campaign)" [attr.aria-label]="'nx.mk.delete' | translate" [title]="'nx.mk.delete' | translate"><app-icon name="delete" [size]="16" /></button>
+                        }
+                      </div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6">
+                      <div class="grid place-items-center gap-1 py-10 text-center">
+                        <span class="grid size-11 place-items-center rounded-[12px] bg-white"><app-icon name="campaign" /></span>
+                        <p class="card-title mt-2">{{ 'nx.mk.empty.title' | translate: { channel: channelKey(activeTab()) | translate } }}</p>
+                        <p class="card-desc">{{ 'nx.mk.empty.text' | translate }}</p>
+                      </div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (filteredCampaigns().length > 0) {
+            <app-paginator [total]="filteredCampaigns().length" [sizes]="[5, 10, 20, 50]" [size]="campaignsPageSize()" (sizeChange)="campaignsPageSize.set($event)"
+              [page]="campaignsPage() - 1" (pageChange)="campaignsPage.set($event + 1)" />
+          }
+        }
+      </section>
 
       <app-whatsapp-campaign-modal
         [open]="showComposer()"
@@ -142,36 +117,17 @@ import { StatCardComponent } from '../shared/ui/stat-card.component';
         (closeEmitted)="showSimpleComposer.set(false)"
         (saved)="refreshCampaigns()" />
 
-      <!-- Delete Campaign Confirmation Modal -->
-      @if (deleteCampaignModalOpen() && campaignToDelete()) {
-        <div class="modal-backdrop">
-          <div class="modal modal-sm">
-            <div class="flex justify-between items-center">
-              <h3 class="modal-title">Delete Campaign</h3>
-              <button (click)="cancelDeleteCampaign()" class="btn-icon btn-sm">
-                <mat-icon class="icon-sm">close</mat-icon>
-              </button>
-            </div>
-            <p class="text-sm text-ink-2 leading-relaxed">
-              Are you sure you want to delete this campaign?
-            </p>
-            <div class="bg-subtle border border-line rounded-xl px-4 py-3">
-              <div class="text-sm font-semibold text-ink">{{ campaignToDelete()?.title }}</div>
-            </div>
-            <div class="flex justify-end gap-2 pt-2 border-t border-line-soft">
-              <button (click)="cancelDeleteCampaign()" class="btn-secondary">
-                Cancel
-              </button>
-              <button (click)="confirmDeleteCampaign()" class="btn-danger">
-                <mat-icon class="icon-sm">delete</mat-icon>
-                Delete
-              </button>
-            </div>
-          </div>
+      <!-- Delete campaign confirmation -->
+      <app-dialog [open]="deleteCampaignModalOpen() && !!campaignToDelete()" [title]="'nx.mk.delete' | translate" [width]="420" [closeLabel]="'nx.common.close' | translate" (closed)="cancelDeleteCampaign()">
+        <p class="card-desc">{{ 'nx.mk.deleteAsk' | translate }}</p>
+        <p class="tile mt-3 px-4 py-3 text-[14px] font-semibold">{{ campaignToDelete()?.title }}</p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" class="btn btn-ghost" (click)="cancelDeleteCampaign()">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="confirmDeleteCampaign()"><app-icon name="delete" [size]="18" /> {{ 'nx.common.delete' | translate }}</button>
         </div>
-      }
-    </div>
-    `})
+      </app-dialog>
+    </app-page>
+  `})
 export class MarketingComponent {
   state = inject(CrmStateService);
   campaignsService = inject(CampaignsService);
@@ -305,13 +261,96 @@ export class MarketingComponent {
     this.campaignsService.load();
   }
 
-  getStatusColor(status: string) {
-    switch(String(status).toUpperCase()) {
-      case 'ACTIVE': return 'badge-success';
-      case 'SENDING': return 'badge-info';
-      case 'COMPLETED': return 'bg-muted text-ink-2';
-      case 'DRAFT': return 'bg-muted text-ink';
-      default: return 'badge-info';
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** A campaign came back from the trash (PLAN.md row X-01): read the list again. */
+  protected trashRestored(): void {
+    this.campaignsService.isLoaded.set(false);
+    this.campaignsService.load();
+  }
+
+  private i18n = inject(TranslationService);
+  private route = inject(ActivatedRoute);
+  private appRef = inject(ApplicationRef);
+  private t(key: string, params?: Record<string, string | number>): string { this.i18n.currentLang(); return this.i18n.t(key, params); }
+
+  channelKey(channel: string): string { return 'nx.e.channel.' + channel; }
+
+  tabOptions = computed<SegOption[]>(() => this.channelTabs.map(tab => ({ value: tab.id, label: this.t(this.channelKey(tab.id)), count: this.filteredByType(tab.id).length })));
+
+  /** What a click on a channel tab did in bento-crm, plus the ?tab= the search palette and voice commands open the page with. */
+  pickTab(value: string): void {
+    const tab = value as 'Email' | 'WhatsApp' | 'SMS';
+    this.activeTab.set(tab);
+    this.state.breadcrumbLabel.set(tab);
+    this.campaignsPage.set(1);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { tab: tab === 'Email' ? null : tab }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+  private urlTab = this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(params => {
+    const tab = this.channelTabs.find(c => c.id === params.get('tab'))?.id;
+    if (!tab || tab === this.activeTab()) return;
+    this.activeTab.set(tab);
+    this.state.breadcrumbLabel.set(tab);
+    this.campaignsPage.set(1);
+  });
+
+  /** Campaign status in the interface language; a value the list does not know is shown as received. */
+  statusText(status: string): string {
+    const known = ['Draft', 'Scheduled', 'Sending', 'Active', 'Completed'].find(s => s.toUpperCase() === String(status).toUpperCase());
+    return known ? this.t('nx.e.cstatus.' + known) : String(status);
+  }
+  statusTone(status: string): string {
+    switch (String(status).toUpperCase()) {
+      case 'ACTIVE': return 'chip-pos';
+      case 'COMPLETED': return 'chip-neutral';
+      case 'DRAFT': return 'chip-white';
+      default: return 'chip-axis';
     }
   }
+
+  /** audienceLabel() in the interface language: the audience, or "Selected contacts" for a WhatsApp campaign without one. */
+  audienceText(c: Campaign): string {
+    return (c.targetAudience as string | null | undefined) ?? (this.isWhatsApp(c) ? this.t('nx.mk.selectedContacts') : '—');
+  }
+
+  /** "Created by, on": what the old created-by badge showed. */
+  created(c: { createdBy?: string; createdAt?: string }): string {
+    if (!c.createdBy || !c.createdAt) return '—';
+    const who = this.state.users().find(u => u.id === c.createdBy)?.displayName || c.createdBy;
+    return `${who} · ${new Date(c.createdAt).toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  }
+
+  // Voice commands of this page (voice/commands/marketing.commands.ts) act through these.
+  private simpleModal = viewChild(SimpleCampaignModalComponent);
+  private composer = viewChild(WhatsAppCampaignModalComponent);
+  private byTitle(spoken: unknown): Campaign {
+    const wanted = normalize(String(spoken));
+    const list = this.campaignsService.allCampaigns();
+    const hit = list.find(c => normalize(c.title) === wanted) ?? list.find(c => normalize(c.title).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'marketing.form': channel => { this.pickTab(String(channel)); this.onNewCampaign(); },
+    'marketing.create': (channel, title) => {
+      this.pickTab(String(channel));
+      this.onNewCampaign();
+      if (this.activeTab() === 'WhatsApp') { this.composer()?.title.set(String(title)); return; }
+      // The form fills itself when it opens; the title is set after that, then saved as the form's own button does.
+      this.appRef.tick();
+      const form = this.simpleModal();
+      if (!form) return;
+      form.title = String(title);
+      form.save();
+    },
+    'marketing.open': title => { void this.router.navigate(['/campaigns', this.byTitle(title).id]); },
+    'marketing.edit': title => {
+      const c = this.byTitle(title);
+      if (this.isWhatsApp(c)) { void this.router.navigate(['/campaigns', c.id]); return; }
+      const tab = this.channelTabs.find(x => x.id === this.channelOf(c));
+      if (tab) this.pickTab(tab.id);
+      this.openEditCampaign(c);
+    },
+    'marketing.delete': title => { this.campaignToDelete.set(this.byTitle(title)); this.confirmDeleteCampaign(); },
+    'marketing.wa.connect': () => this.wa.connectMock(),
+  }));
 }

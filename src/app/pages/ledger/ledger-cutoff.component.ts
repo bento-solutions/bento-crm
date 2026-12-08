@@ -1,6 +1,5 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
 import { TranslatePipe } from '../../pipes/translate.pipe';
@@ -8,16 +7,20 @@ import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import { ConfirmService } from '../../shared/ui/confirm.service';
-import { EmptyStateComponent } from '../../shared/ui/empty-state.component';
 import { LedgerApi } from '../../services/domains/ledger.service';
 import { LedgerGroupsStore } from '../../services/domains/ledger-groups.store';
 import { round2, vatCodeForRate, vatFraction } from '../../services/domains/vat';
 import {
-  ClosingApi, CutoffItem, CutoffLineRequest, CutoffType, PostedCutoff, lastMonthEnd, nextDay,
+  ClosingApi, CutoffItem, CutoffLineRequest, CutoffType, PostedCutoff, isoDay, lastMonthEnd, nextDay,
 } from '../../services/domains/closing.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
 import { LedgerPickerComponent, PickerOption } from './ledger-picker.component';
 import { errorDetail, sourceLabel } from './ledger-labels';
+import { EmptyStateComponent } from '../../kit/empty-state.component';
+import { IconComponent } from '../../kit/icon.component';
+import { VoiceRegistry } from '../../voice/voice-registry.service';
+import { VoiceError } from '../../voice/voice.service';
+import type { VoicePeriod } from '../../voice/voice-parser';
 
 interface Row {
   uid: number;
@@ -42,117 +45,117 @@ let nextUid = 0;
  * not yet received) and FAE (revenue earned, not yet invoiced); the user edits amounts and accounts,
  * removes lines, adds prepaid expenses (CCA) and revenue billed in advance (PCA), then posts one OD
  * entry and its reversal on the next day.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-ledger-cutoff',
-  imports: [FormsModule, MatIconModule, RouterLink, TranslatePipe, EmptyStateComponent, LedgerPickerComponent],
+  host: { class: 'grid gap-2' },
+  imports: [FormsModule, RouterLink, TranslatePipe, EmptyStateComponent, IconComponent, LedgerPickerComponent],
   template: `
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="block"><span class="field-label">{{ 'ledger.cutoff.date' | translate }}</span>
-          <input type="date" class="input-field" [ngModel]="date()" (ngModelChange)="setDate($event)" /></label>
-        <p class="text-xs text-ink-3 pb-2 max-w-xl">{{ 'ledger.cutoff.hint' | translate }}</p>
+    <section class="card flex flex-wrap items-end gap-3 px-5 py-4">
+      <label class="w-full min-w-0 min-[640px]:w-48"><span class="field-label">{{ 'ledger.cutoff.date' | translate }}</span>
+        <input type="date" class="field num" [ngModel]="date()" (ngModelChange)="setDate($event)" /></label>
+      <p class="max-w-[560px] pb-1 text-[12px] text-secondary">{{ 'ledger.cutoff.hint' | translate }}</p>
+    </section>
+
+    @if (posted()?.entryId; as entryId) {
+      <div class="flex flex-wrap items-center gap-2 rounded-[14px] bg-primary-wash px-4 py-3 text-[13px]" role="status">
+        <app-icon name="task_alt" [size]="18" />
+        <span class="me-auto">{{ 'ledger.cutoff.postedText' | translate: { date: fmt(date()), reversal: fmt(posted()?.reversalDate || next()) } }}</span>
+        <a class="btn btn-white btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: entryId }">{{ 'ledger.cutoff.entry' | translate }}</a>
+        @if (posted()?.reversalEntryId; as rid) {
+          <a class="btn btn-white btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: rid }">{{ 'ledger.cutoff.reversal' | translate }}</a>
+        }
+        @if (canClose()) {
+          <button type="button" class="btn btn-ghost btn-sm" [disabled]="busy()" (click)="cancelPosted()"><app-icon name="undo" [size]="16" />{{ 'ledger.cutoff.cancel' | translate }}</button>
+        }
       </div>
+    }
 
-      @if (posted()?.entryId; as entryId) {
-        <div class="alert alert-success text-sm flex flex-wrap items-center gap-2">
-          <mat-icon>task_alt</mat-icon>
-          <span class="me-auto">{{ 'ledger.cutoff.postedText' | translate: { date: fmt(date()), reversal: fmt(posted()?.reversalDate || next()) } }}</span>
-          <a class="btn-ghost btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: entryId }">{{ 'ledger.cutoff.entry' | translate }}</a>
-          @if (posted()?.reversalEntryId; as rid) {
-            <a class="btn-ghost btn-sm" routerLink="/ledger" [queryParams]="{ tab: 'entries', entry: rid }">{{ 'ledger.cutoff.reversal' | translate }}</a>
-          }
-          @if (canClose()) {
-            <button class="btn-secondary btn-sm" [disabled]="busy()" (click)="cancelPosted()"><mat-icon>undo</mat-icon>{{ 'ledger.cutoff.cancel' | translate }}</button>
+    @for (t of types; track t) {
+      <section class="card px-3 pb-4 pt-4">
+        <div class="flex flex-wrap items-center gap-2 px-2 pb-3">
+          <div class="me-auto min-w-0">
+            <h3 class="card-title">{{ t }} · {{ ('ledger.cutoff.type.' + t) | translate }}</h3>
+            <p class="card-desc">{{ ('ledger.cutoff.typeHint.' + t) | translate }}</p>
+          </div>
+          <span class="num text-[14px] font-semibold">{{ money(groupTotal(t)) }}</span>
+          @if ((t === 'CCA' || t === 'PCA') && editable()) {
+            <button type="button" class="btn btn-white btn-sm" (click)="addLine(t)"><app-icon name="add" [size]="16" />{{ 'ledger.cutoff.addLine' | translate }}</button>
           }
         </div>
-      }
-
-      @for (t of types; track t) {
-        <section class="table-card">
-          <div class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-line">
-            <div class="min-w-0 me-auto">
-              <h3 class="card-title">{{ t }} · {{ ('ledger.cutoff.type.' + t) | translate }}</h3>
-              <p class="text-xs text-ink-3">{{ ('ledger.cutoff.typeHint.' + t) | translate }}</p>
-            </div>
-            <span class="text-sm num text-ink">{{ money(groupTotal(t)) }}</span>
-            @if ((t === 'CCA' || t === 'PCA') && editable()) {
-              <button class="btn-ghost btn-sm" (click)="addLine(t)"><mat-icon>add</mat-icon>{{ 'ledger.cutoff.addLine' | translate }}</button>
-            }
-          </div>
-          <div class="overflow-x-auto">
-            <table class="data-table is-dense">
-              <thead><tr>
-                <th>{{ 'ledger.cutoff.label' | translate }}</th>
-                <th>{{ 'ledger.account' | translate }}</th>
-                <th class="col-num">{{ 'ledger.cutoff.base' | translate }}</th>
-                @if (withVat(t)) {
-                  <th>{{ 'ledger.vat.code' | translate }}</th>
-                  <th class="col-num">{{ 'ledger.vat.vat' | translate }}</th>
-                }
-                <th class="col-actions"></th>
-              </tr></thead>
-              <tbody>
-                @for (r of rowsOf(t); track r.uid) {
-                  <tr>
-                    <td class="min-w-56">
-                      <input class="input-field w-full" maxlength="255" [disabled]="!editable()" [ngModel]="r.label" (ngModelChange)="patch(r, { label: $event })"
-                             [attr.aria-label]="'ledger.cutoff.label' | translate" />
-                      @if (r.partnerName || r.sourceType) {
-                        <div class="cell-sub">@if (r.sourceType) { <span class="badge badge-neutral me-1">{{ source(r.sourceType) }}</span> }{{ r.partnerName || '' }}</div>
-                      }
-                    </td>
-                    <td class="min-w-56">
-                      <app-ledger-picker [items]="accountOptions()" [value]="r.accountId" (valueChange)="patch(r, { accountId: $event })"
-                                         [disabled]="!editable()" [placeholder]="'ledger.cutoff.pickAccount' | translate" [ariaLabel]="'ledger.account' | translate" />
-                    </td>
-                    <td class="col-num min-w-32">
-                      <input type="number" step="0.01" min="0" class="input-field w-full text-end" [disabled]="!editable()"
-                             [ngModel]="r.base" (ngModelChange)="patch(r, { base: +$event || 0 })" [attr.aria-label]="'ledger.cutoff.base' | translate" />
-                    </td>
-                    @if (withVat(t)) {
-                      <td class="min-w-32">
-                        <select class="input-field" [disabled]="!editable()" [ngModel]="r.vatCode ?? ''" (ngModelChange)="patch(r, { vatCode: $event || null })"
-                                [attr.aria-label]="'ledger.vat.code' | translate">
-                          <option value="">—</option>
-                          @for (c of groups.vatCodes(); track c.code) { <option [value]="c.code">{{ groups.vatLabel(c.code) }}</option> }
-                        </select>
-                      </td>
-                      <td class="col-num num whitespace-nowrap">{{ money(vatOf(r)) }}</td>
+        <div class="hscroll">
+          <table class="ptable [&_td]:py-2.5">
+            <thead><tr>
+              <th>{{ 'ledger.cutoff.label' | translate }}</th>
+              <th>{{ 'ledger.account' | translate }}</th>
+              <th class="text-end">{{ 'ledger.cutoff.base' | translate }}</th>
+              @if (withVat(t)) {
+                <th>{{ 'ledger.vat.code' | translate }}</th>
+                <th class="text-end">{{ 'ledger.vat.vat' | translate }}</th>
+              }
+              <th><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th>
+            </tr></thead>
+            <tbody>
+              @for (r of rowsOf(t); track r.uid) {
+                <tr>
+                  <td class="min-w-56">
+                    <input class="field" maxlength="255" [disabled]="!editable()" [ngModel]="r.label" (ngModelChange)="patch(r, { label: $event })"
+                           [attr.aria-label]="'ledger.cutoff.label' | translate" />
+                    @if (r.partnerName || r.sourceType) {
+                      <div class="mt-1 text-[12px] text-secondary">@if (r.sourceType) { <span class="chip chip-neutral me-1">{{ source(r.sourceType) }}</span> }{{ r.partnerName || '' }}</div>
                     }
-                    <td class="col-actions">
-                      @if (editable()) {
-                        <button class="btn-icon btn-sm" (click)="remove(r)" [attr.aria-label]="'ledger.cutoff.remove' | translate"><mat-icon class="icon-sm">delete</mat-icon></button>
-                      }
+                  </td>
+                  <td class="min-w-56">
+                    <app-ledger-picker [items]="accountOptions()" [value]="r.accountId" (valueChange)="patch(r, { accountId: $event })"
+                                       [disabled]="!editable()" [placeholder]="'ledger.cutoff.pickAccount' | translate" [ariaLabel]="'ledger.account' | translate" />
+                  </td>
+                  <td class="min-w-32">
+                    <input type="number" step="0.01" min="0" class="field num text-end" [disabled]="!editable()"
+                           [ngModel]="r.base" (ngModelChange)="patch(r, { base: +$event || 0 })" [attr.aria-label]="'ledger.cutoff.base' | translate" />
+                  </td>
+                  @if (withVat(t)) {
+                    <td class="min-w-32">
+                      <select class="field" [disabled]="!editable()" [ngModel]="r.vatCode ?? ''" (ngModelChange)="patch(r, { vatCode: $event || null })"
+                              [attr.aria-label]="'ledger.vat.code' | translate">
+                        <option value="">—</option>
+                        @for (c of groups.vatCodes(); track c.code) { <option [value]="c.code">{{ groups.vatLabel(c.code) }}</option> }
+                      </select>
                     </td>
-                  </tr>
-                } @empty {
-                  <tr><td [attr.colspan]="withVat(t) ? 6 : 4" class="row-empty text-sm text-ink-3">{{ 'ledger.cutoff.noLine' | translate }}</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        </section>
-      }
-
-      @if (!rows().length && !loading()) {
-        <app-empty-state icon="content_cut" [title]="'ledger.cutoff.emptyTitle' | translate" [text]="'ledger.cutoff.emptyText' | translate" />
-      }
-
-      @if (editable() && canClose()) {
-        <div class="card">
-          <div class="card-body flex flex-wrap items-center gap-3">
-            <div class="text-sm text-ink-2 me-auto">
-              {{ 'ledger.cutoff.summary' | translate: { n: validRows().length, date: fmt(date()) } }}
-              <div class="text-xs text-ink-3">{{ 'ledger.cutoff.reversalNote' | translate: { date: fmt(next()) } }}</div>
-              @if (invalidCount()) { <div class="text-xs text-danger-ink">{{ 'ledger.cutoff.missingAccount' | translate: { n: invalidCount() } }}</div> }
-            </div>
-            <button class="btn-primary" [disabled]="busy() || !validRows().length || invalidCount() > 0" (click)="post()">
-              <mat-icon>task_alt</mat-icon>{{ 'ledger.cutoff.post' | translate }}</button>
-          </div>
+                    <td class="t-num whitespace-nowrap">{{ money(vatOf(r)) }}</td>
+                  }
+                  <td class="text-end">
+                    @if (editable()) {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="remove(r)" [attr.aria-label]="'ledger.cutoff.remove' | translate"><app-icon name="delete" [size]="16" /></button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td [attr.colspan]="withVat(t) ? 6 : 4" class="t-muted text-center">{{ 'ledger.cutoff.noLine' | translate }}</td></tr>
+              }
+            </tbody>
+          </table>
         </div>
-      }
-    </div>
+      </section>
+    }
+
+    @if (!rows().length && !loading()) {
+      <section class="card px-5 py-4">
+        <app-empty-state icon="content_cut" [title]="'ledger.cutoff.emptyTitle' | translate" [text]="'ledger.cutoff.emptyText' | translate" />
+      </section>
+    }
+
+    @if (editable() && canClose()) {
+      <section class="card flex flex-wrap items-center gap-3 px-5 py-4">
+        <div class="me-auto text-[13px]">
+          {{ 'ledger.cutoff.summary' | translate: { n: validRows().length, date: fmt(date()) } }}
+          <div class="text-[12px] text-secondary">{{ 'ledger.cutoff.reversalNote' | translate: { date: fmt(next()) } }}</div>
+          @if (invalidCount()) { <div class="text-[12px] text-danger" role="alert">{{ 'ledger.cutoff.missingAccount' | translate: { n: invalidCount() } }}</div> }
+        </div>
+        <button type="button" class="btn btn-black" [disabled]="busy() || !validRows().length || invalidCount() > 0" (click)="post()">
+          <app-icon name="task_alt" [size]="18" />{{ 'ledger.cutoff.post' | translate }}</button>
+      </section>
+    }
   `,
 })
 export class LedgerCutoffComponent implements OnInit {
@@ -292,4 +295,43 @@ export class LedgerCutoffComponent implements OnInit {
     this.busy.set(false);
     this.toast.show(errorDetail(e) || this.i18n.t('ledger.closing.error'), { type: 'error' });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The proposals and the posted state of the date are read, nothing is being saved. */
+  private async settled(): Promise<void> {
+    for (let waited = 0; (this.loading() || this.busy()) && waited < 6000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private mayClose(): void {
+    if (!this.canClose()) throw new VoiceError('nx.tgc.voice.readOnly');
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    /** "Cut-off for last month": the cut-off date becomes the period's last day. */
+    'ledgerClose.cutoff.date': when => {
+      const p = when as VoicePeriod;
+      const end = new Date(p.to);
+      // A period that ends at midnight ends the day before ("last month" stops on the 1st at 00:00).
+      if (end.getHours() + end.getMinutes() + end.getSeconds() + end.getMilliseconds() === 0 && end > p.from) end.setDate(end.getDate() - 1);
+      this.setDate(isoDay(end));
+    },
+    /** "Add a prepaid expense line": a blank CCA or PCA line; the label, the account and the amount are typed. */
+    'ledgerClose.cutoff.addLine': async type => {
+      await this.settled();
+      if (!this.editable()) throw new VoiceError('nx.tgc.voice.cutoffPosted');
+      this.addLine(type === 'PCA' ? 'PCA' : 'CCA');
+    },
+    'ledgerClose.cutoff.post': async () => {
+      await this.settled();
+      this.mayClose();
+      if (!this.editable()) throw new VoiceError('nx.tgc.voice.cutoffPosted');
+      if (!this.validRows().length) throw new VoiceError('nx.tgc.voice.cutoffEmpty');
+      if (this.invalidCount() > 0) throw new VoiceError('ledger.cutoff.missingAccount', { n: this.invalidCount() });
+      await this.post();
+    },
+    'ledgerClose.cutoff.cancel': async () => {
+      await this.settled();
+      this.mayClose();
+      if (this.editable()) throw new VoiceError('nx.tgc.voice.cutoffNotPosted');
+      await this.cancelPosted();
+    },
+  }));
 }
