@@ -1,6 +1,7 @@
 import { Injectable, signal, computed, inject, effect } from '@angular/core';
 import { forkJoin } from 'rxjs';
 import { Router } from '@angular/router';
+import { IDENTITY_PALETTE } from '../shared/ui/identity-color';
 import { ToastService } from './toast.service';
 import { ApiService } from './api.service';
 import { TranslationService } from './translation.service';
@@ -10,6 +11,7 @@ import { isSupportedLanguage } from '../core/i18n/language';
 import { InvitationApiService, InvitationDto, InvitationRole } from '../core/services/invitation-api.service';
 import { RelatedEntityType } from '../shared/related-entity.model';
 import { environment } from '../../environments/environment';
+import { CurrentUser, LoginResponse } from '../core/services/auth-api.service';
 
 export interface Organization {
   id: string;
@@ -205,6 +207,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'WHATSAPP_ADMIN',
     'API_TOKENS_MANAGE',
+    'LEDGER_READ', 'LEDGER_WRITE', 'LEDGER_CLOSE',
     'ADMIN_ACCESS'
   ]),
   manager: new Set([
@@ -224,7 +227,8 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'FILES_READ', 'FILES_WRITE',
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
-    'API_TOKENS_MANAGE'
+    'API_TOKENS_MANAGE',
+    'LEDGER_READ', 'LEDGER_WRITE'
   ]),
   salesperson: new Set([
     'PARTNERS_READ', 'PARTNERS_CREATE', 'PARTNERS_WRITE',
@@ -257,14 +261,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
   ])
 };
 
-const AVATAR_COLORS = [
-  '#7F77DD',  // purple
-  '#1D9E75',  // teal
-  '#D85A30',  // coral
-  '#378ADD',  // blue
-  '#BA7517',  // amber
-  '#D4537E'   // pink
-];
+const AVATAR_COLORS = IDENTITY_PALETTE;
 
 export type PartnerType = 'Customer' | 'Prospect' | 'Vendor' | 'Lead';
 
@@ -316,7 +313,8 @@ export interface Customer360View {
 export type TaskStatus = 'Pending' | 'In Progress' | 'Completed';
 export type ProposalStage = 'New Lead' | 'Qualified' | 'Meeting Scheduled' | 'Proposal Sent' | 'Negotiation' | 'Won / Lost';
 export type DealStage = 'New' | 'Proposal sent' | 'Confirmed' | 'Awaiting Invoicing' | 'Invoiced' | 'Closed Won' | 'Closed Lost' | ProposalStage;
-export type InvoiceStatus = 'Pending' | 'Paid' | 'Overdue' | 'Draft';
+export type InvoiceStatus = 'Pending' | 'Paid' | 'Overdue' | 'Draft' | 'Credited';
+export type InvoiceKind = 'INVOICE' | 'ADVANCE' | 'CREDIT_NOTE';
 export type CampaignType = 'WhatsApp' | 'SMS' | 'Email';
 export type TicketStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
 export type TicketPriority = 'URGENT' | 'HIGH' | 'MEDIUM' | 'LOW';
@@ -620,6 +618,60 @@ export interface Lead {
   /** Backend user id of the owner (mirrors partner.assigned_to_user_id). */
   assignedToUserId?: string;
   createdAt?: string;
+
+  /** Product line this lead was prospected for (mirrors partner.brand_id); distinct from productInterests. */
+  brandId?: string;
+  brandName?: string;
+  brandColor?: string;
+  /** Structured line-of-business referential (mirrors partner.business_type_id). */
+  businessTypeId?: string;
+  businessTypeName?: string;
+}
+
+/** A product line partners are attributed to (BentoCars, BentoTravel, CRMbento...). */
+/** Server-computed numbers behind the dashboard's "New Leads" tile (GET /partners/stats/leads). */
+export interface LeadKpiStats {
+  total: number;
+  new_this_month: number;
+  previous_month: number;
+  /** Leads created per calendar month, oldest first, current month last. */
+  monthly_series: number[];
+}
+
+/** The hues a category can take; they are the design system's entity tones (see styles.css `.tone`). */
+export type CategoryColor = 'slate' | 'blue' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose';
+
+/**
+ * A single-word coloured label ("CRMbento", "Orthoflow") naming the product or project a ticket
+ * or task belongs to. A ticket carries at most one and its tasks inherit it.
+ */
+export interface Category {
+  id: string;
+  name: string;
+  color: CategoryColor;
+  /** How many tickets / tasks carry it right now (read-only, from the list endpoint). */
+  ticketCount?: number;
+  taskCount?: number;
+}
+
+export interface Brand {
+  id: string;
+  name: string;
+  code?: string;
+  description?: string;
+  colorHex?: string;
+  isDefault?: boolean;
+  isActive?: boolean;
+  /** Logo and footer this brand's customers see on invoices, instead of the organization's. */
+  invoiceLogoFileId?: string | null;
+  invoiceFooter?: string | null;
+}
+
+/** Structured referential for a partner's line of business. */
+export interface BusinessType {
+  id: string;
+  name: string;
+  isActive?: boolean;
 }
 
 export interface Partner {
@@ -644,12 +696,17 @@ export interface Partner {
    * ("Valid Leads", "Lost Prospects"…) on a campaign's recipient picker.
    */
   stage?: string;
+  /** Posting groups (general ledger); null or absent = the organization's default group. */
+  customerGroupId?: string | null;
+  supplierGroupId?: string | null;
+  businessGroupId?: string | null;
 }
 
 export interface Task {
   id: string;
   title: string;
   description?: string;
+  categoryId?: string;
   assignedTeamId?: string;
   assignedToUserId?: string;
   assignedByUserId?: string;
@@ -756,6 +813,8 @@ export interface Deal {
   stage: DealStage;
   comments?: string;
   proposalId?: string;
+  /** Phase 3C: the missions made for this deal. */
+  missionIds?: string[];
   createdBy?: string;
   createdAt: string;
   orderLines?: ProposalLine[];
@@ -839,13 +898,54 @@ export interface Invoice {
   /** Tax-exclusive line sum; `amount` is the tax-inclusive total from the backend. */
   subtotal?: number;
   tax?: number;
+  /** Supplier bills: the day the organization plans to pay it. */
+  scheduledPaymentDate?: string;
+  /** Supplier bills: a charge that comes back (rent, internet...), repeated by the cash plan. */
+  fixedCharge?: boolean;
+  fixedFrequency?: 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
+  fixedUntil?: string;
+  fixedCategory?: string;
+  /** Sum of payments recorded against the invoice (partial payments included). */
+  amountPaid?: number;
+  /** The backend status as sent, kept so a partially paid invoice is not re-saved as unpaid. */
+  apiStatus?: string;
   // Customer administrative information
   customerAccount?: string;   // Unique account code / ERP ID
   customerName?: string;      // Official corporate name
   deliveryAddress?: string;   // Full delivery location
   vatNumber?: string;         // VAT registration string
   // Line items (inherited from deal + custom additions)
-  lines?: { item: string; description?: string; qty: number; unitPrice: number; type: 'software' | 'hardware' | 'service' }[];
+  lines?: InvoiceLineData[];
+  /** General ledger phase 3: a normal invoice, an advance invoice (acompte) or a credit note (avoir). */
+  kind?: InvoiceKind;
+  sourceProposalId?: string;
+  /** Credit notes: the invoice they correct. */
+  creditedInvoiceId?: string;
+  vatBreakdown?: InvoiceVatRow[];
+  /** Final invoices: the advance invoices deducted from them. */
+  advanceDeductions?: AdvanceDeduction[];
+}
+
+export interface InvoiceLineData {
+  item: string; description?: string; qty: number; unitPrice: number; type: 'software' | 'hardware' | 'service';
+  /** General ledger overrides, both optional. */
+  productGroupId?: string | null; costCenterId?: string | null;
+  /** Phase 3: the catalog product, the VAT code and its rate as a fraction (0.20). */
+  productId?: string | null; vatCode?: string | null; vatRate?: number | null;
+}
+
+export interface InvoiceVatRow {
+  vatCode: string;
+  rate: number;
+  base: number;
+  vat: number;
+  mention?: string | null;
+}
+
+export interface AdvanceDeduction {
+  advanceInvoiceId: string;
+  base: number;
+  vat: number;
 }
 
 export interface Campaign {
@@ -875,6 +975,7 @@ export interface Ticket {
   title: string;
   description?: string;
   type: string;
+  categoryId?: string;
   status: TicketStatus;
   priority: TicketPriority;
   assignedToUserId?: string;
@@ -1035,6 +1136,8 @@ export class CrmStateService {
   dealsLoaded = signal<boolean>(false);
   partnersLoaded = signal<boolean>(false);
   leadsLoaded = signal<boolean>(false);
+  brandsLoaded = signal<boolean>(false);
+  businessTypesLoaded = signal<boolean>(false);
   proposalsLoaded = signal<boolean>(false);
   invoicesLoaded = signal<boolean>(false);
   purchaseOrdersLoaded = signal<boolean>(false);
@@ -1137,6 +1240,13 @@ export class CrmStateService {
       canScheduleMeetings: false
     };
   });
+
+  /**
+   * Whether the signed-in user's role is known yet: 'pending' until /auth/me (or login)
+   * answers. Until then hasAuthority() falls back to viewer rights, so route guards wait
+   * on this instead of bouncing a page opened by URL.
+   */
+  currentUserStatus = signal<'pending' | 'loaded' | 'failed'>('pending');
 
   currentUserAuthorities = computed(() => {
     const user = this.users().find(u => u.id === this.currentUserId());
@@ -1261,7 +1371,7 @@ export class CrmStateService {
       description: dto.description,
       leadUserId: dto.lead_user_id ?? '',
       memberUserIds: this.users().filter(u => u.teamId === dto.id).map(u => u.id),
-      color: dto.color || '#7F77DD',
+      color: dto.color || IDENTITY_PALETTE[4],
       createdAt: dto.created_at ? new Date(dto.created_at) : new Date()
     };
   }
@@ -1300,7 +1410,11 @@ export class CrmStateService {
       source: dto.source ? CrmStateService.PARTNER_SOURCE_FROM_BACKEND[dto.source] : undefined,
       assignedTo: dto.assigned_to_user_id,
       createdBy: dto.created_by,
-      createdAt: dto.created_at ? new Date(dto.created_at).toISOString().split('T')[0] : ''
+      createdAt: dto.created_at ? new Date(dto.created_at).toISOString().split('T')[0] : '',
+      // Posting groups: camelCase per the ledger contract, snake_case like the rest of this DTO.
+      customerGroupId: dto.customerGroupId ?? dto.customer_group_id ?? null,
+      supplierGroupId: dto.supplierGroupId ?? dto.supplier_group_id ?? null,
+      businessGroupId: dto.businessGroupId ?? dto.business_group_id ?? null,
     };
   }
 
@@ -1317,7 +1431,11 @@ export class CrmStateService {
       city: partner.city,
       score: partner.score,
       source: this.leadSourceToPartnerSource(partner.source),
-      assigned_to_user_id: partner.assignedTo || undefined
+      assigned_to_user_id: partner.assignedTo || undefined,
+      // Only sent once known, so a partner saved by a user who never saw the fields keeps its groups.
+      customerGroupId: partner.customerGroupId,
+      supplierGroupId: partner.supplierGroupId,
+      businessGroupId: partner.businessGroupId,
     };
   }
 
@@ -1327,6 +1445,31 @@ export class CrmStateService {
       ...t,
       memberUserIds: this.users().filter(u => u.teamId === t.id).map(u => u.id)
     })));
+  }
+
+  /**
+   * Roles without USERS_READ can't list /users, which would leave every lead owner
+   * unresolved ("Unassigned") and the Assigned To filters empty. The directory exposes
+   * names/avatars only, so merge it under whatever is already known (e.g. the current
+   * user's full profile from /auth/me) rather than replacing it.
+   */
+  private loadUserDirectory(): void {
+    this.api.getUserDirectory().subscribe({
+      next: (entries) => {
+        if (!entries || entries.length === 0) return;
+        this.users.update(existing => {
+          const known = new Map(existing.map(u => [u.id, u]));
+          const merged = entries.map(e => {
+            const prev = known.get(e.id);
+            known.delete(e.id);
+            return prev ? { ...this.userFromDto(e), ...prev } : this.userFromDto(e);
+          });
+          return [...merged, ...known.values()];
+        });
+        this.rehydrateTeamMembership();
+      },
+      error: (err) => console.warn('Failed to load user directory:', err)
+    });
   }
 
   // Initialize eager data from API (app-wide dependencies)
@@ -1339,7 +1482,8 @@ export class CrmStateService {
         }
       },
       error: (err) => {
-        console.warn('Failed to load users from API, using seed data:', err);
+        console.warn('Failed to load users from API, falling back to the user directory:', err);
+        this.loadUserDirectory();
       }
     });
 
@@ -1378,6 +1522,8 @@ export class CrmStateService {
 
     this.loadNotifications();
     this.loadLeadsFromApi();
+    this.loadBrandsFromApi();
+    this.loadBusinessTypesFromApi();
   }
 
   // Lazy-load: Deals
@@ -1427,9 +1573,20 @@ export class CrmStateService {
   // Lazy-load: Leads. leadsData starts empty on every boot and every lead
   // page reads it, so without this the leads registered in a previous
   // session (persisted as partners of type LEAD) vanished on refresh.
-  loadLeadsFromApi(): void {
-    if (this.leadsLoaded()) return;
-    this.api.getPartnersByType('LEAD').subscribe({
+  /**
+   * `filters` (brandId/businessTypeId/interestedProduct) are forwarded as GET /partners query
+   * params, so the Partners list's brand/business-type/interested-product filters run server-side
+   * rather than only trimming an already-loaded array. Passing filters always re-fetches, even
+   * once `leadsLoaded` is true.
+   */
+  loadLeadsFromApi(filters?: Record<string, string>): void {
+    if (this.leadsLoaded() && !filters) return;
+    const hasFilters = !!filters && Object.values(filters).some(v => !!v);
+    const params: Record<string, string | number> = hasFilters
+      ? { type: 'LEAD', size: 1000, ...filters }
+      : {};
+    const request = hasFilters ? this.api.getPartners(params) : this.api.getPartnersByType('LEAD');
+    request.subscribe({
       next: (dtos) => {
         this.leadsData.set((dtos || []).map(d => this.leadFromPartnerDto(d)));
         this.leadsLoaded.set(true);
@@ -1437,6 +1594,50 @@ export class CrmStateService {
       error: (err) => {
         console.warn('Failed to load leads from API, using local data:', err);
         this.leadsLoaded.set(true);
+      }
+    });
+  }
+
+  /** Latest lead KPI from the server; null until the first response (or if the call fails). */
+  leadKpi = signal<LeadKpiStats | null>(null);
+
+  /**
+   * Refreshes the lead KPI. Deliberately not guarded by a "loaded" flag: new leads arrive from
+   * the bot and landing pages while the CRM is open, so each dashboard visit re-reads it.
+   */
+  loadLeadKpi(): void {
+    this.api.getLeadKpi().subscribe({
+      next: (kpi) => this.leadKpi.set(kpi),
+      error: (err) => console.warn('Failed to load lead KPI from API:', err)
+    });
+  }
+
+  /** Lazy-load: Brands (product-line referential used to attribute leads and filter the Partners list). */
+  loadBrandsFromApi(force = false): void {
+    if (this.brandsLoaded() && !force) return;
+    this.api.getBrands().subscribe({
+      next: (brands) => {
+        this.brands.set(brands || []);
+        this.brandsLoaded.set(true);
+      },
+      error: (err) => {
+        console.warn('Failed to load brands from API:', err);
+        this.brandsLoaded.set(true);
+      }
+    });
+  }
+
+  /** Lazy-load: Business types (structured line-of-business referential used to filter the Partners list). */
+  loadBusinessTypesFromApi(): void {
+    if (this.businessTypesLoaded()) return;
+    this.api.getBusinessTypes().subscribe({
+      next: (businessTypes) => {
+        this.businessTypes.set(businessTypes || []);
+        this.businessTypesLoaded.set(true);
+      },
+      error: (err) => {
+        console.warn('Failed to load business types from API:', err);
+        this.businessTypesLoaded.set(true);
       }
     });
   }
@@ -1733,6 +1934,7 @@ export class CrmStateService {
     });
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API JSON boundary
   normalizeOrganization(raw: any): Organization {
     if (!raw) return this.organization();
     const current = this.organization();
@@ -1746,7 +1948,7 @@ export class CrmStateService {
       id: raw.id || current.id,
       name: name,
       logoInitials: initials,
-      logoColor: current.logoColor || '#09090B',
+      logoColor: current.logoColor || IDENTITY_PALETTE[8],
       logoUrl: logo,
       logo_url: logo,
       industry: raw.industry !== undefined ? raw.industry : current.industry,
@@ -2221,8 +2423,25 @@ export class CrmStateService {
   setCurrentUser(userId: string): void {
     this.currentUserId.set(userId);
     this.isAuthenticated.set(true);
-    this.saveAuthState(true);
+    // The id is written before the auth flag: other tabs adopt the session when
+    // the flag appears (see syncSessionAcrossTabs) and must find the id already set.
     this.saveCurrentUserId(userId);
+    this.saveAuthState(true);
+  }
+
+  /**
+   * Signs this tab in with a session the backend just issued (login, signup,
+   * invitation). The response already carries the user, so the profile is known
+   * immediately instead of showing "?" until GET /users or /auth/me answers.
+   */
+  startSession(response: LoginResponse): void {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('accessToken', response.access_token);
+      if (response.refresh_token) {
+        localStorage.setItem('refreshToken', response.refresh_token);
+      }
+    }
+    this.adoptCurrentUser(response.user);
   }
 
   login(email: string): boolean {
@@ -2240,69 +2459,74 @@ export class CrmStateService {
     // Fetch the current user data from the API and update the state
     if (this.isAuthenticated()) {
       this.api.getMe().subscribe({
-        next: (user) => {
-          // Map CurrentUser to CrmUser
-          const crmUser: CrmUser = {
-            id: user.id,
-            displayName: user.display_name,
-            name: user.display_name,
-            email: user.email,
-            initials: user.initials || this.deriveInitials(user.display_name || 'U U'),
-            avatarColor: user.avatar_color || this.getAvatarColor(user.id),
-            // The backend sends UserRole in SCREAMING_CASE ("ADMIN"); RoleId is lowercase.
-            // Casting straight across silently produced a roleId no permission table has an
-            // entry for, so every lookup fell through to the viewer defaults and hid the
-            // Users and Teams settings tabs from actual admins.
-            roleId: CrmStateService.BACKEND_TO_ROLE_ID[user.role] ?? 'viewer',
-            role: user.role,
-            teamId: user.team_id,
-            team: null,
-            isActive: user.is_active,
-            phone: user.phone || undefined,
-            jobTitle: user.job_title || undefined,
-            preferences: {
-              language: isSupportedLanguage(user.language) ? user.language : 'en',
-              // Backend has no theme field: preserve the persisted choice so a
-              // refresh never drops a dark/system selection back to light-only
-              // state without applying it to the DOM.
-              theme: this.users().find(u => u.id === user.id)?.preferences.theme || this.loadSavedTheme(),
-              notifyOnLeadAssign: true,
-              notifyOnDealUpdate: true,
-              notifyOnMention: true,
-            },
-            createdAt: new Date(),
-            lastActiveAt: new Date(),
-          };
-
-          // The token is the identity: adopt the server-side user id so a stale
-          // bento_current_user_id (e.g. a seed id from an older session) can
-          // never point the profile at the wrong user after a refresh.
-          this.setCurrentUser(user.id);
-
-          // Update the current user in the users list. This MUST produce a new
-          // array reference: signals skip notification on Object.is-equal
-          // values, so mutating the array in place and returning it silently
-          // left `currentUser` stuck at undefined (profile "?", lost info)
-          // whenever GET /users failed or resolved in the "wrong" order --
-          // e.g. for roles without USERS_READ, where /auth/me is the only
-          // source of the current user.
-          this.users.update(users => {
-            const index = users.findIndex(u => u.id === user.id);
-            if (index >= 0) {
-              return users.map(u => u.id === user.id ? { ...u, ...crmUser } : u);
-            }
-            return [...users, crmUser];
-          });
-        },
+        next: (user) => this.adoptCurrentUser(user),
         error: (err) => {
+          this.currentUserStatus.set('failed');
           console.error('Failed to sync current user from API:', err);
         }
       });
     }
   }
 
+  private adoptCurrentUser(user: CurrentUser): void {
+    // Map CurrentUser to CrmUser
+    const crmUser: CrmUser = {
+      id: user.id,
+      displayName: user.display_name,
+      name: user.display_name,
+      email: user.email,
+      initials: user.initials || this.deriveInitials(user.display_name || 'U U'),
+      avatarColor: user.avatar_color || this.getAvatarColor(user.id),
+      // The backend sends UserRole in SCREAMING_CASE ("ADMIN"); RoleId is lowercase.
+      // Casting straight across silently produced a roleId no permission table has an
+      // entry for, so every lookup fell through to the viewer defaults and hid the
+      // Users and Teams settings tabs from actual admins.
+      roleId: CrmStateService.BACKEND_TO_ROLE_ID[user.role] ?? 'viewer',
+      role: user.role,
+      teamId: user.team_id,
+      team: null,
+      isActive: user.is_active,
+      phone: user.phone || undefined,
+      jobTitle: user.job_title || undefined,
+      preferences: {
+        language: isSupportedLanguage(user.language) ? user.language : 'en',
+        // Backend has no theme field: preserve the persisted choice so a
+        // refresh never drops a dark/system selection back to light-only
+        // state without applying it to the DOM.
+        theme: this.users().find(u => u.id === user.id)?.preferences.theme || this.loadSavedTheme(),
+        notifyOnLeadAssign: true,
+        notifyOnDealUpdate: true,
+        notifyOnMention: true,
+      },
+      createdAt: new Date(),
+      lastActiveAt: new Date(),
+    };
+
+    // The token is the identity: adopt the server-side user id so a stale
+    // bento_current_user_id (e.g. a seed id from an older session) can
+    // never point the profile at the wrong user after a refresh.
+    this.setCurrentUser(user.id);
+
+    // Update the current user in the users list. This MUST produce a new
+    // array reference: signals skip notification on Object.is-equal
+    // values, so mutating the array in place and returning it silently
+    // left `currentUser` stuck at undefined (profile "?", lost info)
+    // whenever GET /users failed or resolved in the "wrong" order --
+    // e.g. for roles without USERS_READ, where /auth/me is the only
+    // source of the current user.
+    this.users.update(users => {
+      const index = users.findIndex(u => u.id === user.id);
+      if (index >= 0) {
+        return users.map(u => u.id === user.id ? { ...u, ...crmUser } : u);
+      }
+      return [...users, crmUser];
+    });
+    this.currentUserStatus.set('loaded');
+  }
+
   logout(): void {
     this.isAuthenticated.set(false);
+    this.currentUserStatus.set('pending');
     this.currentUserId.set('usr_rachid');
     this.saveAuthState(false);
     if (typeof localStorage !== 'undefined') {
@@ -2311,6 +2535,37 @@ export class CrmStateService {
       localStorage.removeItem('bento_current_user_id');
     }
   }
+
+  /**
+   * Every tab shares the session through localStorage, but each keeps its own
+   * isAuthenticated signal. Without this, a tab stayed in the signed-in shell
+   * after another tab signed out or lost the session, and every request it sent
+   * went out without a token and failed -- the profile showed "?" and actions such
+   * as starting a task errored until a reload.
+   */
+  private syncSessionAcrossTabs(): void {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    window.addEventListener('storage', (event: StorageEvent) => {
+      // A null key means another tab cleared the whole storage.
+      if (event.storageArea !== localStorage) return;
+      if (event.key !== null && !CrmStateService.SESSION_KEYS.includes(event.key)) return;
+
+      const signedIn = this.loadAuthState();
+      if (!signedIn && this.isAuthenticated()) {
+        this.logout();
+      } else if (signedIn && !this.isAuthenticated()) {
+        // Signed in from another tab: boot fresh into that session rather than
+        // patching it into a page that was built for the login screen.
+        window.location.reload();
+      } else if (signedIn && this.loadCurrentUserId() !== this.currentUserId()) {
+        // A different account signed in elsewhere; everything this tab holds
+        // belongs to the previous one.
+        window.location.reload();
+      }
+    });
+  }
+
+  private static readonly SESSION_KEYS = ['accessToken', 'refreshToken', 'bento_auth', 'bento_current_user_id'];
 
   // Proposal templates
   proposalTemplates = signal<ProposalTemplate[]>([]);
@@ -2580,6 +2835,11 @@ export class CrmStateService {
   automationExecutions = signal<AutomationExecutionLog[]>([]);
 
   leadsData = signal<Lead[]>([]);
+
+  /** Product lines partners are attributed to (BentoCars, BentoTravel, CRMbento...). */
+  brands = signal<Brand[]>([]);
+  /** Structured line-of-business referential (agence de location, agence de voyage...). */
+  businessTypes = signal<BusinessType[]>([]);
 
   // ────────────────────────────────────────────────────────
   // Automation Rule Engine
@@ -3145,6 +3405,11 @@ export class CrmStateService {
       company: dto.company,
       productInterests: dto.product_interests,
       campaigns: dto.campaigns,
+      brandId: dto.brand_id,
+      brandName: dto.brand_name,
+      brandColor: dto.brand_color,
+      businessTypeId: dto.business_type_id,
+      businessTypeName: dto.business_type_name,
       assignedToUserId: dto.assigned_to_user_id,
       assignedSalesperson: dto.assigned_to_user_id
         ? this.users().find(u => u.id === dto.assigned_to_user_id)?.displayName
@@ -3185,7 +3450,9 @@ export class CrmStateService {
       company: lead.company,
       product_interests: lead.productInterests,
       campaigns: lead.campaigns,
-      notes: lead.notes
+      notes: lead.notes,
+      brand_id: lead.brandId || undefined,
+      business_type_id: lead.businessTypeId || undefined
     };
   }
 
@@ -3738,19 +4005,20 @@ export class CrmStateService {
     'kpi:openTickets',
     'kpi:newTasksWeek',
     'late-payers',
-    'today',
     'pipeline',
+    'today',
     'tasks-queue',
-    'schedule',
     'tickets-queue',
     'partner-mix',
-    'task-status'
+    'task-status',
+    'schedule'
   ];
 
   // Bumped to v2 when the default tile order changed to lead with KPIs — this
   // invalidates layouts saved under the old default so returning users pick up
   // the new order instead of being stuck on a stale arrangement.
-  private static readonly LAYOUT_KEY = 'bento_dashboard_layout_v2';
+  // v3: the redesign made Pipeline the wide main figure next to Focus today.
+  private static readonly LAYOUT_KEY = 'bento_dashboard_layout_v3';
 
   dashboardLayout = signal<string[]>(this.readStoredLayout());
 
@@ -4722,6 +4990,8 @@ export class CrmStateService {
   private eagerDataLoadedFor: boolean | null = null;
 
   constructor() {
+    this.syncSessionAcrossTabs();
+
     // Eager data (organization, users, teams, groups, notifications) is
     // protected — fetching it while logged out just produces a wall of 401s.
     // Load it once whenever isAuthenticated() becomes true (on boot with a

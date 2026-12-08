@@ -1,15 +1,19 @@
 {
-  "name": "ai-studio-angular-app",
+  "name": "bento-crm-next",
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "dev": "ng serve --port 3000 --host 0.0.0.0 --allowed-hosts",
+    "dev": "ng serve --port 4310",
     "build": "ng build",
     "build:dev": "ng build --configuration dev",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "lint": "ng lint"
+    "lint": "ng lint",
+    "cap:sync": "ng build && cap sync",
+    "cap:android": "ng build && cap sync android && cap open android",
+    "cap:ios": "ng build && cap sync ios && cap open ios",
+    "lint:tokens": "node scripts/token-lint.mjs"
   },
   "private": true,
   "dependencies": {
@@ -21,6 +25,13 @@
     "@angular/material": "^21.0.0",
     "@angular/platform-browser": "^21.0.0",
     "@angular/router": "^21.0.0",
+    "@capacitor/android": "^8.5.3",
+    "@capacitor/camera": "^8.2.6",
+    "@capacitor/cli": "^8.5.3",
+    "@capacitor/core": "^8.5.3",
+    "@capacitor/ios": "^8.5.3",
+    "@capacitor/push-notifications": "^8.1.3",
+    "@huggingface/transformers": "^4.3.2",
     "motion": "^12.23.24",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",

@@ -1,382 +1,133 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
 import { CrmStateService } from '../services/crm-state.service';
 import { AuthApiService } from '../core/services/auth-api.service';
 import { OrganizationApiService } from '../core/services/organization-api.service';
 import { InvitationApiService, InvitationPreview } from '../core/services/invitation-api.service';
+import { IDENTITY_PALETTE } from '../shared/ui/identity-color';
+import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { AuthFrameComponent } from '../kit/auth-frame.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { IconComponent } from '../kit/icon.component';
 
 const INDUSTRIES = ['Technology', 'Finance', 'Consulting', 'Logistics', 'Retail', 'Education', 'Healthcare', 'Other'];
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'MAD', 'CAD', 'AUD'];
-const LOGO_COLORS = ['#7F77DD', '#2563EB', '#059669', '#DC2626', '#D97706', '#7C3AED'];
+const LOGO_COLORS = IDENTITY_PALETTE;
 
+type StockIssueTrigger = 'DEAL_WON' | 'INVOICE_SENT' | 'MANUAL';
+
+/** Same defaults as the server's StockSettings.defaultFor. */
+function defaultStockTrigger(industry: string): StockIssueTrigger {
+  switch (industry.trim().toLowerCase()) {
+    case 'logistics': return 'DEAL_WON';
+    case 'consulting': case 'finance': case 'education': case 'healthcare': return 'MANUAL';
+    default: return 'INVOICE_SENT';
+  }
+}
+
+/** Create an organisation, or join one with an invitation. Logic, calls and payloads are bento-crm's; only the template is new. */
 @Component({
   selector: 'app-onboarding',
-  standalone: true,
-  imports: [FormsModule, CommonModule, MatIconModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule, RouterLink, TranslatePipe, AuthFrameComponent, SegmentedComponent, IconComponent],
   template: `
-    <div class="min-h-screen flex items-center justify-center bg-[var(--color-bg,#FAFAFA)] p-6 font-sans">
-      <div class="w-full max-w-[460px] bg-white border border-zinc-200 rounded-2xl shadow-xs px-8 pt-10 pb-8">
-
-        <div class="flex items-center justify-center gap-2.5 mb-6">
-          <img src="logo.webp" alt="Bento Logo" class="w-8 h-8 rounded-lg object-contain" />
-          <span class="font-bold text-xl tracking-tight text-zinc-950">Bento</span>
-        </div>
-
-        <!-- Mode switcher: Create vs Join -->
-        <div class="flex bg-zinc-100 p-1 rounded-xl mb-6 border border-zinc-200/60">
-          <button
-            type="button"
-            (click)="setMode('create')"
-            class="flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer"
-            [class]="mode() === 'create' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'"
-          >
-            Create Organization
-          </button>
-          <button
-            type="button"
-            (click)="setMode('join')"
-            class="flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer"
-            [class]="mode() === 'join' ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'"
-          >
-            Join Organization
-          </button>
-        </div>
-
+    <app-auth-frame [label]="heading().label" [title]="heading().title">
+      <app-segmented class="mb-2" [options]="modes()" [value]="mode()" (valueChange)="setMode($event === 'join' ? 'join' : 'create')" />
+      <div class="card p-6">
+        @if (error()) { <p class="field-error mb-4" role="alert">{{ error() }}</p> }
         @if (mode() === 'create') {
-          <!-- Step indicator -->
-          <div class="flex items-center justify-center gap-2 mb-7">
+          <div class="mb-5 flex items-center gap-2" aria-hidden="true">
             @for (s of [1, 2]; track s) {
-              <div
-                class="h-1.5 rounded-full transition-all duration-200"
-                [class.w-8]="step() === s"
-                [class.bg-zinc-900]="step() >= s"
-                [class.w-4]="step() !== s"
-                [class.bg-zinc-200]="step() < s"
-              ></div>
+              <span class="h-1.5 rounded-full transition-all duration-200" [class]="(step() === s ? 'w-8 ' : 'w-4 ') + (step() >= s ? 'bg-black' : 'bg-bar')"></span>
             }
           </div>
-
-          <!-- Step 1: account -->
           @if (step() === 1) {
-            <div class="text-center mb-6">
-              <h1 class="text-lg font-bold text-zinc-950">Create your account</h1>
-              <p class="text-body text-zinc-500 mt-1">Let's start with who you are</p>
-            </div>
-
-            <form (ngSubmit)="goToStep2()" class="space-y-4">
-              <div>
-                <label for="full_name" class="block text-xs font-semibold text-zinc-700 mb-1.5">Full name</label>
-                <input id="full_name"
-                  [(ngModel)]="adminName"
-                  name="adminName"
-                  type="text"
-                  placeholder="Jane Doe"
-                  autocomplete="name"
-                  required
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="work_email" class="block text-xs font-semibold text-zinc-700 mb-1.5">Work email</label>
-                <input id="work_email"
-                  [(ngModel)]="adminEmail"
-                  name="adminEmail"
-                  type="email"
-                  placeholder="you@company.com"
-                  autocomplete="email"
-                  required
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="password" class="block text-xs font-semibold text-zinc-700 mb-1.5">Password</label>
-                <input id="password"
-                  [(ngModel)]="adminPassword"
-                  name="adminPassword"
-                  type="password"
-                  placeholder="At least 12 characters with letters & numbers"
-                  autocomplete="new-password"
-                  required
-                  minlength="12"
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-                <p class="text-[11px] text-zinc-400 mt-1">Minimum 12 characters, including at least one letter and one number</p>
-              </div>
-
-              <div>
-                <label for="confirm_password" class="block text-xs font-semibold text-zinc-700 mb-1.5">Confirm password</label>
-                <input id="confirm_password"
-                  [(ngModel)]="confirmPassword"
-                  name="confirmPassword"
-                  type="password"
-                  placeholder="Re-enter your password"
-                  autocomplete="new-password"
-                  required
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <button
-                type="submit"
-                class="w-full py-2.5 mt-2 bg-blue-600 hover:bg-blue-700 text-white text-body font-semibold rounded-lg transition-colors cursor-pointer"
-              >
-                Continue
-              </button>
+            <form (ngSubmit)="goToStep2()" class="grid gap-4">
+              <div><label for="full_name" class="field-label">{{ 'nx.onb.fullName' | translate }}</label>
+                <input id="full_name" class="field" [(ngModel)]="adminName" name="adminName" type="text" placeholder="Jane Doe" autocomplete="name" required /></div>
+              <div><label for="work_email" class="field-label">{{ 'nx.onb.workEmail' | translate }}</label>
+                <input id="work_email" class="field" [(ngModel)]="adminEmail" name="adminEmail" type="email" placeholder="you@company.com" autocomplete="email" required /></div>
+              <div><label for="password" class="field-label">{{ 'nx.onb.password' | translate }}</label>
+                <input id="password" class="field" [(ngModel)]="adminPassword" name="adminPassword" type="password" [placeholder]="'nx.onb.passwordPlaceholder12' | translate" autocomplete="new-password" required minlength="12" />
+                <p class="mt-1.5 text-[11px] text-secondary">{{ 'nx.onb.passwordRule' | translate }}</p></div>
+              <div><label for="confirm_password" class="field-label">{{ 'nx.onb.confirmPassword' | translate }}</label>
+                <input id="confirm_password" class="field" [(ngModel)]="confirmPassword" name="confirmPassword" type="password" [placeholder]="'nx.onb.confirmPlaceholder' | translate" autocomplete="new-password" required /></div>
+              <button type="submit" class="btn btn-black mt-1 h-11">{{ 'nx.onb.continue' | translate }}</button>
             </form>
           }
-
-          <!-- Step 2: organization -->
           @if (step() === 2) {
-            <div class="text-center mb-6">
-              <h1 class="text-lg font-bold text-zinc-950">Set up your organization</h1>
-              <p class="text-body text-zinc-500 mt-1">Tell us a bit about your company</p>
-            </div>
-
-            <form (ngSubmit)="submit()" class="space-y-4">
-              <div>
-                <label for="organization_name" class="block text-xs font-semibold text-zinc-700 mb-1.5">Organization name</label>
-                <input id="organization_name"
-                  [(ngModel)]="orgName"
-                  name="orgName"
-                  type="text"
-                  placeholder="Acme Inc."
-                  autocomplete="organization"
-                  required
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="industry" class="block text-xs font-semibold text-zinc-700 mb-1.5">Industry</label>
-                <select id="industry"
-                  [(ngModel)]="orgIndustry"
-                  name="orgIndustry"
-                  class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 cursor-pointer"
-                >
-                  @for (i of industries; track i) {
-                    <option [value]="i">{{ i }}</option>
-                  }
+            <form (ngSubmit)="submit()" class="grid gap-4">
+              <div><label for="organization_name" class="field-label">{{ 'nx.onb.orgName' | translate }}</label>
+                <input id="organization_name" class="field" [(ngModel)]="orgName" name="orgName" type="text" placeholder="Acme Inc." autocomplete="organization" required /></div>
+              <div><label for="industry" class="field-label">{{ 'nx.onb.industry' | translate }}</label>
+                <select id="industry" class="field" [(ngModel)]="orgIndustry" name="orgIndustry">
+                  @for (i of industries; track i) { <option [value]="i">{{ 'nx.onb.industry.' + i | translate }}</option> }
+                </select></div>
+              <div><label for="stockTrigger" class="field-label">{{ 'nx.onb.stockTrigger' | translate }}</label>
+                <select id="stockTrigger" class="field" [ngModel]="stockTrigger()" (ngModelChange)="stockTriggerChoice.set($event)" name="stockTrigger">
+                  @for (t of stockTriggers; track t.value) { <option [value]="t.value">{{ 'nx.onb.stock.' + t.value | translate }}</option> }
                 </select>
-              </div>
-
+                <p class="mt-1.5 text-[11px] text-secondary">{{ 'nx.onb.stockHint' | translate }}</p></div>
               <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label for="timezone" class="block text-xs font-semibold text-zinc-700 mb-1.5">Timezone</label>
-                  <input id="timezone"
-                    [(ngModel)]="orgTimezone"
-                    name="orgTimezone"
-                    type="text"
-                    placeholder="e.g. Africa/Casablanca"
-                    class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                  />
-                </div>
-                <div>
-                  <label for="currency" class="block text-xs font-semibold text-zinc-700 mb-1.5">Currency</label>
-                  <select id="currency"
-                    [(ngModel)]="orgCurrency"
-                    name="orgCurrency"
-                    class="w-full px-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 cursor-pointer"
-                  >
-                    @for (c of currencies; track c) {
-                      <option [value]="c">{{ c }}</option>
-                    }
-                  </select>
-                </div>
+                <div><label for="timezone" class="field-label">{{ 'nx.onb.timezone' | translate }}</label>
+                  <input id="timezone" class="field" [(ngModel)]="orgTimezone" name="orgTimezone" type="text" placeholder="Africa/Casablanca" /></div>
+                <div><label for="currency" class="field-label">{{ 'nx.onb.currency' | translate }}</label>
+                  <select id="currency" class="field" [(ngModel)]="orgCurrency" name="orgCurrency">
+                    @for (c of currencies; track c) { <option [value]="c">{{ c }}</option> }
+                  </select></div>
               </div>
-
-              <div class="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  (click)="step.set(1)"
-                  [disabled]="loading()"
-                  class="flex-1 py-2.5 bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 text-body font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  [disabled]="loading()"
-                  class="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-body font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {{ loading() ? 'Creating workspace...' : 'Create workspace' }}
-                </button>
+              <div class="mt-1 flex gap-2">
+                <button type="button" class="btn btn-white h-11 flex-1" (click)="step.set(1)" [disabled]="loading()">{{ 'nx.onb.back' | translate }}</button>
+                <button type="submit" class="btn btn-black h-11 flex-1" [disabled]="loading()">{{ (loading() ? 'nx.onb.creating' : 'nx.onb.create') | translate }}</button>
               </div>
             </form>
           }
         } @else {
-          <!-- MODE: JOIN EXISTING ORGANIZATION -->
           @if (!invitePreview()) {
-            <div class="text-center mb-6">
-              <h1 class="text-lg font-bold text-zinc-950">Join an organization</h1>
-              <p class="text-body text-zinc-500 mt-1">Paste your invitation link or token</p>
-            </div>
-
-            <form (ngSubmit)="loadInvitePreview()" class="space-y-4">
-              <div>
-                <label for="invite_input" class="block text-xs font-semibold text-zinc-700 mb-1.5">Invitation link or token *</label>
+            <form (ngSubmit)="loadInvitePreview()" class="grid gap-4">
+              <div><label for="invite_input" class="field-label">{{ 'nx.onb.inviteInput' | translate }} *</label>
                 <div class="relative">
-                  <input id="invite_input"
-                    [(ngModel)]="inviteInput"
-                    name="inviteInput"
-                    type="text"
-                    placeholder="https://... or paste token code"
-                    required
-                    class="w-full pl-9 pr-3 py-2.5 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all text-xs font-mono"
-                  />
-                  <mat-icon class="absolute left-2.5 top-2.5 text-zinc-400 text-[18px] w-4.5 h-4.5">link</mat-icon>
+                  <app-icon name="link" [size]="18" class="absolute start-3 top-3 text-faint" />
+                  <input id="invite_input" class="field num ps-10" [(ngModel)]="inviteInput" name="inviteInput" type="text" [placeholder]="'nx.onb.invitePlaceholder' | translate" required />
                 </div>
-                <p class="text-[11px] text-zinc-400 mt-1">
-                  You can paste the entire invitation URL or just the token.
-                </p>
-              </div>
-
-              <button
-                type="submit"
-                [disabled]="loadingInvite() || !inviteInput().trim()"
-                class="w-full py-2.5 mt-2 bg-blue-600 hover:bg-blue-700 text-white text-body font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                @if (loadingInvite()) {
-                  <div class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Verifying invitation…</span>
-                } @else {
-                  <span>Find Invitation</span>
-                }
-              </button>
+                <p class="mt-1.5 text-[11px] text-secondary">{{ 'nx.onb.inviteHint' | translate }}</p></div>
+              <button type="submit" class="btn btn-black mt-1 h-11" [disabled]="loadingInvite() || !inviteInput().trim()">{{ (loadingInvite() ? 'nx.onb.verifying' : 'nx.onb.findInvitation') | translate }}</button>
             </form>
           } @else {
-            <div class="text-center mb-4">
-              <h1 class="text-lg font-bold text-zinc-950">Join {{ invitePreview()!.organization_name }}</h1>
-              <p class="text-body text-zinc-500 mt-1">
-                @if (invitePreview()!.invited_by_name) {
-                  {{ invitePreview()!.invited_by_name }} invited you. Complete your profile to join.
-                } @else {
-                  You've been invited. Complete your profile to join.
-                }
-              </p>
-            </div>
-
-            <div class="bg-zinc-50 border border-zinc-200/80 rounded-xl p-4 mb-4 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Workspace</span>
-                <span class="text-sm font-bold text-zinc-900">{{ invitePreview()!.organization_name }}</span>
-              </div>
-              <div class="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/60">
-                <span class="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Role</span>
-                <span class="inline-flex px-2 py-0.5 rounded-full text-meta font-bold border bg-white border-zinc-200 text-zinc-800">
-                  {{ invitePreview()!.role }}
-                </span>
-              </div>
+            <dl class="tile mb-4 grid gap-2.5 px-4 py-3 text-[13px]">
+              <div class="flex items-center justify-between gap-3"><dt class="text-th font-semibold uppercase tracking-[0.06em] text-secondary">{{ 'nx.onb.workspace' | translate }}</dt><dd class="font-semibold">{{ invitePreview()!.organization_name }}</dd></div>
+              <div class="flex items-center justify-between gap-3"><dt class="text-th font-semibold uppercase tracking-[0.06em] text-secondary">{{ 'nx.onb.role' | translate }}</dt><dd><span class="chip chip-white">{{ invitePreview()!.role }}</span></dd></div>
               @if (invitePreview()!.team_name) {
-                <div class="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/60">
-                  <span class="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Team</span>
-                  <span class="text-xs font-bold text-zinc-800 flex items-center gap-1">
-                    <mat-icon class="text-[14px] w-3.5 h-3.5 text-zinc-500">groups</mat-icon>
-                    {{ invitePreview()!.team_name }}
-                  </span>
-                </div>
+                <div class="flex items-center justify-between gap-3"><dt class="text-th font-semibold uppercase tracking-[0.06em] text-secondary">{{ 'nx.onb.team' | translate }}</dt><dd class="flex items-center gap-1 font-semibold"><app-icon name="groups" [size]="16" />{{ invitePreview()!.team_name }}</dd></div>
               }
-            </div>
-
-            <form (ngSubmit)="submitJoin()" class="space-y-3.5">
-              <div>
-                <label for="join_email" class="block text-xs font-semibold text-zinc-700 mb-1">Work email</label>
-                <input id="join_email"
-                  [value]="invitePreview()!.email"
-                  type="email"
-                  disabled
-                  class="w-full px-3 py-2 bg-zinc-100 border border-zinc-200 rounded-lg text-xs font-mono text-zinc-500 cursor-not-allowed"
-                />
-              </div>
-
-              <div>
-                <label for="join_name" class="block text-xs font-semibold text-zinc-700 mb-1">Full name</label>
-                <input id="join_name"
-                  [(ngModel)]="joinDisplayName"
-                  name="joinDisplayName"
-                  type="text"
-                  placeholder="Jane Doe"
-                  autocomplete="name"
-                  required
-                  class="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="join_phone" class="block text-xs font-semibold text-zinc-700 mb-1">
-                  Phone <span class="font-normal text-zinc-400">(optional)</span>
-                </label>
-                <input id="join_phone"
-                  [(ngModel)]="joinPhone"
-                  name="joinPhone"
-                  type="tel"
-                  placeholder="+212-661-234567"
-                  autocomplete="tel"
-                  class="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="join_password" class="block text-xs font-semibold text-zinc-700 mb-1">Password</label>
-                <input id="join_password"
-                  [(ngModel)]="joinPassword"
-                  name="joinPassword"
-                  type="password"
-                  placeholder="At least 8 characters"
-                  autocomplete="new-password"
-                  required
-                  minlength="8"
-                  class="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div>
-                <label for="join_confirm" class="block text-xs font-semibold text-zinc-700 mb-1">Confirm password</label>
-                <input id="join_confirm"
-                  [(ngModel)]="joinConfirmPassword"
-                  name="joinConfirmPassword"
-                  type="password"
-                  placeholder="Re-enter your password"
-                  autocomplete="new-password"
-                  required
-                  class="w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-body text-zinc-950 outline-none focus:bg-white focus:border-blue-600 focus:ring-3 focus:ring-blue-600/15 transition-all"
-                />
-              </div>
-
-              <div class="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  (click)="resetInvite()"
-                  [disabled]="loading()"
-                  class="px-3 py-2.5 bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  [disabled]="loading()"
-                  class="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-body font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {{ loading() ? 'Joining…' : 'Join ' + invitePreview()!.organization_name }}
-                </button>
+            </dl>
+            <form (ngSubmit)="submitJoin()" class="grid gap-4">
+              <div><label for="join_email" class="field-label">{{ 'nx.onb.workEmail' | translate }}</label>
+                <input id="join_email" class="field num" [value]="invitePreview()!.email" type="email" disabled /></div>
+              <div><label for="join_name" class="field-label">{{ 'nx.onb.fullName' | translate }}</label>
+                <input id="join_name" class="field" [(ngModel)]="joinDisplayName" name="joinDisplayName" type="text" placeholder="Jane Doe" autocomplete="name" required /></div>
+              <div><label for="join_phone" class="field-label">{{ 'nx.onb.phone' | translate }} <span class="font-normal">{{ 'nx.onb.optional' | translate }}</span></label>
+                <input id="join_phone" class="field" [(ngModel)]="joinPhone" name="joinPhone" type="tel" placeholder="+212-661-234567" autocomplete="tel" /></div>
+              <div><label for="join_password" class="field-label">{{ 'nx.onb.password' | translate }}</label>
+                <input id="join_password" class="field" [(ngModel)]="joinPassword" name="joinPassword" type="password" [placeholder]="'nx.onb.passwordPlaceholder8' | translate" autocomplete="new-password" required minlength="8" /></div>
+              <div><label for="join_confirm" class="field-label">{{ 'nx.onb.confirmPassword' | translate }}</label>
+                <input id="join_confirm" class="field" [(ngModel)]="joinConfirmPassword" name="joinConfirmPassword" type="password" [placeholder]="'nx.onb.confirmPlaceholder' | translate" autocomplete="new-password" required /></div>
+              <div class="mt-1 flex gap-2">
+                <button type="button" class="btn btn-white h-11" (click)="resetInvite()" [disabled]="loading()">{{ 'nx.onb.back' | translate }}</button>
+                <button type="submit" class="btn btn-black h-11 flex-1" [disabled]="loading()">{{ loading() ? ('nx.onb.joining' | translate) : ('nx.onb.joinOrg' | translate: { name: invitePreview()!.organization_name }) }}</button>
               </div>
             </form>
           }
         }
-
-        <p class="text-center text-body text-zinc-400 mt-6">
-          Already have an account?
-          <a routerLink="/" class="text-zinc-700 font-semibold hover:text-zinc-900 cursor-pointer">Sign in</a>
-        </p>
       </div>
-    </div>
-  `
+      <p class="mt-5 text-[13px] text-secondary">{{ 'nx.onb.haveAccount' | translate }} <a routerLink="/" class="font-semibold text-black">{{ 'nx.onb.signIn' | translate }}</a></p>
+    </app-auth-frame>
+  `,
 })
 export class OnboardingComponent {
+  private i18n = inject(TranslationService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private state = inject(CrmStateService);
@@ -400,6 +151,14 @@ export class OnboardingComponent {
 
   orgName = signal('');
   orgIndustry = signal(INDUSTRIES[0]);
+  readonly stockTriggers: { value: StockIssueTrigger; label: string }[] = [
+    { value: 'INVOICE_SENT', label: 'The invoice is sent' },
+    { value: 'DEAL_WON', label: 'The deal is won' },
+    { value: 'MANUAL', label: 'Only when I record it' },
+  ];
+  /** Set once the person picks a trigger; until then it follows the industry. */
+  stockTriggerChoice = signal<StockIssueTrigger | null>(null);
+  stockTrigger = computed(() => this.stockTriggerChoice() ?? defaultStockTrigger(this.orgIndustry()));
   orgTimezone = signal(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   orgCurrency = signal(CURRENCIES[0]);
 
@@ -449,7 +208,7 @@ export class OnboardingComponent {
   loadInvitePreview(rawInput?: string): void {
     const token = this.extractToken(rawInput ?? this.inviteInput());
     if (!token) {
-      this.error.set('Please enter a valid invitation link or token');
+      this.error.set(this.i18n.t('nx.auth.onb1'));
       return;
     }
 
@@ -464,7 +223,7 @@ export class OnboardingComponent {
       },
       error: (err) => {
         this.loadingInvite.set(false);
-        const detail = err?.error?.detail || err?.error?.message || 'This invitation link is not valid or has expired.';
+        const detail = err?.error?.detail || err?.error?.message || this.i18n.t('nx.auth.onb2');
         this.error.set(detail);
       }
     });
@@ -480,15 +239,15 @@ export class OnboardingComponent {
     const token = this.extractToken(this.inviteInput());
 
     if (!this.joinDisplayName().trim()) {
-      this.error.set('Please enter your full name');
+      this.error.set(this.i18n.t('nx.auth.onb3'));
       return;
     }
     if (this.joinPassword().length < 8) {
-      this.error.set('Password must be at least 8 characters');
+      this.error.set(this.i18n.t('nx.auth.onb4'));
       return;
     }
     if (this.joinPassword() !== this.joinConfirmPassword()) {
-      this.error.set('Passwords do not match');
+      this.error.set(this.i18n.t('nx.auth.onb5'));
       return;
     }
 
@@ -501,17 +260,13 @@ export class OnboardingComponent {
       phone: this.joinPhone().trim() || undefined
     }).subscribe({
       next: (response) => {
-        localStorage.setItem('accessToken', response.access_token);
-        if (response.refresh_token) {
-          localStorage.setItem('refreshToken', response.refresh_token);
-        }
         this.loading.set(false);
-        this.state.setCurrentUser(response.user.id);
+        this.state.startSession(response);
         window.location.href = '/';
       },
       error: (err) => {
         this.loading.set(false);
-        const detail = err?.error?.detail || err?.error?.message || 'We could not accept your invitation. Please try again.';
+        const detail = err?.error?.detail || err?.error?.message || this.i18n.t('nx.auth.onb6');
         this.error.set(detail);
       }
     });
@@ -521,19 +276,19 @@ export class OnboardingComponent {
     this.error.set('');
 
     if (!this.adminName().trim() || !this.adminEmail().trim() || !this.adminPassword()) {
-      this.error.set('Please fill in all fields');
+      this.error.set(this.i18n.t('nx.auth.onb7'));
       return;
     }
     if (this.adminPassword().length < 12) {
-      this.error.set('Password must be at least 12 characters');
+      this.error.set(this.i18n.t('nx.auth.onb8'));
       return;
     }
     if (!/^(?=.*[A-Za-z])(?=.*\d).+$/.test(this.adminPassword())) {
-      this.error.set('Password must contain at least one letter and one number');
+      this.error.set(this.i18n.t('nx.auth.onb9'));
       return;
     }
     if (this.adminPassword() !== this.confirmPassword()) {
-      this.error.set('Passwords do not match');
+      this.error.set(this.i18n.t('nx.auth.onb5'));
       return;
     }
 
@@ -544,7 +299,7 @@ export class OnboardingComponent {
     this.error.set('');
 
     if (!this.orgName().trim()) {
-      this.error.set('Please enter your organization name');
+      this.error.set(this.i18n.t('nx.auth.onb10'));
       return;
     }
 
@@ -555,6 +310,7 @@ export class OnboardingComponent {
       industry: this.orgIndustry(),
       timezone: this.orgTimezone().trim() || 'UTC',
       default_currency: this.orgCurrency(),
+      stock_issue_trigger: this.stockTrigger(),
       admin_name: this.adminName().trim(),
       admin_email: this.adminEmail().trim(),
       admin_password: this.adminPassword(),
@@ -581,18 +337,14 @@ export class OnboardingComponent {
 
         this.authApi.login({ email: this.adminEmail().trim(), password: this.adminPassword() }).subscribe({
           next: (response) => {
-            localStorage.setItem('accessToken', response.access_token);
-            if (response.refresh_token) {
-              localStorage.setItem('refreshToken', response.refresh_token);
-            }
             this.loading.set(false);
-            this.state.setCurrentUser(response.user.id);
+            this.state.startSession(response);
             this.router.navigate(['/']);
           },
           error: (err) => {
             console.error('Auto-login after onboarding failed:', err);
             this.loading.set(false);
-            this.error.set('Your workspace was created. Please sign in to continue.');
+            this.error.set(this.i18n.t('nx.auth.onb11'));
             this.router.navigate(['/']);
           }
         });
@@ -615,8 +367,19 @@ export class OnboardingComponent {
         } else if (Array.isArray(errorData?.errors) && errorData.errors.length > 0) {
           serverMsg = errorData.errors[0]?.defaultMessage || errorData.errors[0];
         }
-        this.error.set(serverMsg || 'Could not create your workspace. Please check your details and try again.');
+        this.error.set(serverMsg || this.i18n.t('nx.auth.onb12'));
       }
     });
   }
+
+  protected modes = computed<SegOption[]>(() => { this.i18n.currentLang(); return [{ value: 'create', label: this.i18n.t('nx.onb.modeCreate') }, { value: 'join', label: this.i18n.t('nx.onb.modeJoin') }]; });
+  /** Header of the current step. */
+  protected heading = computed(() => {
+    this.i18n.currentLang();
+    const t = (k: string, p?: Record<string, string>) => this.i18n.t(k, p);
+    if (this.mode() === 'create') return this.step() === 1 ? { title: t('nx.onb.h.account'), label: t('nx.onb.h.accountSub') } : { title: t('nx.onb.h.org'), label: t('nx.onb.h.orgSub') };
+    const p = this.invitePreview();
+    if (!p) return { title: t('nx.onb.h.join'), label: t('nx.onb.h.joinSub') };
+    return { title: t('nx.onb.h.joinOrg', { name: p.organization_name }), label: p.invited_by_name ? t('nx.onb.h.invitedBy', { name: p.invited_by_name }) : t('nx.onb.h.invited') };
+  });
 }

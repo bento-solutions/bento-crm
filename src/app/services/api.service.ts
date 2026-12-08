@@ -7,7 +7,7 @@ import type {
   Organization, CrmUser, CrmTeam, CrmGroup, GroupMessage, GroupMeeting,
   Partner, LeadContact, LeadActivity, LeadStatusHistory, CustomerCard,
   Deal, Proposal, ProposalTemplate, Task, Ticket, Invoice, PurchaseOrder,
-  Campaign, AutomationRule, Notification
+  Campaign, AutomationRule, Notification, Brand, BusinessType, LeadKpiStats, Category
 } from './crm-state.service';
 import type { WhatsAppAccount, CampaignRecipient, CampaignStats } from './domains/whatsapp-campaigns.service';
 import type { PartnerLedger } from '../shared/partner-ledger.model';
@@ -101,7 +101,10 @@ function fromBackendPurchaseOrder(po: PurchaseOrder): PurchaseOrder {
   return {
     ...po,
     status: (PO_STATUS_FROM_BACKEND[status] ?? status) as PurchaseOrder['status'],
-    vendorId: (dto['vendorPartnerId'] ?? dto['vendorId']) as string
+    vendorId: (dto['vendorPartnerId'] ?? dto['vendorId']) as string,
+    // The backend sends `total` (subtotal + 20% VAT), never `amount`. Older rows saved without a
+    // total fall back to their lines plus the same default VAT, which is what their bill will carry.
+    amount: Number(dto['total'] ?? dto['amount'] ?? (po.lines || []).reduce((sum, l) => sum + (Number(l.qty) || 0) * (Number(l.cost) || 0), 0) * 1.2) || 0
   };
 }
 
@@ -276,6 +279,15 @@ export class ApiService extends BaseApiService {
     );
   }
 
+  // Names/avatars of every org member, readable by any role. Roles without USERS_READ
+  // (salesperson, support, viewer) get a 403 from getUsers(), so lead owners and
+  // assignee filters fall back to this.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API JSON boundary
+  getUserDirectory(): Observable<any[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API JSON boundary
+    return this.get<any[]>(`/users/directory`);
+  }
+
   getUser(id: string): Observable<CrmUser> {
     return this.get(`/users/${id}`);
   }
@@ -398,6 +410,10 @@ export class ApiService extends BaseApiService {
     );
   }
 
+  getLeadKpi(): Observable<LeadKpiStats> {
+    return this.get<LeadKpiStats>(`/partners/stats/leads`);
+  }
+
   getPartnersByStage(stage: string): Observable<Partner[]> {
     return this.get<PageResponse<Partner>>(`/partners/stage/${stage}`, { size: 1000 }).pipe(
       map(response => response.content || [])
@@ -406,6 +422,75 @@ export class ApiService extends BaseApiService {
 
   getPartner(id: string): Observable<Partner> {
     return this.get(`/partners/${id}`);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API JSON boundary
+  private static brandFromDto(dto: any): Brand {
+    return {
+      id: dto.id,
+      name: dto.name,
+      code: dto.code,
+      description: dto.description,
+      colorHex: dto.color_hex,
+      isDefault: dto.is_default,
+      isActive: dto.is_active,
+      invoiceLogoFileId: dto.invoice_logo_file_id ?? null,
+      invoiceFooter: dto.invoice_footer ?? null
+    };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API JSON boundary
+  private static businessTypeFromDto(dto: any): BusinessType {
+    return { id: dto.id, name: dto.name, isActive: dto.is_active };
+  }
+
+  // Categories: single-word coloured labels on tickets and tasks. A small taxonomy, so the
+  // endpoint returns the whole list rather than a page.
+  getCategories(): Observable<Category[]> {
+    return this.get(`/categories`);
+  }
+
+  createCategory(category: { name: string; color: string }): Observable<Category> {
+    return this.post(`/categories`, category);
+  }
+
+  updateCategory(id: string, category: { name: string; color: string }): Observable<Category> {
+    return this.patch(`/categories/${id}`, category);
+  }
+
+  deleteCategory(id: string): Observable<void> {
+    return this.delete(`/categories/${id}`);
+  }
+
+  // Brands (product lines a partner/lead is attributed to) and Business Types
+  // (structured line-of-business referential): both fetched with a large flat
+  // page to populate a filter/select control, same as getPartnersByType.
+  getBrands(): Observable<Brand[]> {
+    return this.get<PageResponse<unknown>>(`/brands`, { size: 1000 }).pipe(
+      map(response => (response.content || []).map(ApiService.brandFromDto))
+    );
+  }
+
+  createBrand(brand: unknown): Observable<Brand> {
+    return this.post(`/brands`, brand);
+  }
+
+  updateBrand(id: string, brand: unknown): Observable<Brand> {
+    return this.patch(`/brands/${id}`, brand);
+  }
+
+  deleteBrand(id: string): Observable<void> {
+    return this.delete(`/brands/${id}`);
+  }
+
+  getBusinessTypes(): Observable<BusinessType[]> {
+    return this.get<PageResponse<unknown>>(`/business-types`, { size: 1000 }).pipe(
+      map(response => (response.content || []).map(ApiService.businessTypeFromDto))
+    );
+  }
+
+  createBusinessType(businessType: unknown): Observable<BusinessType> {
+    return this.post(`/business-types`, businessType);
   }
 
   createPartner(partner: unknown): Observable<Partner> {
@@ -787,8 +872,8 @@ export class ApiService extends BaseApiService {
     return this.get<StoredFileDto[]>(`/files`, { ownerEntityType, ownerEntityId });
   }
 
-  getFileDownloadUrl(id: string): string {
-    return this.buildUrl(`/files/${id}`);
+  downloadStoredFile(id: string): Observable<Blob> {
+    return this.getBlob(`/files/${id}`);
   }
 
   deleteFile(id: string): Observable<unknown> {

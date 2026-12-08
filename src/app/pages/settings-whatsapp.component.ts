@@ -1,209 +1,200 @@
-import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
+import { CrmStateService } from '../services/crm-state.service';
 import { UserPickerComponent } from '../shared/user-picker.component';
 import { formatPhone } from '../shared/whatsapp/wa-format';
 import {
   AutoCreateLeads, InboxVisibility, WhatsAppAccountApi, WhatsAppSession, WhatsAppSettings
 } from '../services/domains/whatsapp-account.service';
 import { BlockedNumber, WhatsAppInboxStore } from '../services/domains/whatsapp-inbox.service';
+import { ConfirmService } from '../shared/ui/confirm.service';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 const PAIRING_STATES = new Set(['pairing', 'connecting']);
+
+type LimitKey = 'replyMinGapSeconds' | 'outreachMinGapSeconds' | 'outreachPerHour' | 'newChatsPerDay';
 
 /**
  * Settings → WhatsApp: link the organization's number as a device (pairing code typed on the
  * phone), watch its state live, and choose how the inbox treats new numbers, who sees what, and
- * how fast outreach may go.
+ * how fast outreach may go. Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-settings-whatsapp',
-  imports: [FormsModule, MatIconModule, TranslatePipe, UserPickerComponent],
-  styles: [`
-    .ws-card { background: var(--color-surface); border: 1px solid var(--color-border); }
-    .ws-muted { color: var(--color-text-secondary); }
-    .ws-faint { color: var(--color-text-tertiary); }
-    .ws-input { background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text-primary); }
-    .ws-btn { border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-primary); }
-    .ws-btn-primary { background: var(--color-text-primary); color: var(--color-surface); }
-    .ws-btn-primary:disabled, .ws-btn:disabled { opacity: .5; cursor: not-allowed; }
-    .ws-danger { color: var(--color-danger); }
-    .ws-code { background: var(--color-bg); border: 1px dashed var(--color-border-strong, var(--color-border)); }
-    .ws-chip-ok { background: var(--color-success-light); color: var(--color-success); }
-    .ws-chip-wait { background: var(--color-warning-light); color: var(--color-warning); }
-    .ws-chip-bad { background: var(--color-danger-light); color: var(--color-danger); }
-    .ws-chip-off { background: var(--color-surface-active); color: var(--color-text-secondary); }
-    .ws-note { background: var(--color-warning-light); color: var(--color-text-primary); }
-    .ws-option { border: 1px solid var(--color-border); }
-    .ws-option:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-light); }
-  `],
+  imports: [FormsModule, TranslatePipe, UserPickerComponent, PageComponent, IconComponent],
   template: `
-    <div class="space-y-6 max-w-3xl">
-      @if (session(); as s) {
-        @if (!s.botConfigured) {
-          <p class="ws-note text-sm rounded-xl px-4 py-3 flex gap-2">
-            <mat-icon class="shrink-0">warning</mat-icon>{{ 'waSettings.botMissing' | translate }}
-          </p>
-        }
-      }
+    <app-page [label]="'waSettings.title' | translate" [figure]="chip().label | translate" [trailing]="heroTrailing()" [loading]="loading()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'waSettings.subtitle' | translate }}</p>
 
-      <!-- Connection -->
-      <section class="ws-card rounded-2xl p-6 space-y-5">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="text-base font-bold">{{ 'waSettings.title' | translate }}</h2>
-            <p class="text-sm ws-muted mt-1">{{ 'waSettings.subtitle' | translate }}</p>
-          </div>
-          @if (chip(); as c) {
-            <span class="text-xs font-semibold px-2 py-1 rounded-full whitespace-nowrap" [class]="c.cls">{{ c.label | translate }}</span>
+      <div class="grid max-w-[860px] gap-2">
+        @if (session(); as s) {
+          @if (!s.botConfigured) {
+            <p class="tile flex items-start gap-2 px-4 py-3 text-[13px] text-conf-mid">
+              <app-icon name="warning" [size]="18" class="shrink-0" />{{ 'waSettings.botMissing' | translate }}
+            </p>
           }
-        </div>
+        }
 
-        @if (loading()) {
-          <p class="text-sm ws-faint">{{ 'inbox.loading' | translate }}</p>
-        } @else if (state() === 'open') {
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p class="text-lg font-bold" dir="ltr">{{ phone(session()?.linkedPhone) }}</p>
-              @if (session()?.linkedAt) {
-                <p class="text-xs ws-muted">{{ 'waSettings.linkedSince' | translate: { date: date(session()?.linkedAt) } }}</p>
+        <!-- Connection -->
+        <section class="card grid gap-4 px-5 py-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="card-title">{{ 'nx.stb.wa.connection' | translate }}</h2>
+            <span class="chip" [class]="chip().cls">{{ chip().label | translate }}</span>
+          </div>
+          @if (loading()) {
+            <p class="text-[13px] text-secondary">{{ 'inbox.loading' | translate }}</p>
+          } @else if (state() === 'open') {
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="num text-[20px] font-medium" dir="ltr">{{ phone(session()?.linkedPhone) }}</p>
+                @if (session()?.linkedAt) {
+                  <p class="text-[12px] text-secondary">{{ 'waSettings.linkedSince' | translate: { date: date(session()?.linkedAt) } }}</p>
+                }
+              </div>
+              <button type="button" class="btn bg-neg-bg text-neg" [disabled]="busy()" (click)="unlink()">
+                {{ 'waSettings.unlink' | translate }}
+              </button>
+            </div>
+          } @else if (state() === 'pairing' && session()?.pairingCode) {
+            <div class="grid items-start gap-4 min-[640px]:grid-cols-2">
+              <div class="tile-white px-5 py-5 text-center">
+                <p class="mb-2 text-[12px] text-secondary">{{ 'waSettings.codeFor' | translate: { phone: phone(session()?.requestedPhone) } }}</p>
+                <p class="num font-mono text-[30px] font-semibold tracking-[0.25em]" dir="ltr" aria-live="polite">{{ session()?.pairingCode }}</p>
+                <p class="mt-3 text-[12px] text-secondary">
+                  {{ 'waSettings.expiresIn' | translate: { time: countdown() } }}
+                  · {{ 'waSettings.attempt' | translate: { n: session()?.pairingAttempt ?? 1, max: 5 } }}
+                </p>
+              </div>
+              <ol class="grid list-decimal gap-2 ps-5 text-[13px]">
+                <li>{{ 'waSettings.step1' | translate }}</li>
+                <li>{{ 'waSettings.step2' | translate }}</li>
+                <li>{{ 'waSettings.step3' | translate }}</li>
+                <li>{{ 'waSettings.step4' | translate }}</li>
+              </ol>
+            </div>
+            <p class="text-[12px] text-secondary">{{ 'waSettings.pairingHint' | translate }}</p>
+          } @else if (state() === 'connecting' || state() === 'reconnecting' || (state() === 'pairing' && !session()?.pairingCode)) {
+            <p class="flex items-center gap-2 text-[13px] text-secondary">
+              <app-icon name="progress_activity" [size]="18" class="animate-spin" />{{ 'waSettings.connecting' | translate }}
+            </p>
+          } @else {
+            @if (state() === 'replaced') {
+              <p class="tile-white px-4 py-3 text-[13px] text-conf-mid">{{ 'waSettings.replacedHelp' | translate }}</p>
+            } @else if (state() === 'logged_out') {
+              <p class="tile-white px-4 py-3 text-[13px] text-conf-mid">{{ 'waSettings.loggedOutHelp' | translate }}</p>
+            } @else if (state() === 'pairing_failed') {
+              <p class="tile-white px-4 py-3 text-[13px] text-conf-mid">{{ 'waSettings.pairingFailedHelp' | translate }}</p>
+            }
+            @if (session()?.error && state() !== 'stopped') {
+              <p class="field-error">{{ session()?.error }}</p>
+            }
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="min-w-[220px] flex-1">
+                <span class="field-label">{{ 'waSettings.phoneLabel' | translate }}</span>
+                <input type="tel" dir="ltr" class="field num" [placeholder]="phonePlaceholder"
+                  [ngModel]="phoneInput()" (ngModelChange)="phoneInput.set($event)" autocomplete="tel" />
+              </label>
+              <button type="button" class="btn btn-black"
+                [disabled]="busy() || !phoneInput().trim() || !session()?.botConfigured" (click)="link()">
+                {{ 'waSettings.getCode' | translate }}
+              </button>
+              @if (state() === 'replaced' || (state() === 'stopped' && session()?.linkedPhone)) {
+                <button type="button" class="btn btn-white" [disabled]="busy()" (click)="reconnect()">
+                  {{ 'waSettings.reconnect' | translate }}
+                </button>
               }
             </div>
-            <button type="button" class="ws-btn ws-danger text-sm font-semibold px-3 py-2 rounded-lg" [disabled]="busy()" (click)="unlink()">
-              {{ 'waSettings.unlink' | translate }}
-            </button>
-          </div>
-        } @else if (state() === 'pairing' && session()?.pairingCode) {
-          <div class="grid gap-5 sm:grid-cols-2 items-start">
-            <div class="ws-code rounded-2xl p-5 text-center">
-              <p class="text-xs ws-muted mb-2">{{ 'waSettings.codeFor' | translate: { phone: phone(session()?.requestedPhone) } }}</p>
-              <p class="text-3xl font-mono font-bold tracking-[0.25em]" dir="ltr" aria-live="polite">{{ session()?.pairingCode }}</p>
-              <p class="text-xs ws-muted mt-3">
-                {{ 'waSettings.expiresIn' | translate: { time: countdown() } }}
-                · {{ 'waSettings.attempt' | translate: { n: session()?.pairingAttempt ?? 1, max: 5 } }}
-              </p>
-            </div>
-            <ol class="text-sm space-y-2 list-decimal ps-5">
-              <li>{{ 'waSettings.step1' | translate }}</li>
-              <li>{{ 'waSettings.step2' | translate }}</li>
-              <li>{{ 'waSettings.step3' | translate }}</li>
-              <li>{{ 'waSettings.step4' | translate }}</li>
-            </ol>
-          </div>
-          <p class="text-xs ws-faint">{{ 'waSettings.pairingHint' | translate }}</p>
-        } @else if (state() === 'connecting' || state() === 'reconnecting' || (state() === 'pairing' && !session()?.pairingCode)) {
-          <p class="text-sm ws-muted flex items-center gap-2">
-            <mat-icon class="animate-spin">progress_activity</mat-icon>{{ 'waSettings.connecting' | translate }}
-          </p>
-        } @else {
-          @if (state() === 'replaced') {
-            <p class="ws-note text-sm rounded-xl px-4 py-3">{{ 'waSettings.replacedHelp' | translate }}</p>
-          } @else if (state() === 'logged_out') {
-            <p class="ws-note text-sm rounded-xl px-4 py-3">{{ 'waSettings.loggedOutHelp' | translate }}</p>
-          } @else if (state() === 'pairing_failed') {
-            <p class="ws-note text-sm rounded-xl px-4 py-3">{{ 'waSettings.pairingFailedHelp' | translate }}</p>
+            <p class="text-[12px] text-secondary">{{ 'waSettings.linkHint' | translate }}</p>
           }
-          @if (session()?.error && state() !== 'stopped') {
-            <p class="text-xs ws-danger">{{ session()?.error }}</p>
-          }
-          <div class="flex flex-wrap items-end gap-3">
-            <label class="flex-1 min-w-[220px]">
-              <span class="text-xs font-semibold ws-muted">{{ 'waSettings.phoneLabel' | translate }}</span>
-              <input type="tel" dir="ltr" class="ws-input w-full rounded-lg px-3 py-2 mt-1 text-sm" placeholder="+212 6 12 34 56 78"
-                     [ngModel]="phoneInput()" (ngModelChange)="phoneInput.set($event)" autocomplete="tel" />
-            </label>
-            <button type="button" class="ws-btn-primary text-sm font-semibold px-4 py-2 rounded-lg"
-                    [disabled]="busy() || !phoneInput().trim() || !session()?.botConfigured" (click)="link()">
-              {{ 'waSettings.getCode' | translate }}
-            </button>
-            @if (state() === 'replaced' || (state() === 'stopped' && session()?.linkedPhone)) {
-              <button type="button" class="ws-btn text-sm font-semibold px-4 py-2 rounded-lg" [disabled]="busy()" (click)="reconnect()">
-                {{ 'waSettings.reconnect' | translate }}
-              </button>
-            }
-          </div>
-          <p class="text-xs ws-faint">{{ 'waSettings.linkHint' | translate }}</p>
-        }
-      </section>
+        </section>
 
-      <!-- Leads & visibility -->
-      @if (settings(); as st) {
-        <section class="ws-card rounded-2xl p-6 space-y-5">
-          <h2 class="text-base font-bold">{{ 'waSettings.leadsTitle' | translate }}</h2>
-          <fieldset class="space-y-2">
-            <legend class="text-sm font-semibold mb-2">{{ 'waSettings.autoLeads' | translate }}</legend>
-            @for (opt of autoOptions; track opt) {
-              <label class="ws-option flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer">
-                <input type="radio" name="autoLeads" class="mt-1" [value]="opt" [ngModel]="st.autoCreateLeads"
-                       (ngModelChange)="patch({ autoCreateLeads: $event })" />
-                <span>
-                  <span class="text-sm font-semibold block">{{ ('waSettings.auto.' + opt) | translate }}</span>
-                  <span class="text-xs ws-muted">{{ ('waSettings.auto.' + opt + '.hint') | translate }}</span>
-                </span>
-              </label>
-            }
-          </fieldset>
-          <fieldset class="space-y-2">
-            <legend class="text-sm font-semibold mb-2">{{ 'waSettings.visibility' | translate }}</legend>
-            @for (opt of visibilityOptions; track opt) {
-              <label class="ws-option flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer">
-                <input type="radio" name="visibility" class="mt-1" [value]="opt" [ngModel]="st.visibility"
-                       (ngModelChange)="patch({ visibility: $event })" />
-                <span>
-                  <span class="text-sm font-semibold block">{{ ('waSettings.visibility.' + opt) | translate }}</span>
-                  <span class="text-xs ws-muted">{{ ('waSettings.visibility.' + opt + '.hint') | translate }}</span>
-                </span>
-              </label>
-            }
-          </fieldset>
-          <div class="max-w-sm">
-            <span class="text-sm font-semibold">{{ 'waSettings.defaultAssignee' | translate }}</span>
-            <p class="text-xs ws-muted mb-2">{{ 'waSettings.defaultAssigneeHint' | translate }}</p>
-            <app-user-picker [value]="st.defaultAssigneeUserId ?? ''" (valueChange)="patch({ defaultAssigneeUserId: $event || null })" />
-          </div>
-
-          <details class="pt-2">
-            <summary class="text-sm font-semibold cursor-pointer">{{ 'waSettings.limits' | translate }}</summary>
-            <p class="text-xs ws-muted mt-2 mb-3">{{ 'waSettings.limitsHint' | translate }}</p>
-            <div class="grid gap-3 sm:grid-cols-2">
-              @for (f of limitFields; track f.key) {
-                <label>
-                  <span class="text-xs font-semibold ws-muted">{{ f.label | translate }}</span>
-                  <input type="number" min="0" class="ws-input w-full rounded-lg px-3 py-2 mt-1 text-sm" [placeholder]="f.placeholder"
-                         [ngModel]="st[f.key]" (ngModelChange)="patchNumber(f.key, $event)" />
+        <!-- Leads & visibility -->
+        @if (settings(); as st) {
+          <section class="card grid gap-5 px-5 py-4">
+            <h2 class="card-title">{{ 'waSettings.leadsTitle' | translate }}</h2>
+            <fieldset class="m-0 grid gap-1 border-0 p-0">
+              <legend class="mb-2 p-0 text-[13px] font-semibold">{{ 'waSettings.autoLeads' | translate }}</legend>
+              @for (opt of autoOptions; track opt) {
+                <label class="tile-white flex cursor-pointer items-start gap-3 px-4 py-3">
+                  <input type="radio" name="autoLeads" class="mt-1 accent-black" [value]="opt" [ngModel]="st.autoCreateLeads"
+                    (ngModelChange)="patch({ autoCreateLeads: $event })" />
+                  <span>
+                    <span class="block text-[13px] font-semibold">{{ ('waSettings.auto.' + opt) | translate }}</span>
+                    <span class="text-[12px] text-secondary">{{ ('waSettings.auto.' + opt + '.hint') | translate }}</span>
+                  </span>
                 </label>
               }
+            </fieldset>
+            <fieldset class="m-0 grid gap-1 border-0 p-0">
+              <legend class="mb-2 p-0 text-[13px] font-semibold">{{ 'waSettings.visibility' | translate }}</legend>
+              @for (opt of visibilityOptions; track opt) {
+                <label class="tile-white flex cursor-pointer items-start gap-3 px-4 py-3">
+                  <input type="radio" name="visibility" class="mt-1 accent-black" [value]="opt" [ngModel]="st.visibility"
+                    (ngModelChange)="patch({ visibility: $event })" />
+                  <span>
+                    <span class="block text-[13px] font-semibold">{{ ('waSettings.visibility.' + opt) | translate }}</span>
+                    <span class="text-[12px] text-secondary">{{ ('waSettings.visibility.' + opt + '.hint') | translate }}</span>
+                  </span>
+                </label>
+              }
+            </fieldset>
+            <div class="max-w-[380px]">
+              <p class="text-[13px] font-semibold">{{ 'waSettings.defaultAssignee' | translate }}</p>
+              <p class="mb-2 text-[12px] text-secondary">{{ 'waSettings.defaultAssigneeHint' | translate }}</p>
+              <app-user-picker [value]="st.defaultAssigneeUserId ?? ''" (valueChange)="patch({ defaultAssigneeUserId: $event || null })" />
             </div>
-          </details>
 
-          <div class="flex justify-end">
-            <button type="button" class="ws-btn-primary text-sm font-semibold px-4 py-2 rounded-lg" [disabled]="busy() || !dirty()" (click)="saveSettings()">
-              {{ 'waSettings.save' | translate }}
-            </button>
+            <details [open]="limitsOpen()" #limits (toggle)="limitsOpen.set(limits.open)">
+              <summary class="cursor-pointer text-[13px] font-semibold">{{ 'waSettings.limits' | translate }}</summary>
+              <p class="mb-3 mt-2 text-[12px] text-secondary">{{ 'waSettings.limitsHint' | translate }}</p>
+              <div class="grid gap-3 min-[640px]:grid-cols-2">
+                @for (f of limitFields; track f.key) {
+                  <label>
+                    <span class="field-label">{{ f.label | translate }}</span>
+                    <input type="number" min="0" class="field num" [placeholder]="f.placeholder"
+                      [ngModel]="st[f.key]" (ngModelChange)="patchNumber(f.key, $event)" />
+                  </label>
+                }
+              </div>
+            </details>
+
+            <div class="flex justify-end">
+              <button type="button" class="btn btn-black" [disabled]="busy() || !dirty()" (click)="saveSettings()">
+                {{ 'waSettings.save' | translate }}
+              </button>
+            </div>
+          </section>
+        }
+
+        <!-- Ignored numbers -->
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'waSettings.ignoredTitle' | translate }}</h2>
+          <p class="mt-1 text-[13px] text-secondary">{{ 'waSettings.ignoredHint' | translate }}</p>
+          <div class="mt-2 divide-y divide-line">
+            @for (b of blocked(); track b.id) {
+              <div class="flex items-center justify-between gap-3 py-2.5">
+                <span class="num text-[13px]" dir="ltr">{{ phone(b.phone) }}</span>
+                <button type="button" class="btn btn-white btn-sm" (click)="unblock(b)">{{ 'waSettings.stopIgnoring' | translate }}</button>
+              </div>
+            } @empty {
+              <p class="py-1 text-[12px] text-secondary">{{ 'waSettings.noIgnored' | translate }}</p>
+            }
           </div>
         </section>
-      }
-
-      <!-- Ignored numbers -->
-      <section class="ws-card rounded-2xl p-6 space-y-3">
-        <h2 class="text-base font-bold">{{ 'waSettings.ignoredTitle' | translate }}</h2>
-        <p class="text-sm ws-muted">{{ 'waSettings.ignoredHint' | translate }}</p>
-        @for (b of blocked(); track b.id) {
-          <div class="flex items-center justify-between py-2" style="border-top: 1px solid var(--color-border-light)">
-            <span class="text-sm" dir="ltr">{{ phone(b.phone) }}</span>
-            <button type="button" class="ws-btn text-xs px-2.5 py-1 rounded-lg" (click)="unblock(b)">{{ 'waSettings.stopIgnoring' | translate }}</button>
-          </div>
-        } @empty {
-          <p class="text-xs ws-faint">{{ 'waSettings.noIgnored' | translate }}</p>
-        }
-      </section>
-    </div>
+      </div>
+    </app-page>
   `
 })
 export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
+  private confirmDialog = inject(ConfirmService);
   private api = inject(WhatsAppAccountApi);
   private inbox = inject(WhatsAppInboxStore);
   private i18n = inject(TranslationService);
@@ -220,7 +211,7 @@ export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
 
   protected readonly autoOptions: AutoCreateLeads[] = ['OFF', 'INBOUND', 'INBOUND_AND_PHONE'];
   protected readonly visibilityOptions: InboxVisibility[] = ['ASSIGNED', 'ALL'];
-  protected readonly limitFields: { key: 'replyMinGapSeconds' | 'outreachMinGapSeconds' | 'outreachPerHour' | 'newChatsPerDay'; label: string; placeholder: string }[] = [
+  protected readonly limitFields: { key: LimitKey; label: string; placeholder: string }[] = [
     { key: 'replyMinGapSeconds', label: 'waSettings.replyGap', placeholder: '3' },
     { key: 'outreachMinGapSeconds', label: 'waSettings.outreachGap', placeholder: '10' },
     { key: 'outreachPerHour', label: 'waSettings.outreachPerHour', placeholder: '30' },
@@ -234,15 +225,15 @@ export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
 
   protected chip = computed(() => {
     switch (this.state()) {
-      case 'open': return { label: 'waSettings.state.open', cls: 'ws-chip-ok' };
+      case 'open': return { label: 'waSettings.state.open', cls: 'chip-pos' };
       case 'pairing':
       case 'connecting':
-      case 'reconnecting': return { label: 'waSettings.state.' + this.state(), cls: 'ws-chip-wait' };
+      case 'reconnecting': return { label: 'waSettings.state.' + this.state(), cls: 'chip-neutral text-conf-mid' };
       case 'logged_out':
       case 'replaced':
       case 'pairing_failed':
-      case 'error': return { label: 'waSettings.state.' + this.state(), cls: 'ws-chip-bad' };
-      default: return { label: 'waSettings.state.notLinked', cls: 'ws-chip-off' };
+      case 'error': return { label: 'waSettings.state.' + this.state(), cls: 'chip-neg' };
+      default: return { label: 'waSettings.state.notLinked', cls: 'chip-neutral' };
     }
   });
 
@@ -323,7 +314,7 @@ export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
 
   async unlink(): Promise<void> {
     const phone = formatPhone(this.session()?.linkedPhone);
-    if (!confirm(this.i18n.t('waSettings.unlinkConfirm', { phone }))) return;
+    if (!(await this.confirmDialog.ask({ title: this.i18n.t('waSettings.unlink'), message: this.i18n.t('waSettings.unlinkConfirm', { phone }), danger: true, confirmLabel: this.i18n.t('waSettings.unlink') }))) return;
     await this.run(async () => this.session.set(await firstValueFrom(this.api.unlink())));
   }
 
@@ -334,7 +325,7 @@ export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
     this.dirty.set(true);
   }
 
-  patchNumber(key: 'replyMinGapSeconds' | 'outreachMinGapSeconds' | 'outreachPerHour' | 'newChatsPerDay', value: unknown): void {
+  patchNumber(key: LimitKey, value: unknown): void {
     const n = value === '' || value === null || value === undefined ? null : Number(value);
     this.patch({ [key]: Number.isFinite(n as number) ? n : null } as Partial<WhatsAppSettings>);
   }
@@ -369,10 +360,77 @@ export class SettingsWhatsAppComponent implements OnInit, OnDestroy {
     try {
       await action();
     } catch (e) {
-      const detail = (e as { detail?: string })?.detail;
+      const detail = ((e as { error?: { detail?: string } })?.error?.detail ?? (e as { detail?: string })?.detail);
       this.toast.show(detail || this.i18n.t('waSettings.error'), { type: 'error' });
     } finally {
       this.busy.set(false);
     }
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  private users = inject(CrmStateService).users;
+  /** A phone number shown as an example of the expected format; not a sentence, so not translated. */
+  protected readonly phonePlaceholder = '+212 6 12 34 56 78';
+  protected limitsOpen = signal(false);
+
+  /** Grey part of the hero figure: the linked number, once there is one. */
+  protected heroTrailing(): string {
+    const linked = this.state() === 'open' ? this.session()?.linkedPhone : undefined;
+    return linked ? ' ' + formatPhone(linked) : '';
+  }
+
+  // Voice commands of this page (voice/commands/settings.commands.ts) act through these.
+  /** The page may have just been opened by the command: its data gets a moment to arrive. */
+  private async ready(): Promise<WhatsAppSettings> {
+    for (let waited = 0; (this.loading() || !this.settings()) && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const st = this.settings();
+    if (!st) throw new VoiceError('nx.stb.voice.waNotReady');
+    return st;
+  }
+  /** Changes one inbox setting and saves through the page's own save. */
+  private async change(patch: Partial<WhatsAppSettings>): Promise<void> {
+    await this.ready();
+    this.patch(patch);
+    await this.saveSettings();
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'settings.whatsapp.link': async () => {
+      for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      if (!this.phoneInput().trim() || !this.session()?.botConfigured || this.state() === 'open') throw new VoiceError('nx.stb.voice.waNeedPhone');
+      await this.link();
+    },
+    'settings.whatsapp.reconnect': async () => {
+      for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      await this.reconnect();
+    },
+    'settings.whatsapp.unlink': async () => {
+      for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      if (this.state() !== 'open') throw new VoiceError('nx.stb.voice.waNotLinked');
+      await this.unlink();
+    },
+    'settings.whatsapp.autoLeads': mode => this.change({ autoCreateLeads: mode as AutoCreateLeads }),
+    'settings.whatsapp.visibility': v => this.change({ visibility: v as InboxVisibility }),
+    'settings.whatsapp.assignee': async spoken => {
+      await this.ready();
+      const wanted = normalize(String(spoken));
+      const hit = this.users().find(u => normalize(u.displayName) === wanted) ?? this.users().find(u => normalize(u.displayName).includes(wanted));
+      if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+      await this.change({ defaultAssigneeUserId: hit.id });
+    },
+    'settings.whatsapp.assignee.clear': () => this.change({ defaultAssigneeUserId: null }),
+    'settings.whatsapp.limit': async (key, n) => {
+      await this.ready();
+      this.limitsOpen.set(true);
+      this.patchNumber(key as LimitKey, n);
+      await this.saveSettings();
+    },
+    'settings.whatsapp.save': async () => { await this.ready(); await this.saveSettings(); },
+    'settings.whatsapp.unblock': async spoken => {
+      await this.ready();
+      const digits = String(spoken).replace(/\D/g, '').replace(/^0+/, '');
+      const hit = digits ? this.blocked().find(b => b.phone.replace(/\D/g, '').endsWith(digits)) : undefined;
+      if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+      await this.unblock(hit);
+    },
+  }));
 }

@@ -1,53 +1,45 @@
 import { Component, input } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
-import { CommonModule } from '@angular/common';
+import { IconComponent } from '../kit/icon.component';
 
 /**
- * Drop-in loading state for pages backed by a lazy `load*()` call on a domain service.
+ * Drop-in loading state for pages backed by a lazy load call on a domain service.
  * Bind `loading`/`error` to the matching `isLoading$`/`error$` signals.
  *
- * `variant="rows"` (default) renders `rows` skeleton row-blocks of `columns` cells each, sized
- * to sit where a `<table>` would go — swap it in via `@if (loading()) { <app-data-status-banner/> }
- * @else { <table>…real rows…</table> }` so the page never mounts a half-empty table. Deliberately
- * built from `<div>`s (not `<tr>`/`<td>`) since Angular component hosts can't legally sit inside
- * `<tbody>`/`<tr>` — the skeleton lives in the table's place, not inside it.
- * `variant="tiles"` renders a card-grid of `tiles` skeleton cards (partners customer/prospect/vendor grids).
- * `variant="none"` renders no skeleton (only the error banner still shows) — for pages that
- * already have their own skeleton markup.
+ * `variant="rows"` (default) renders `rows` skeleton row-blocks of `columns` cells each, in the place
+ * of a table. `variant="tiles"` renders a grid of `tiles` skeleton cards. `variant="none"` renders
+ * no skeleton (only the error banner). Carried over from bento-crm.
  */
 @Component({
   selector: 'app-data-status-banner',
-  standalone: true,
-  imports: [MatIconModule, CommonModule],
+  imports: [IconComponent],
+  host: { class: 'block' },
   template: `
     @if (loading()) {
       @if (variant() === 'rows') {
-        <div class="card rounded-2xl overflow-hidden">
+        <div class="card overflow-hidden" aria-hidden="true">
           @for (r of rowsArray(); track r) {
-            <div class="flex items-center gap-4 px-4 py-3 border-b border-zinc-100 last:border-b-0">
+            <div class="flex items-center gap-4 border-b border-line px-5 py-3.5 last:border-b-0">
               @for (c of columnsArray(); track c) {
-                <div class="flex-1">
-                  <div class="skeleton-shimmer h-3.5 rounded" [style.width.%]="skeletonWidth(c)"></div>
-                </div>
+                <div class="flex-1"><div class="skeleton h-3.5" [style.width.%]="skeletonWidth(c)"></div></div>
               }
             </div>
           }
         </div>
       }
       @if (variant() === 'tiles') {
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div class="grid grid-cols-1 gap-2 min-[768px]:grid-cols-2 min-[1024px]:grid-cols-3" aria-hidden="true">
           @for (t of tilesArray(); track t) {
-            <div class="card rounded-2xl p-6">
-              <div class="flex items-center gap-3 mb-4">
-                <div class="skeleton-shimmer w-10 h-10 rounded-full shrink-0"></div>
-                <div class="flex-1 space-y-2">
-                  <div class="skeleton-shimmer h-3.5 rounded w-3/5"></div>
-                  <div class="skeleton-shimmer h-2.5 rounded w-2/5"></div>
+            <div class="card p-5">
+              <div class="mb-4 flex items-center gap-3">
+                <div class="skeleton size-10 shrink-0 rounded-full"></div>
+                <div class="grid flex-1 gap-2">
+                  <div class="skeleton h-3.5 w-3/5"></div>
+                  <div class="skeleton h-2.5 w-2/5"></div>
                 </div>
               </div>
-              <div class="space-y-2">
-                <div class="skeleton-shimmer h-2.5 rounded w-full"></div>
-                <div class="skeleton-shimmer h-2.5 rounded w-4/5"></div>
+              <div class="grid gap-2">
+                <div class="skeleton h-2.5 w-full"></div>
+                <div class="skeleton h-2.5 w-4/5"></div>
               </div>
             </div>
           }
@@ -55,12 +47,12 @@ import { CommonModule } from '@angular/common';
       }
     }
     @if (error()) {
-      <div class="flex items-center gap-2 px-4 py-2.5 mb-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-body">
-        <mat-icon class="text-[18px] w-[18px] h-[18px]">warning</mat-icon>
+      <div class="mb-2 flex items-center gap-2 rounded-[14px] bg-neg-bg px-4 py-3 text-[13px] text-neg" role="alert">
+        <app-icon name="warning" [size]="18" />
         <span>{{ error() }}</span>
       </div>
     }
-  `
+  `,
 })
 export class DataStatusBannerComponent {
   loading = input<boolean>(false);

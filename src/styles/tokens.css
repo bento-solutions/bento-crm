@@ -1,0 +1,71 @@
+/* bento-crm-next design tokens. The only file where a colour value may appear.
+   Values marked "measured" were sampled from the reference screenshots' pixels. */
+@theme {
+  /* The default Tailwind palette is switched off: every colour is a token below. */
+  --color-*: initial;
+
+  /* Palette (screenshot 8) */
+  --color-primary: #71FC8F;
+  --color-black: #181C25;
+  --color-secondary: #6B6F78;
+  --color-white: #FFFFFF;
+
+  /* Neutrals, measured */
+  --color-page: #E2E2E4;          /* page background, screenshots 1 and 5 */
+  --color-surface: #F6F5F8;       /* card surface */
+  --color-tile: #EEEDF0;          /* tile inside a card (toggle tiles, segmented track) */
+  --color-dark-2: #2A2F3B;        /* dark mini widget, screenshot 4 */
+  --color-muted: #939299;         /* grey trailing part of the hero figure */
+  --color-faint: #A6A6AA;         /* descriptions, table headers */
+  --color-line: #E6E5E9;          /* hairlines inside white surfaces */
+  --color-bar: #C7CCD2;           /* light chart bars */
+  --color-bar-pale: #DDDDE0;      /* palest chart bars, screenshot 5 */
+  --color-bar-dark: #9FA0AA;      /* dark chart bars */
+  --color-axis: #C4CFD7;          /* grey axis pills */
+  --color-toggle-off: #9AA0AE;
+
+  /* Mint family, measured */
+  --color-primary-soft: #9BEDAE;  /* mint chart bars */
+  --color-primary-pale: #D6FADE;  /* gradient end, screenshot 6 */
+  --color-primary-wash: #EDFAF2;
+
+  /* Signals, measured */
+  --color-neg-bg: #FACDD5;        /* pale-red delta chip */
+  --color-neg: #C4475A;           /* its text */
+  --color-danger: #D8403A;        /* red amounts, screenshot 5 */
+  --color-alert: #E0460A;         /* bell and unread dot */
+  --color-conf-high: #3E9468;     /* confidence green text, screenshot 7 */
+  --color-conf-mid: #C99A3E;      /* confidence amber text */
+
+  /* Cash plan coverage (new front end): short, barely covered (±band), covered */
+  --color-cover-short: #D8403A;
+  --color-cover-short-bg: #FBE3E1;
+  --color-cover-tight: #3D7BD9;
+  --color-cover-tight-bg: #E3EDFB;
+  --color-cover-ok: #3E9468;
+  --color-cover-ok-bg: #E1F2E8;
+
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-sans: "Manrope", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+
+  --radius-card: 20px;
+  --radius-ctl: 10px;
+  --radius-pop: 16px;
+  --radius-chip: 999px;
+
+  --text-hero: 96px;
+  --text-hero--line-height: 1;
+  --text-kpi: 28px;
+  --text-kpi--line-height: 1.1;
+  --text-title: 17px;
+  --text-title--line-height: 1.3;
+  --text-desc: 13px;
+  --text-desc--line-height: 1.4;
+  --text-th: 11px;
+  --text-th--line-height: 1.3;
+
+  --shadow-pop: 0 18px 48px -12px rgb(from var(--color-black) r g b / 0.22), 0 2px 6px rgb(from var(--color-black) r g b / 0.06);
+  --shadow-soft: 0 1px 2px rgb(from var(--color-black) r g b / 0.05);
+}

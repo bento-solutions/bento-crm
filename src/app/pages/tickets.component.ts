@@ -1,337 +1,258 @@
-import { Component, inject, signal, computed, effect } from '@angular/core';
-import { MatIconModule } from '@angular/material/icon';
-import { CrmStateService, Ticket, TicketStatus, TicketPriority } from '../services/crm-state.service';
-import { TasksService, TicketsService } from '../services/domains';
-import { CommonModule } from '@angular/common';
+import { TrashButtonComponent } from '../shared/trash/trash-button.component';
+import { Component, DestroyRef, inject, signal, computed, effect } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
-import { RouterModule } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { CrmStateService, Ticket, TicketStatus, TicketPriority } from '../services/crm-state.service';
+import { CategoriesService, TasksService, TicketsService } from '../services/domains';
 import { DataStatusBannerComponent } from '../shared/data-status-banner.component';
-import { PaginatorComponent } from '../shared/paginator.component';
 import { AttachmentsComponent } from '../shared/attachments.component';
+import { TICKET_ASSIGNEE_FILTER_KEY } from '../shared/assignee-filter-keys';
+import { CategoryPillComponent } from '../shared/ui/category-pill.component';
+import { CategoryPickerComponent } from '../shared/ui/category-picker.component';
+import { csvCell } from '../shared/csv.util';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
+import { PageComponent } from '../kit/page.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { IconComponent } from '../kit/icon.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { PaginatorComponent } from '../kit/paginator.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+/** Support tickets: the list, its filters, bulk actions and the create / edit dialog. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-tickets',
-  imports: [MatIconModule, CommonModule, FormsModule, CreatedByBadgeComponent, RouterModule, DataStatusBannerComponent, PaginatorComponent, AttachmentsComponent],
+  imports: [TrashButtonComponent, 
+    FormsModule, RouterLink, DataStatusBannerComponent, AttachmentsComponent, CategoryPillComponent, CategoryPickerComponent, TranslatePipe,
+    PageComponent, DialogComponent, IconComponent, AvatarComponent, PaginatorComponent, EmptyStateComponent,
+  ],
   template: `
-    <div class="space-y-8">
-      @if (canCreate()) {
-      <div class="flex justify-end">
-        <button (click)="openNewTicketModal()" class="bg-zinc-900 hover:bg-zinc-950 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 shadow-sm shadow-lg shadow-zinc-300">
-          <mat-icon class="w-5 h-5 text-[20px]! leading-none! flex items-center justify-center">add</mat-icon>
-          New Ticket
-        </button>
-      </div>
-      }
+    <app-page [label]="'nx.pill.tickets' | translate" [figure]="'' + filteredTickets().length" [trailing]="heroTrailing()" [loading]="ticketsService.isLoading$()"
+      [action]="canCreate() ? ('nx.atk.k.new' | translate) : ''" (act)="openNewTicketModal()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'nx.atk.k.subtitle' | translate }}</p>
 
-      <!-- Filters -->
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="flex items-center gap-2">
-          <mat-icon class="text-[18px] w-4.5 h-4.5 text-zinc-500">filter_alt</mat-icon>
-          <span class="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Filters</span>
-        </div>
-        <select [ngModel]="priorityFilter()" (ngModelChange)="priorityFilter.set($event)" class="input-field rounded-lg p-2 text-sm focus:outline-blue-600 cursor-pointer w-40">
-          <option [ngValue]="null">All Priorities</option>
-          <option value="URGENT">Urgent</option>
-          <option value="HIGH">High</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="LOW">Low</option>
-        </select>
-        <select [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)" class="input-field rounded-lg p-2 text-sm focus:outline-blue-600 cursor-pointer w-44">
-          <option [ngValue]="null">All Statuses</option>
-          <option value="OPEN">Open</option>
-          <option value="IN_PROGRESS">In Progress</option>
-          <option value="RESOLVED">Resolved</option>
-          <option value="CLOSED">Closed</option>
-        </select>
-        <select [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)" class="input-field rounded-lg p-2 text-sm focus:outline-blue-600 cursor-pointer w-44">
-          <option [ngValue]="null">All Types</option>
-          @for (t of state.ticketTypes(); track t) {
-            <option [value]="t">{{ t }}</option>
+      <section class="card px-3 pb-4 pt-4">
+        <div class="grid grid-cols-2 gap-2 px-2 pb-3 min-[768px]:flex min-[768px]:flex-wrap min-[768px]:items-center">
+          <input type="search" class="field col-span-2 min-[768px]:w-[240px]" [placeholder]="'nx.atk.k.search' | translate" [attr.aria-label]="'nx.atk.k.searchLabel' | translate"
+                 [ngModel]="searchTerm()" (ngModelChange)="setSearch($event)" />
+          <select class="field min-[768px]:w-auto" [ngModel]="priorityFilter()" (ngModelChange)="priorityFilter.set($event)" [attr.aria-label]="'nx.atk.k.filterPriority' | translate">
+            <option [ngValue]="null">{{ 'nx.atk.allPriorities' | translate }}</option>
+            @for (p of priorityOptions; track p) { <option [value]="p">{{ getPriorityLabel(p) }}</option> }
+          </select>
+          <select class="field min-[768px]:w-auto" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event)" [attr.aria-label]="'nx.atk.k.filterStatus' | translate">
+            <option [ngValue]="null">{{ 'nx.atk.k.allStatuses' | translate }}</option>
+            @for (s of statusOptions; track s) { <option [value]="s">{{ getStatusLabel(s) }}</option> }
+          </select>
+          <select class="field min-[768px]:w-auto" [ngModel]="typeFilter()" (ngModelChange)="typeFilter.set($event)" [attr.aria-label]="'nx.atk.k.filterType' | translate">
+            <option [ngValue]="null">{{ 'nx.atk.k.allTypes' | translate }}</option>
+            @for (t of state.ticketTypes(); track t) { <option [value]="t">{{ typeLabel(t) }}</option> }
+          </select>
+          <select class="field min-[768px]:w-auto" [ngModel]="categoryFilter()" (ngModelChange)="categoryFilter.set($event); ticketsPage.set(1)" [attr.aria-label]="'nx.atk.k.filterCategory' | translate">
+            <option value="">{{ 'nx.atk.allCategories' | translate }}</option>
+            <option value="NONE">{{ 'nx.atk.cat.none' | translate }}</option>
+            @for (c of categories.categories(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+          </select>
+          <select class="field min-[768px]:w-auto" [ngModel]="assigneeFilter()" (ngModelChange)="setAssigneeFilter($event)" [attr.aria-label]="'nx.atk.k.filterAssignee' | translate">
+            <option value="">{{ 'nx.atk.allAssignees' | translate }}</option>
+            <option value="NONE">{{ 'leads.unassigned' | translate }}</option>
+            @for (user of state.users(); track user.id) { <option [value]="user.id">{{ user.displayName }}</option> }
+          </select>
+          @if (hasActiveFilters()) {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="clearFilters()"><app-icon name="close" [size]="16" /> {{ 'nx.atk.clear' | translate }}</button>
           }
-        </select>
-        @if (hasActiveFilters()) {
-          <button (click)="clearFilters()" class="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-600 border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors">
-            <mat-icon class="text-[14px] w-3.5 h-3.5">close</mat-icon>
-            Clear Filters
-          </button>
-        }
-        <span class="text-xs text-zinc-400 font-medium ml-auto">{{ filteredTickets().length }} ticket{{ filteredTickets().length !== 1 ? 's' : '' }}</span>
-      </div>
-
-      @if (ticketsService.isLoading$()) {
-        <app-data-status-banner [loading]="true" [variant]="'rows'" [columns]="10" [rows]="8" />
-      } @else {
-      <div class="card rounded-2xl overflow-x-auto">
-        <table class="min-w-full divide-y divide-slate-200">
-          <thead class="bg-white border border-zinc-200">
-            <tr>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">
-                <input type="checkbox" [checked]="allTicketsOnPageSelected()" (change)="toggleSelectAllTickets($event)" class="cursor-pointer" />
-              </th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Priority</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Subject / Title</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Type</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Related Partner</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Tasks</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Assignee</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Status</th>
-              <th scope="col" class="px-6 py-3 text-left font-medium text-zinc-500 uppercase tracking-wider text-xs">Created By</th>
-              <th scope="col" class="px-6 py-3 text-right font-medium text-zinc-500 uppercase tracking-wider text-xs">Actions</th>
-            </tr>
-          </thead>
-          <tbody class="bg-white divide-y divide-slate-200">
-            @for (ticket of paginatedTickets(); track ticket.id) {
-              <tr class="hover:bg-zinc-50 transition-colors">
-                <td (click)="toggleTicketSelect(ticket.id, $event); $event.stopPropagation()" class="px-6 py-4 whitespace-nowrap">
-                  <input type="checkbox" [checked]="isTicketSelected(ticket.id)" (click)="$event.stopPropagation()" (change)="toggleTicketSelect(ticket.id, $event)" class="cursor-pointer" />
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <div class="flex items-center">
-                    <mat-icon [class]="getPriorityColor(ticket.priority)" class="text-[18px] w-5 h-5">flag</mat-icon>
-                    <span [class]="getPriorityColor(ticket.priority)" class="ml-1.5 text-meta font-semibold">{{ getPriorityLabel(ticket.priority) }}</span>
-                  </div>
-                </td>
-                <td class="px-6 py-4">
-                  <a [routerLink]="['/tickets', ticket.id]" class="table-name-link text-sm font-medium text-zinc-900 text-left" [title]="'Open ' + ticket.title">{{ticket.title}}</a>
-                  @if (ticket.description) {
-                    <div class="text-meta text-zinc-500 font-medium mt-0.5 truncate max-w-xs" [title]="ticket.description">{{ticket.description}}</div>
-                  }
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-zinc-600">
-                  <span class="px-2 py-0.5 text-body bg-zinc-100 text-zinc-700 rounded-md border border-zinc-200 font-medium">
-                    {{ticket.type || 'N/A'}}
-                  </span>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-zinc-500">
-                  {{getPartnerName(ticket.relatedPartnerId || ticket.partnerId)}}
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  @if (taskProgress(ticket); as p) {
-                    @if (p.total > 0) {
-                      <a [routerLink]="['/tickets', ticket.id]" class="inline-flex items-center gap-2 group" [title]="p.done + ' of ' + p.total + ' tasks done'">
-                        <span class="text-xs font-semibold tabular-nums" [class]="p.done === p.total ? 'text-emerald-600' : 'text-zinc-700'">{{ p.done }}/{{ p.total }}</span>
-                        <span class="h-1.5 w-16 bg-zinc-100 rounded-full overflow-hidden">
-                          <span class="block h-full rounded-full" [class]="p.done === p.total ? 'bg-emerald-500' : 'bg-zinc-900'" [style.width.%]="p.percent"></span>
-                        </span>
-                      </a>
-                    } @else {
-                      <a [routerLink]="['/tickets', ticket.id]" class="text-xs text-zinc-400 hover:text-zinc-700 inline-flex items-center gap-1" title="Add tasks">
-                        <mat-icon class="text-[14px] w-3.5 h-3.5">add_task</mat-icon>Add
-                      </a>
-                    }
-                  }
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-zinc-600">
-                  <div class="flex items-center gap-2">
-                    <div class="h-5 w-5 bg-zinc-100 border border-zinc-200 rounded-full flex items-center justify-center text-meta font-bold text-zinc-900 uppercase">
-                      {{getAssigneeInitials(ticket.assignedToUserId)}}
-                    </div>
-                    {{getAssigneeDisplayName(ticket.assignedToUserId)}}
-                  </div>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <span [class]="getStatusColor(ticket.status)" class="px-2.5 py-1 text-body font-semibold rounded-full border">
-                    {{ getStatusLabel(ticket.status) }}
-                  </span>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <app-created-by-badge [createdBy]="ticket.createdBy" [createdAt]="ticket.createdAt" />
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-right text-sm">
-                  @if (canWrite()) {
-                    <button (click)="openEditTicketModal(ticket)" class="text-zinc-700 hover:text-zinc-900 hover:bg-zinc-100 p-1.5 rounded-lg transition-colors" title="Edit Ticket">
-                      <mat-icon class="text-[18px] w-4.5 h-4.5">edit</mat-icon>
-                    </button>
-                  }
-                  @if (state.currentUserPermissions().canDeleteRecords) {
-                    <button (click)="openDeleteModal(ticket)" class="text-zinc-700 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors" title="Delete Ticket">
-                      <mat-icon class="text-[18px] w-4.5 h-4.5">delete</mat-icon>
-                    </button>
-                  }
-                </td>
-              </tr>
-            } @empty {
-              <tr>
-                <td colspan="10" class="px-6 py-12 text-center text-zinc-400 text-sm">
-                  <mat-icon class="text-[40px]! w-10 h-10 mb-2 text-zinc-300 block mx-auto">support_agent</mat-icon>
-                  No tickets found. Create one to get started.
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-        @if (filteredTickets().length > 0) {
-          <app-paginator
-            [currentPage]="ticketsPage()"
-            [totalPages]="ticketsTotalPages()"
-            [pageSize]="ticketsPageSize()"
-            (pageChange)="ticketsPage.set($event)"
-            (pageSizeChange)="ticketsPageSize.set($event)" />
-        }
-      </div>
-      }
-      @if (ticketsService.error$()) {
-        <app-data-status-banner [error]="ticketsService.error$()" />
-      }
-      @if (selectedTicketIds().size > 0) {
-        <div class="bulk-action-bar">
-          <span class="text-body font-semibold">{{ selectedTicketIds().size }} selected</span>
-          <div class="w-px h-4 bg-white/20"></div>
-          <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkAssignTicketOwner($event)">
-            <option value="">Assign owner…</option>
-            @for (u of state.users(); track u.id) { <option [value]="u.id">{{u.displayName}}</option> }
-          </select>
-          <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkChangeTicketStatus($event)">
-            <option value="">Change stage…</option>
-            @for (s of ticketStatusOptions; track s) { <option [value]="s">{{s}}</option> }
-          </select>
-          <button class="text-body font-semibold px-3 py-1.5 rounded-md hover:bg-white/10 transition-colors" (click)="bulkExportTickets()">Export CSV</button>
-          <button class="text-meta ml-2 opacity-70 hover:opacity-100 transition-opacity" (click)="clearTicketSelection()">Clear</button>
+          <span class="num col-span-2 text-[12px] text-secondary min-[768px]:ms-auto">{{ (filteredTickets().length === 1 ? 'nx.atk.k.countOne' : 'nx.atk.k.countMany') | translate: { n: filteredTickets().length } }}</span>
+          <app-trash-button type="tickets" (restored)="trashRestored()" />
         </div>
-      }
-    </div>
 
-    <!-- Ticket Modal (Create / Edit) -->
-    @if (modalOpen()) {
-      <div class="fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white shadow-xl rounded-2xl max-w-md w-full p-6 space-y-4 animate-in zoom-in-95 duration-200">
-          <div class="flex justify-between items-center">
-            <h3 class="text-lg font-bold text-zinc-950">
-              {{ isEditing() ? 'Edit Support Ticket' : 'New Support Ticket' }}
-            </h3>
-            <button (click)="modalOpen.set(false)" class="text-zinc-400 hover:text-zinc-600 transition-colors">
-              <mat-icon class="w-5 h-5 text-[20px]! leading-none!">close</mat-icon>
-            </button>
+        @if (selectedTicketIds().size > 0) {
+          <div class="card-dark mx-2 mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]">
+            <span class="num font-semibold">{{ 'nx.atk.selected' | translate: { n: selectedTicketIds().size } }}</span>
+            <select class="field h-9 w-auto" (change)="bulkAssignTicketOwner($event)" [attr.aria-label]="'nx.atk.k.bulkOwner' | translate">
+              <option value="">{{ 'nx.atk.k.bulkOwner' | translate }}</option>
+              @for (u of state.users(); track u.id) { <option [value]="u.id">{{ u.displayName }}</option> }
+            </select>
+            <select class="field h-9 w-auto" (change)="bulkChangeTicketStatus($event)" [attr.aria-label]="'nx.atk.k.bulkStage' | translate">
+              <option value="">{{ 'nx.atk.k.bulkStage' | translate }}</option>
+              @for (s of ticketStatusOptions; track s) { <option [value]="s">{{ statusText(s) }}</option> }
+            </select>
+            <button type="button" class="btn btn-white btn-sm" (click)="bulkExportTickets()"><app-icon name="download" [size]="16" /> {{ 'nx.atk.exportCsv' | translate }}</button>
+            <button type="button" class="btn btn-sm bg-dark-2 text-white" (click)="clearTicketSelection()">{{ 'nx.atk.clear' | translate }}</button>
           </div>
+        }
 
-          <div class="space-y-3">
-            <div>
-              <label for="subject_title" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Subject / Title *</label>
-              <input id="subject_title"
-                [(ngModel)]="newTicket.title"
-                type="text"
-                placeholder="e.g. Login issue on client portal"
-                class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600"
-              >
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label for="ticket_type" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Ticket Type</label>
-                <select id="ticket_type" [(ngModel)]="newTicket.type" class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600">
-                  @for (t of state.ticketTypes(); track t) {
-                    <option [value]="t">{{ t }}</option>
-                  }
-                </select>
-              </div>
-              <div>
-                <label for="related_partner" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Related Partner</label>
-                <select id="related_partner" [(ngModel)]="newTicket.relatedPartnerId" class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600">
-                  <option value="">-- Select Partner --</option>
-                  @for (p of state.partners(); track p.id) {
-                    <option [value]="p.id">{{p.name}} ({{p.type}})</option>
-                  }
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label for="assigned_to" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Assigned To</label>
-              <select id="assigned_to" [(ngModel)]="newTicket.assignedToUserId" class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600">
-                <option value="">-- Select Assignee --</option>
-                @for (user of state.users(); track user.id) {
-                  <option [value]="user.id">{{user.displayName}} ({{user.role}})</option>
+        @if (ticketsService.isLoading$()) {
+          <app-data-status-banner [loading]="true" [variant]="'rows'" [columns]="11" [rows]="8" />
+        } @else {
+          <div class="hscroll">
+            <table class="ptable">
+              <thead>
+                <tr>
+                  <th class="w-8"><input type="checkbox" class="cursor-pointer" [checked]="allTicketsOnPageSelected()" (change)="toggleSelectAllTickets($event)" [attr.aria-label]="'nx.atk.k.selectPage' | translate" /></th>
+                  <th>{{ 'nx.atk.priority' | translate }}</th>
+                  <th>{{ 'nx.atk.k.col.subject' | translate }}</th>
+                  <th>{{ 'nx.atk.cat.label' | translate }}</th>
+                  <th>{{ 'nx.col.type' | translate }}</th>
+                  <th>{{ 'nx.atk.k.col.partner' | translate }}</th>
+                  <th>{{ 'nx.pill.tasks' | translate }}</th>
+                  <th>{{ 'nx.atk.assignee' | translate }}</th>
+                  <th>{{ 'nx.col.status' | translate }}</th>
+                  <th>{{ 'nx.atk.k.col.createdBy' | translate }}</th>
+                  <th class="text-end">{{ 'nx.p.col.actions' | translate }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (ticket of paginatedTickets(); track ticket.id) {
+                  <tr>
+                    <td><input type="checkbox" class="cursor-pointer" [checked]="isTicketSelected(ticket.id)" (change)="toggleTicketSelect(ticket.id, $event)" [attr.aria-label]="ticket.title" /></td>
+                    <td class="whitespace-nowrap">
+                      <span class="inline-flex items-center gap-1 text-[12px] font-semibold" [class]="getPriorityColor(ticket.priority)">
+                        <app-icon name="flag" [size]="18" />{{ getPriorityLabel(ticket.priority) }}
+                      </span>
+                    </td>
+                    <td class="min-w-[200px] max-w-xs">
+                      <a [routerLink]="['/tickets', ticket.id]" class="font-medium text-black hover:underline" [title]="'nx.atk.k.openOne' | translate: { title: ticket.title }">{{ ticket.title }}</a>
+                      @if (ticket.description) {
+                        <div class="mt-0.5 max-w-xs truncate text-[12px] text-secondary" [title]="ticket.description">{{ ticket.description }}</div>
+                      }
+                    </td>
+                    <td class="whitespace-nowrap"><app-category-pill [categoryId]="ticket.categoryId" [showEmpty]="true" /></td>
+                    <td class="whitespace-nowrap"><span class="chip chip-white">{{ ticket.type ? typeLabel(ticket.type) : ('nx.atk.na' | translate) }}</span></td>
+                    <td class="t-muted whitespace-nowrap">{{ getPartnerName(ticket.relatedPartnerId || ticket.partnerId) }}</td>
+                    <td class="whitespace-nowrap">
+                      @if (taskProgress(ticket); as p) {
+                        @if (p.total > 0) {
+                          <a [routerLink]="['/tickets', ticket.id]" class="inline-flex items-center gap-2" [title]="'nx.atk.doneOf' | translate: { done: p.done, total: p.total }">
+                            <span class="num text-[12px] font-semibold" [class]="p.done === p.total ? 'text-conf-high' : 'text-secondary'">{{ p.done }}/{{ p.total }}</span>
+                            <span class="h-1.5 w-16 overflow-hidden rounded-full bg-tile">
+                              <span class="block h-full rounded-full" [class]="p.done === p.total ? 'bg-primary' : 'bg-black'" [style.width.%]="p.percent"></span>
+                            </span>
+                          </a>
+                        } @else {
+                          <a [routerLink]="['/tickets', ticket.id]" class="inline-flex items-center gap-1 text-[12px] text-secondary hover:text-black" [title]="'nx.atk.k.addTasks' | translate">
+                            <app-icon name="add_task" [size]="14" />{{ 'nx.atk.add' | translate }}
+                          </a>
+                        }
+                      }
+                    </td>
+                    <td class="whitespace-nowrap">
+                      <span class="flex items-center gap-2">
+                        <app-avatar [text]="getAssigneeInitials(ticket.assignedToUserId)" [size]="22" />
+                        {{ getAssigneeDisplayName(ticket.assignedToUserId) }}
+                      </span>
+                    </td>
+                    <td class="whitespace-nowrap"><span class="chip" [class]="getStatusColor(ticket.status)">{{ getStatusLabel(ticket.status) }}</span></td>
+                    <td class="t-muted num whitespace-nowrap text-[12px]">{{ createdLine(ticket) || '—' }}</td>
+                    <td class="whitespace-nowrap text-end">
+                      <span class="inline-flex gap-1">
+                        @if (canWrite()) {
+                          <button type="button" (click)="openEditTicketModal(ticket)" class="btn btn-white btn-icon btn-sm w-8" [title]="'nx.atk.k.edit' | translate" [attr.aria-label]="'nx.atk.k.editOne' | translate: { title: ticket.title }">
+                            <app-icon name="edit" [size]="16" />
+                          </button>
+                        }
+                        @if (state.currentUserPermissions().canDeleteRecords) {
+                          <button type="button" (click)="openDeleteModal(ticket)" class="btn btn-white btn-icon btn-sm w-8 text-danger" [title]="'tickets.deleteTicket' | translate" [attr.aria-label]="'nx.atk.k.deleteOne' | translate: { title: ticket.title }">
+                            <app-icon name="delete" [size]="16" />
+                          </button>
+                        }
+                      </span>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="11">
+                      <app-empty-state icon="support_agent" [title]="(hasActiveFilters() ? 'nx.atk.k.noMatch' : 'nx.atk.k.empty') | translate"
+                        [text]="(hasActiveFilters() ? 'nx.atk.noMatchText' : 'nx.atk.k.emptyText') | translate" />
+                    </td>
+                  </tr>
                 }
-              </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label for="priority" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Priority</label>
-                <select id="priority" [(ngModel)]="newTicket.priority" class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600">
-                  <option value="LOW">Low</option>
-                  <option value="MEDIUM">Medium</option>
-                  <option value="HIGH">High</option>
-                  <option value="URGENT">Urgent</option>
-                </select>
-              </div>
-              <div>
-                <label for="status" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Status</label>
-                <select id="status" [(ngModel)]="newTicket.status" class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600">
-                  <option value="OPEN">Open</option>
-                  <option value="IN_PROGRESS">In Progress</option>
-                  <option value="RESOLVED">Resolved</option>
-                  <option value="CLOSED">Closed</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Description Field -->
-            <div>
-              <label for="description" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Description</label>
-              <textarea id="description"
-                [(ngModel)]="newTicket.description"
-                rows="3"
-                placeholder="Describe the issue..."
-                class="w-full input-field rounded-lg p-2 text-sm focus:outline-blue-600"
-              ></textarea>
-            </div>
-
-            @if (isEditing() && editingTicketId()) {
-              <app-attachments ownerEntityType="TICKET" [ownerEntityId]="editingTicketId()!" [canWrite]="canWrite()" />
-            }
+              </tbody>
+            </table>
           </div>
+          @if (filteredTickets().length > 0) {
+            <app-paginator [total]="filteredTickets().length" [size]="ticketsPageSize()" (sizeChange)="ticketsPageSize.set($event)" [sizes]="[10, 20, 50]"
+              [page]="ticketsPage() - 1" (pageChange)="ticketsPage.set($event + 1)" />
+          }
+        }
+      </section>
+      @if (ticketsService.error$()) {
+        <app-data-status-banner class="mt-2" [error]="ticketsService.error$()" />
+      }
+    </app-page>
 
-          <div class="flex justify-end gap-2 pt-2 border-t border-white/30">
-            <button (click)="modalOpen.set(false)" class="px-4 py-2 border border-zinc-200 text-zinc-600 text-sm font-semibold rounded-lg hover:bg-zinc-50">
-              Cancel
-            </button>
-            <button (click)="saveTicket()" [disabled]="!newTicket.title.trim()" class="px-4 py-2 bg-zinc-900 hover:bg-zinc-950 disabled:bg-zinc-300 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg shadow-sm shadow-lg shadow-zinc-300">
-              {{ isEditing() ? 'Save Changes' : 'Create Ticket' }}
-            </button>
+    <!-- Ticket dialog (create / edit) -->
+    <app-dialog [open]="modalOpen()" [title]="(isEditing() ? 'nx.atk.k.editTitle' : 'nx.atk.k.newTitle') | translate" [width]="600" [closeLabel]="'nx.common.close' | translate" (closed)="modalOpen.set(false)">
+      @if (modalOpen()) {
+        <div class="card grid max-h-[70dvh] gap-3 overflow-y-auto p-4">
+          <label><span class="field-label">{{ 'nx.atk.k.col.subject' | translate }} *</span>
+            <input class="field" type="text" [(ngModel)]="newTicket.title" [placeholder]="'nx.atk.k.f.titlePlaceholder' | translate" /></label>
+          <div class="grid gap-3 min-[640px]:grid-cols-2">
+            <label><span class="field-label">{{ 'nx.atk.k.f.type' | translate }}</span>
+              <select class="field" [(ngModel)]="newTicket.type">
+                @for (t of state.ticketTypes(); track t) { <option [value]="t">{{ typeLabel(t) }}</option> }
+              </select></label>
+            <label><span class="field-label">{{ 'nx.atk.k.col.partner' | translate }}</span>
+              <select class="field" [(ngModel)]="newTicket.relatedPartnerId">
+                <option value="">{{ 'nx.atk.k.f.pickPartner' | translate }}</option>
+                @for (p of state.partners(); track p.id) { <option [value]="p.id">{{ p.name }} ({{ ('nx.e.type.' + p.type) | translate }})</option> }
+              </select></label>
           </div>
+          <label><span class="field-label">{{ 'nx.atk.k.f.assignedTo' | translate }}</span>
+            <select class="field" [(ngModel)]="newTicket.assignedToUserId">
+              <option value="">{{ 'nx.atk.k.f.pickAssignee' | translate }}</option>
+              @for (user of state.users(); track user.id) { <option [value]="user.id">{{ user.displayName }} ({{ user.role }})</option> }
+            </select></label>
+          <div><span class="field-label">{{ 'nx.atk.cat.label' | translate }} <span class="font-normal text-faint">{{ 'nx.atk.optional' | translate }}</span></span>
+            <app-category-picker [(value)]="newTicket.categoryId" [hint]="'nx.atk.k.f.catHint' | translate" /></div>
+          <div class="grid grid-cols-2 gap-3">
+            <label><span class="field-label">{{ 'nx.atk.priority' | translate }}</span>
+              <select class="field" [(ngModel)]="newTicket.priority">
+                <option value="LOW">{{ getPriorityLabel('LOW') }}</option>
+                <option value="MEDIUM">{{ getPriorityLabel('MEDIUM') }}</option>
+                <option value="HIGH">{{ getPriorityLabel('HIGH') }}</option>
+                <option value="URGENT">{{ getPriorityLabel('URGENT') }}</option>
+              </select></label>
+            <label><span class="field-label">{{ 'nx.col.status' | translate }}</span>
+              <select class="field" [(ngModel)]="newTicket.status">
+                @for (s of statusOptions; track s) { <option [value]="s">{{ getStatusLabel(s) }}</option> }
+              </select></label>
+          </div>
+          <label><span class="field-label">{{ 'nx.atk.description' | translate }}</span>
+            <textarea class="field h-auto py-2.5" rows="3" [(ngModel)]="newTicket.description" [placeholder]="'nx.atk.k.f.descPlaceholder' | translate"></textarea></label>
+          @if (isEditing() && editingTicketId()) {
+            <app-attachments ownerEntityType="TICKET" [ownerEntityId]="editingTicketId()!" [canWrite]="canWrite()" />
+          }
         </div>
-      </div>
-    }
-
-    <!-- Delete Confirmation Modal -->
-    @if (deleteModalOpen() && ticketToDelete()) {
-      <div class="fixed inset-0 z-50 bg-zinc-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white shadow-xl rounded-2xl max-w-sm w-full p-6 space-y-4 animate-in zoom-in-95 duration-200">
-          <div class="flex justify-between items-center">
-            <h3 class="text-lg font-bold text-zinc-950">Delete Ticket</h3>
-            <button (click)="cancelDelete()" class="text-zinc-400 hover:text-zinc-600 transition-colors">
-              <mat-icon class="w-5 h-5 text-[20px]! leading-none!">close</mat-icon>
-            </button>
-          </div>
-          <p class="text-sm text-zinc-600 leading-relaxed">
-            Are you sure you want to delete this ticket?
-          </p>
-          <div class="bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">
-            <div class="text-sm font-semibold text-zinc-900">{{ ticketToDelete()?.title }}</div>
-            @if (ticketToDelete()?.id) {
-              <div class="text-meta text-zinc-400 font-mono mt-0.5">#{{ ticketToDelete()?.id }}</div>
-            }
-          </div>
-          <div class="flex justify-end gap-2 pt-2 border-t border-white/30">
-            <button (click)="cancelDelete()" class="px-4 py-2 border border-zinc-200 text-zinc-600 text-sm font-semibold rounded-lg hover:bg-zinc-50">
-              Cancel
-            </button>
-            <button (click)="deleteConfirm()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center gap-1.5">
-              <mat-icon class="w-4 h-4 text-[16px]! leading-none!">delete</mat-icon>
-              Delete
-            </button>
-          </div>
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="modalOpen.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="saveTicket()" [disabled]="!newTicket.title.trim()">{{ (isEditing() ? 'nx.atk.k.saveChanges' : 'nx.atk.k.create') | translate }}</button>
         </div>
-      </div>
-    }
-  `
+      }
+    </app-dialog>
+
+    <!-- Delete confirmation -->
+    <app-dialog [open]="deleteModalOpen() && !!ticketToDelete()" [title]="'tickets.deleteTicket' | translate" [width]="420" [closeLabel]="'nx.common.close' | translate" (closed)="cancelDelete()">
+      @if (ticketToDelete(); as doomed) {
+        <p class="text-[13px] text-secondary">{{ 'nx.atk.k.deleteAsk' | translate }}</p>
+        <div class="card mt-3 px-4 py-3">
+          <div class="text-[14px] font-semibold">{{ doomed.title }}</div>
+          @if (doomed.id) { <div class="num mt-0.5 text-[12px] text-faint">#{{ doomed.id.slice(0, 8) }}</div> }
+        </div>
+        <div class="mt-4 flex justify-end gap-1">
+          <button type="button" class="btn btn-white" (click)="cancelDelete()">{{ 'nx.common.cancel' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="deleteConfirm()"><app-icon name="delete" [size]="16" /> {{ 'nx.common.delete' | translate }}</button>
+        </div>
+      }
+    </app-dialog>
+  `,
 })
 export class TicketsComponent {
   state = inject(CrmStateService);
   ticketsService = inject(TicketsService);
   tasksService = inject(TasksService);
+  categories = inject(CategoriesService);
 
   canCreate(): boolean { return this.state.hasAuthority('TICKETS_CREATE'); }
   canWrite(): boolean { return this.state.hasAuthority('TICKETS_WRITE'); }
@@ -343,19 +264,48 @@ export class TicketsComponent {
   priorityFilter = signal<TicketPriority | null>(null);
   statusFilter = signal<TicketStatus | null>(null);
   typeFilter = signal<string | null>(null);
+  /** '' = every category, 'NONE' = tickets without one, otherwise a category id. */
+  categoryFilter = signal<string>('');
+
+  /** Narrow the list to tickets assigned to one user ('NONE' = unassigned, '' = everyone). Remembered across sessions. */
+  assigneeFilter = signal<string>(
+    typeof localStorage !== 'undefined' ? localStorage.getItem(TICKET_ASSIGNEE_FILTER_KEY) || '' : ''
+  );
+
+  setAssigneeFilter(value: string) {
+    this.assigneeFilter.set(value);
+    this.ticketsPage.set(1);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TICKET_ASSIGNEE_FILTER_KEY, value);
+    }
+  }
+
+  searchTerm = signal('');
+
+  setSearch(value: string) {
+    this.searchTerm.set(value ?? '');
+    this.ticketsPage.set(1);
+  }
 
   filteredTickets = computed(() => {
     const priority = this.priorityFilter();
     const status = this.statusFilter();
     const type = this.typeFilter();
+    const category = this.categoryFilter();
+    const assignee = this.assigneeFilter();
+    const q = this.searchTerm().trim().toLowerCase();
     return this.ticketsService.allTickets().filter(t =>
+      (!q || t.title.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q) || t.id.toLowerCase().includes(q) ||
+        this.getPartnerName(t.relatedPartnerId || t.partnerId).toLowerCase().includes(q)) &&
       (!priority || t.priority === priority) &&
       (!status || t.status === status) &&
-      (!type || t.type === type)
+      (!type || t.type === type) &&
+      (!category || (category === 'NONE' ? !t.categoryId : t.categoryId === category)) &&
+      (!assignee || (assignee === 'NONE' ? !t.assignedToUserId : t.assignedToUserId === assignee))
     );
   });
 
-  hasActiveFilters = computed(() => !!this.priorityFilter() || !!this.statusFilter() || !!this.typeFilter());
+  hasActiveFilters = computed(() => !!this.searchTerm() || !!this.priorityFilter() || !!this.statusFilter() || !!this.typeFilter() || !!this.categoryFilter() || !!this.assigneeFilter());
 
   ticketStatusOptions = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
   selectedTicketIds = signal<Set<string>>(new Set());
@@ -420,10 +370,11 @@ export class TicketsComponent {
   bulkExportTickets() {
     const ids = this.selectedTicketIds();
     const tickets = this.ticketsService.allTickets().filter(t => ids.has(t.id));
-    const header = ['Title', 'Type', 'Priority', 'Status', 'Assignee'];
-    const escapeCsv = (val: string) => `"${(val ?? '').replace(/"/g, '""')}"`;
+    const header = ['Title', 'Category', 'Type', 'Priority', 'Status', 'Assignee'];
+    const escapeCsv = csvCell;
     const rows = tickets.map(t => [
       escapeCsv(t.title),
+      escapeCsv(this.categories.get(t.categoryId)?.name || ''),
       escapeCsv(t.type || ''),
       escapeCsv(t.priority),
       escapeCsv(t.status),
@@ -450,9 +401,12 @@ export class TicketsComponent {
   });
 
   clearFilters() {
+    this.searchTerm.set('');
     this.priorityFilter.set(null);
     this.statusFilter.set(null);
     this.typeFilter.set(null);
+    this.categoryFilter.set('');
+    this.setAssigneeFilter('');
   }
 
   /**
@@ -477,6 +431,7 @@ export class TicketsComponent {
     this.ticketsService.load();
     this.tasksService.load();
     this.state.loadPartners();
+    this.categories.load();
     const filter = this.state.ticketFilter();
     if (filter?.priority && ['URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(filter.priority)) {
       this.priorityFilter.set(filter.priority as TicketPriority);
@@ -531,6 +486,7 @@ export class TicketsComponent {
     description: '',
     relatedPartnerId: '',
     assignedToUserId: '',
+    categoryId: '',
     priority: 'MEDIUM' as TicketPriority,
     status: 'OPEN' as TicketStatus,
     type: 'Software issue'
@@ -545,6 +501,7 @@ export class TicketsComponent {
       description: '',
       relatedPartnerId: this.state.partners()[0]?.id || '',
       assignedToUserId: this.state.users()[0]?.id || '',
+      categoryId: '',
       priority: 'MEDIUM',
       status: 'OPEN',
       type: this.state.ticketTypes()[0] || 'Software issue'
@@ -561,6 +518,7 @@ export class TicketsComponent {
       description: ticket.description || '',
       relatedPartnerId: ticket.relatedPartnerId || ticket.partnerId || '',
       assignedToUserId: ticket.assignedToUserId || '',
+      categoryId: ticket.categoryId || '',
       priority: ticket.priority,
       status: ticket.status,
       type: ticket.type || this.state.ticketTypes()[0] || 'Software issue'
@@ -581,6 +539,7 @@ export class TicketsComponent {
         relatedEntityType: this.newTicket.relatedPartnerId ? 'PARTNER' : undefined,
         relatedEntityId: this.newTicket.relatedPartnerId || undefined,
         assignedToUserId: this.newTicket.assignedToUserId || undefined,
+        categoryId: this.newTicket.categoryId || undefined,
         priority: this.newTicket.priority,
         status: this.newTicket.status,
         type: this.newTicket.type
@@ -596,6 +555,7 @@ export class TicketsComponent {
         relatedEntityType: partnerId ? 'PARTNER' : undefined,
         relatedEntityId: partnerId,
         assignedToUserId: this.newTicket.assignedToUserId || undefined,
+        categoryId: this.newTicket.categoryId || undefined,
         status: this.newTicket.status,
         priority: this.newTicket.priority,
         type: this.newTicket.type,
@@ -606,11 +566,11 @@ export class TicketsComponent {
   }
 
   getPartnerName(id: string | undefined) {
-    return this.state.partners().find(p => p.id === id)?.name || 'Unknown';
+    return this.state.partners().find(p => p.id === id)?.name || this.i18n.t('nx.atk.unknown');
   }
 
   getAssigneeDisplayName(userId: string | undefined): string {
-    return this.state.users().find(u => u.id === userId)?.displayName || 'Unassigned';
+    return this.state.users().find(u => u.id === userId)?.displayName || this.i18n.t('leads.unassigned');
   }
 
   getAssigneeInitials(userId: string | undefined): string {
@@ -619,38 +579,100 @@ export class TicketsComponent {
   }
 
   getPriorityLabel(priority: TicketPriority): string {
-    switch(priority) {
-      case 'URGENT': return 'Urgent';
-      case 'HIGH': return 'High';
-      case 'MEDIUM': return 'Medium';
-      case 'LOW': return 'Low';
-    }
+    return this.i18n.t('nx.e.ticketPriority.' + priority);
   }
 
   getStatusLabel(status: TicketStatus): string {
-    switch(status) {
-      case 'OPEN': return 'Open';
-      case 'IN_PROGRESS': return 'In Progress';
-      case 'RESOLVED': return 'Resolved';
-      case 'CLOSED': return 'Closed';
-    }
+    return this.i18n.t('nx.e.ticketStatus.' + status);
   }
 
-  getPriorityColor(priority: TicketPriority) {
-    switch(priority) {
-      case 'URGENT': return 'text-red-600';
-      case 'HIGH': return 'text-orange-500';
-      case 'MEDIUM': return 'text-green-500';
-      case 'LOW': return 'text-blue-400';
-    }
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** A ticket came back from the trash (PLAN.md row X-01): read the list again. */
+  protected trashRestored(): void {
+    this.ticketsService.isLoaded.set(false);
+    this.ticketsService.load();
   }
 
-  getStatusColor(status: TicketStatus) {
-    switch(status) {
-      case 'OPEN': return 'text-red-600 border border-red-200';
-      case 'IN_PROGRESS': return 'text-amber-600 border border-amber-200';
-      case 'RESOLVED': return 'text-emerald-600 border border-emerald-200';
-      case 'CLOSED': return 'text-zinc-400 border border-zinc-200';
-    }
+  private i18n = inject(TranslationService);
+  private router = inject(Router);
+  readonly priorityOptions: TicketPriority[] = ['URGENT', 'HIGH', 'MEDIUM', 'LOW'];
+  readonly statusOptions: TicketStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
+
+  getPriorityColor(priority: TicketPriority): string {
+    return { URGENT: 'text-danger', HIGH: 'text-conf-mid', MEDIUM: 'text-conf-high', LOW: 'text-secondary' }[priority];
   }
+  getStatusColor(status: TicketStatus): string {
+    return { OPEN: 'chip-neg', IN_PROGRESS: 'chip-neutral text-conf-mid', RESOLVED: 'chip-pos', CLOSED: 'chip-neutral' }[status];
+  }
+  statusText(status: string): string { return this.getStatusLabel(status as TicketStatus); }
+  /** The three built-in types are translated; a type the organization added shows as it was typed. */
+  typeLabel(type: string): string {
+    const key = 'nx.e.ticketType.' + type.replace(/\W/g, '');
+    const label = this.i18n.t(key);
+    return label === key ? type : label;
+  }
+  /** "Creator · date" (the old created-by badge). */
+  createdLine(ticket: Ticket): string {
+    const by = ticket.createdBy ? this.state.users().find(u => u.id === ticket.createdBy)?.displayName ?? '' : '';
+    const on = ticket.createdAt ? new Date(ticket.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+    return [by, on].filter(Boolean).join(' · ');
+  }
+  /** Grey part of the hero figure: how many of the tickets in view are still open. */
+  heroTrailing = computed(() => {
+    const n = this.filteredTickets().filter(t => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length;
+    return n > 0 ? ' ' + this.i18n.t('nx.atk.k.nOpen', { n }) : '';
+  });
+
+  // Voice commands of this page (voice/commands/tickets.commands.ts) act through these.
+  private pick<T>(list: T[], name: (x: T) => string, spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(name(x)) === wanted) ?? list.find(x => normalize(name(x)).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  /** The page may have just been opened by the command: the tickets get a moment to arrive. */
+  private async ticketNamed(spoken: unknown): Promise<Ticket> {
+    for (let waited = 0; !this.ticketsService.allTickets().length && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    return this.pick(this.ticketsService.allTickets(), t => t.title, spoken);
+  }
+  private allow(ok: boolean): void { if (!ok) throw new VoiceError('nx.atk.voice.notAllowed'); }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'tickets.form': () => { this.allow(this.canCreate()); this.openNewTicketModal(); },
+    'tickets.create': title => {
+      this.allow(this.canCreate());
+      this.openNewTicketModal();
+      this.newTicket.title = String(title);
+      this.saveTicket();
+    },
+    'tickets.open': async title => { await this.router.navigate(['/tickets', (await this.ticketNamed(title)).id]); },
+    'tickets.edit': async title => { this.allow(this.canWrite()); this.openEditTicketModal(await this.ticketNamed(title)); },
+    'tickets.delete': async title => { this.allow(this.canDelete()); this.openDeleteModal(await this.ticketNamed(title)); },
+    'tickets.status': async (title, status) => {
+      this.allow(this.canWrite());
+      this.ticketsService.patchTicket((await this.ticketNamed(title)).id, { status: String(status) as TicketStatus });
+    },
+    'tickets.priority': async (title, priority) => {
+      this.allow(this.canWrite());
+      this.ticketsService.patchTicket((await this.ticketNamed(title)).id, { priority: String(priority) as TicketPriority });
+    },
+    'tickets.assign': async (title, user) => {
+      this.allow(this.canWrite());
+      this.ticketsService.patchTicket((await this.ticketNamed(title)).id, { assignedToUserId: this.pick(this.state.users(), u => u.displayName, user).id });
+    },
+    'tickets.search': query => this.setSearch(String(query)),
+    'tickets.filter.status': s => { this.statusFilter.set(String(s) as TicketStatus); this.ticketsPage.set(1); },
+    'tickets.filter.priority': p => { this.priorityFilter.set(String(p) as TicketPriority); this.ticketsPage.set(1); },
+    'tickets.filter.type': name => { this.typeFilter.set(this.pick(this.state.ticketTypes(), t => this.typeLabel(t), name)); this.ticketsPage.set(1); },
+    'tickets.filter.category': name => { this.categoryFilter.set(this.pick(this.categories.categories(), c => c.name, name).id); this.ticketsPage.set(1); },
+    'tickets.filter.assignee': user => this.setAssigneeFilter(this.pick(this.state.users(), u => u.displayName, user).id),
+    'tickets.filter.mine': () => this.setAssigneeFilter(this.state.currentUserId()),
+    'tickets.filter.unassigned': () => this.setAssigneeFilter('NONE'),
+    'tickets.filter.clear': () => this.clearFilters(),
+    'tickets.selectAll': () => this.selectedTicketIds.set(new Set(this.filteredTickets().map(t => t.id))),
+    'tickets.selection.clear': () => this.clearTicketSelection(),
+    'tickets.export': () => {
+      if (!this.selectedTicketIds().size) throw new VoiceError('nx.atk.voice.noSelection');
+      this.bulkExportTickets();
+    },
+  }));
 }

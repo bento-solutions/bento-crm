@@ -1,390 +1,172 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CrmStateService } from '../services/crm-state.service';
-import { MatIconModule } from '@angular/material/icon';
-import { MatTooltipModule } from '@angular/material/tooltip';
+import { ConfirmService } from '../shared/ui/confirm.service';
+import { ToastService } from '../services/toast.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
+import { PageComponent } from '../kit/page.component';
+import { SegOption, SegmentedComponent } from '../kit/segmented.component';
+import { KpiCardComponent } from '../kit/kpi-card.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+const INDUSTRIES = ['Technology', 'Finance', 'Consulting', 'Logistics', 'Retail', 'Education'];
+
+/**
+ * Settings → Organization: workspace profile (name, logo, industry, timezone, fiscal year),
+ * headline metrics and the danger zone. Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-org-settings',
-  standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatTooltipModule],
+  imports: [FormsModule, TranslatePipe, PageComponent, SegmentedComponent, KpiCardComponent, IconComponent],
   template: `
-    <div class="space-y-8 font-sans">
-
-      <!-- Success Banner -->
+    <app-page [label]="'nx.set.organization' | translate" [figure]="'' + state.activeUsers().length" [trailing]="' ' + ('nx.sta.org.activeUsers' | translate)">
       @if (showSuccess()) {
-        <div class="bg-zinc-100 border border-zinc-300 text-zinc-950 text-sm px-4 py-3 rounded-xl flex items-center gap-2 animate-in fade-in duration-200">
-          <mat-icon class="text-zinc-900 text-base w-5 h-5 flex items-center justify-center">check_circle</mat-icon>
-          <span>Changes saved successfully.</span>
-        </div>
+        <p class="chip chip-pos mb-2 h-8 self-start px-3 text-[13px]" role="status">
+          <app-icon name="check_circle" [size]="16" />{{ 'nx.sta.org.saved' | translate }}
+        </p>
       }
 
-      <!-- Tabs -->
-      <div class="flex gap-5 sm:gap-6 border-b border-zinc-200">
-        <button (click)="orgTab.set('profile')" [class]="orgTab() === 'profile' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-          Profile
-        </button>
-        <button (click)="orgTab.set('metrics')" [class]="orgTab() === 'metrics' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-          Metrics
-        </button>
-        @if (isAdmin()) {
-          <button (click)="orgTab.set('danger')" [class]="orgTab() === 'danger' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-            Danger Zone
-          </button>
-        }
-      </div>
+      <app-segmented class="max-w-[480px]" [options]="segments()" [value]="orgTab()" (valueChange)="orgTab.set($event)" />
 
-      @if (orgTab() === 'profile') {
-      <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-6 max-w-2xl">
-        <div class="flex items-center justify-between pb-4 border-b border-zinc-100">
-          <h3 class="font-bold text-zinc-800 text-base">Profile Details</h3>
-          @if (isAdmin()) {
-            <button
-              (click)="toggleEdit()"
-              class="text-zinc-900 hover:bg-zinc-100 p-1.5 rounded-lg transition-colors flex items-center cursor-pointer"
-              title="Edit Profile"
-            >
-              <mat-icon class="text-lg w-5 h-5 flex items-center justify-center">{{ isEditing() ? 'close' : 'edit' }}</mat-icon>
-            </button>
-          }
-        </div>
-
-        <div class="flex flex-col sm:flex-row sm:items-center gap-5 p-4 rounded-xl bg-zinc-50 border border-zinc-200/60">
-          <div class="relative group shrink-0">
-            @if (state.organization().logoUrl) {
-              <img
-                [src]="resolvedLogoUrl()"
-                [alt]="state.organization().name"
-                class="w-16 h-16 rounded-2xl object-contain bg-white border border-zinc-200 p-1 shadow-xs"
-              />
-            } @else {
-              <div
-                [style.background-color]="state.organization().logoColor"
-                class="w-16 h-16 rounded-2xl text-white font-extrabold text-2xl flex items-center justify-center uppercase shadow-xs"
-              >
-                {{ state.organization().logoInitials }}
-              </div>
-            }
-          </div>
-
-          <div class="flex-1 min-w-0 space-y-1">
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Workspace Logo</span>
-              @if (isUploadingLogo()) {
-                <span class="text-xs text-blue-600 flex items-center gap-1">
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 animate-spin">refresh</mat-icon>
-                  Uploading...
-                </span>
-              }
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                #fileInput
-                type="file"
-                class="hidden"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                (change)="onLogoFileSelected($event)"
-              />
-              <button
-                type="button"
-                (click)="fileInput.click()"
-                [disabled]="!isAdmin() || isUploadingLogo()"
-                class="px-3 py-1.5 bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-800 text-xs font-semibold rounded-lg shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <mat-icon class="text-sm w-4 h-4 text-zinc-500">upload</mat-icon>
-                <span>{{ state.organization().logoUrl ? 'Change Logo' : 'Upload Logo' }}</span>
-              </button>
-              @if (state.organization().logoUrl && isAdmin()) {
-                <button
-                  type="button"
-                  (click)="removeLogo()"
-                  [disabled]="isUploadingLogo()"
-                  class="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-700 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <mat-icon class="text-sm w-4 h-4 text-red-500">delete_outline</mat-icon>
-                  <span>Remove</span>
+      <div class="mt-2 grid gap-2">
+        @if (orgTab() === 'profile') {
+          <section class="card max-w-[720px] px-5 py-4">
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="card-title">{{ 'nx.sta.org.profileDetails' | translate }}</h2>
+              @if (isAdmin()) {
+                <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEdit()"
+                  [attr.title]="(isEditing() ? 'nx.sta.org.cancelEdit' : 'nx.sta.org.editProfile') | translate"
+                  [attr.aria-label]="(isEditing() ? 'nx.sta.org.cancelEdit' : 'nx.sta.org.editProfile') | translate">
+                  <app-icon [name]="isEditing() ? 'close' : 'edit'" [size]="16" />
                 </button>
               }
             </div>
-            <p class="text-[11px] text-zinc-400 pt-0.5">PNG, JPG, SVG or WebP up to 5MB.</p>
-          </div>
-        </div>
 
-        <div class="flex items-center gap-4">
-          <div class="flex-1 min-w-0">
-            @if (isEditing()) {
-              <label for="org_name" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">Organization Name</label>
-              <input
-                id="org_name"
-                [(ngModel)]="editName"
-                placeholder="Organization Name"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm focus:outline-blue-600 font-semibold text-zinc-800"
-              />
-            } @else {
-              <h2 class="text-lg font-bold text-zinc-900 truncate">{{ state.organization().name }}</h2>
-              <p class="text-xs text-zinc-400 font-sans mt-0.5">ID: {{ state.organization().id }}</p>
-            }
-          </div>
-        </div>
+            <div class="tile mt-3 flex flex-col gap-4 p-4 min-[640px]:flex-row min-[640px]:items-center">
+              @if (state.organization().logoUrl) {
+                <img [src]="resolvedLogoUrl()" [alt]="state.organization().name" class="size-16 flex-none rounded-[14px] bg-white object-contain p-1" />
+              } @else {
+                <!-- The square is the organization's own colour (user data). -->
+                <div class="grid size-16 flex-none place-items-center rounded-[14px] bg-black text-[24px] font-semibold uppercase text-white"
+                  [style.background]="state.organization().logoColor || null">{{ state.organization().logoInitials }}</div>
+              }
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-[12px] font-medium text-secondary">{{ 'nx.sta.org.logo' | translate }}</span>
+                  @if (isUploadingLogo()) {
+                    <span class="flex items-center gap-1 text-[12px] text-secondary">
+                      <app-icon name="refresh" [size]="14" class="animate-spin" />{{ 'nx.sta.org.uploading' | translate }}
+                    </span>
+                  }
+                </div>
+                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                  <input #fileInput type="file" class="hidden" accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    [attr.aria-label]="'nx.sta.org.logo' | translate" (change)="onLogoFileSelected($event)" />
+                  <button type="button" class="btn btn-white btn-sm" (click)="fileInput.click()" [disabled]="!isAdmin() || isUploadingLogo()">
+                    <app-icon name="upload" [size]="16" />{{ (state.organization().logoUrl ? 'nx.sta.org.changeLogo' : 'nx.sta.org.uploadLogo') | translate }}
+                  </button>
+                  @if (state.organization().logoUrl && isAdmin()) {
+                    <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="removeLogo()" [disabled]="isUploadingLogo()">
+                      <app-icon name="delete" [size]="16" />{{ 'nx.sta.org.removeLogoShort' | translate }}
+                    </button>
+                  }
+                </div>
+                <p class="mt-2 text-[12px] text-secondary">{{ 'nx.sta.org.logoHint' | translate }}</p>
+              </div>
+            </div>
 
-        <div class="space-y-4">
-          <div>
-            <label for="industry" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">Industry</label>
-            @if (isEditing()) {
-              <select id="industry"
-                [(ngModel)]="editIndustry"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 font-semibold text-zinc-700 cursor-pointer"
-              >
-                <option value="Technology">Technology</option>
-                <option value="Finance">Finance</option>
-                <option value="Consulting">Consulting</option>
-                <option value="Logistics">Logistics</option>
-                <option value="Retail">Retail</option>
-                <option value="Education">Education</option>
-              </select>
-            } @else {
-              <div class="text-sm font-semibold text-zinc-800">{{ state.organization().industry }}</div>
-            }
-          </div>
+            <div class="mt-4 grid gap-3">
+              @if (isEditing()) {
+                <label><span class="field-label">{{ 'nx.sta.org.name' | translate }}</span>
+                  <input class="field font-semibold" [(ngModel)]="editName" [placeholder]="'nx.sta.org.name' | translate" /></label>
+              } @else {
+                <div class="min-w-0">
+                  <p class="truncate text-[18px] font-medium">{{ state.organization().name }}</p>
+                  <p class="mt-0.5 text-[12px] text-secondary">{{ 'nx.sta.idLabel' | translate }} <span dir="ltr">{{ state.organization().id }}</span></p>
+                </div>
+              }
 
-          <div>
-            <label for="timezone" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">Timezone</label>
-            @if (isEditing()) {
-              <input
-                [(ngModel)]="editTimezone"
-                placeholder="e.g. Africa/Casablanca"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm focus:outline-blue-600 text-zinc-700"
-              />
-            } @else {
-              <div class="text-sm font-semibold text-zinc-800 font-sans">{{ state.organization().timezone }}</div>
-            }
-          </div>
+              @if (isEditing()) {
+                <label><span class="field-label">{{ 'nx.sta.org.industry' | translate }}</span>
+                  <select class="field" [(ngModel)]="editIndustry">
+                    @for (i of industries; track i) { <option [value]="i">{{ 'nx.e.industry.' + i | translate }}</option> }
+                  </select></label>
+                <label><span class="field-label">{{ 'nx.sta.org.timezone' | translate }}</span>
+                  <input class="field" dir="ltr" [(ngModel)]="editTimezone" [placeholder]="'nx.sta.org.timezonePlaceholder' | translate" /></label>
+                <label><span class="field-label">{{ 'nx.sta.org.fiscalStart' | translate }}</span>
+                  <select class="field" [(ngModel)]="editFiscalStart">
+                    @for (m of months; track m.value) { <option [value]="m.value">{{ getMonthName(m.value) }}</option> }
+                  </select></label>
+                <button type="button" class="btn btn-black w-full" (click)="saveOrgDetails()">{{ 'nx.sta.saveChanges' | translate }}</button>
+              } @else {
+                <div>
+                  <p class="field-label">{{ 'nx.sta.org.industry' | translate }}</p>
+                  <p class="text-[14px] font-semibold">{{ industryLabel(state.organization().industry) }}</p>
+                </div>
+                <div>
+                  <p class="field-label">{{ 'nx.sta.org.timezone' | translate }}</p>
+                  <p class="text-[14px] font-semibold" dir="ltr">{{ state.organization().timezone }}</p>
+                </div>
+                <div>
+                  <p class="field-label">{{ 'nx.sta.org.fiscalStart' | translate }}</p>
+                  <p class="text-[14px] font-semibold">{{ getMonthName(state.organization().fiscalYearStart) }}</p>
+                </div>
+              }
+            </div>
+          </section>
+        }
 
-          <div>
-            <label for="fiscal_year_start_mo" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">Fiscal Year Start Month</label>
-            @if (isEditing()) {
-              <select
-                [(ngModel)]="editFiscalStart"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 font-semibold text-zinc-700 cursor-pointer"
-              >
-                @for (m of months; track m.value) {
-                  <option [value]="m.value">{{ m.name }}</option>
-                }
-              </select>
-            } @else {
-              <div class="text-sm font-semibold text-zinc-800">{{ getMonthName(state.organization().fiscalYearStart) }}</div>
-            }
-          </div>
-        </div>
+        @if (orgTab() === 'metrics') {
+          <section>
+            <h2 class="card-title px-1">{{ 'nx.sta.org.team' | translate }}</h2>
+            <div class="mb-2 mt-2 grid grid-cols-1 gap-2 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4">
+              <app-kpi-card [value]="'' + state.users().length" [label]="('nx.sta.org.m.totalUsers' | translate) + ' · ' + ('nx.sta.org.m.totalUsersHint' | translate)" />
+              <app-kpi-card [value]="'' + state.activeUsers().length" [label]="('nx.sta.org.m.activeUsers' | translate) + ' · ' + ('nx.sta.org.m.activeUsersHint' | translate)" />
+              <app-kpi-card [value]="'' + state.teams().length" [label]="('nx.sta.org.m.activeTeams' | translate) + ' · ' + ('nx.sta.org.m.activeTeamsHint' | translate)" />
+              <app-kpi-card [value]="'' + state.groups().length" [label]="('nx.sta.org.m.groups' | translate) + ' · ' + ('nx.sta.org.m.groupsHint' | translate)" />
+            </div>
+          </section>
+          <section>
+            <h2 class="card-title px-1">{{ 'nx.sta.org.salesPipeline' | translate }}</h2>
+            <div class="mb-2 mt-2 grid grid-cols-1 gap-2 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4">
+              <app-kpi-card [value]="'' + state.partners().length" [label]="('nx.sta.org.m.partners' | translate) + ' · ' + ('nx.sta.org.m.partnersHint' | translate)" />
+              <app-kpi-card [value]="'' + openDeals()" [label]="('nx.sta.org.m.openDeals' | translate) + ' · ' + ('nx.sta.org.m.openDealsHint' | translate)" />
+              <app-kpi-card [value]="formatCurrency(state.salesThisMonth())" [label]="('nx.sta.org.m.salesMonth' | translate) + ' · ' + ('nx.sta.org.m.salesMonthHint' | translate)" />
+              <app-kpi-card [value]="state.winRate() + '%'" [label]="('nx.sta.org.m.winRate' | translate) + ' · ' + ('nx.sta.org.m.winRateHint' | translate)" />
+            </div>
+          </section>
+          <section>
+            <h2 class="card-title px-1">{{ 'nx.sta.org.operations' | translate }}</h2>
+            <div class="mb-2 mt-2 grid grid-cols-1 gap-2 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-4">
+              <app-kpi-card [value]="'' + openTickets()" [label]="('nx.sta.org.m.openTickets' | translate) + ' · ' + ('nx.sta.org.m.openTicketsHint' | translate)" />
+              <app-kpi-card [value]="'' + pendingTasks()" [label]="('nx.sta.org.m.pendingTasks' | translate) + ' · ' + ('nx.sta.org.m.pendingTasksHint' | translate)" />
+              <app-kpi-card [value]="'' + state.overdueInvoices().length" [label]="('nx.sta.org.m.overdueInvoices' | translate) + ' · ' + ('nx.sta.org.m.overdueInvoicesHint' | translate)" />
+              <app-kpi-card [value]="'' + activeCampaigns()" [label]="('nx.sta.org.m.activeCampaigns' | translate) + ' · ' + ('nx.sta.org.m.activeCampaignsHint' | translate)" />
+            </div>
+          </section>
+        }
 
-        @if (isEditing()) {
-          <div class="pt-2">
-            <button
-              (click)="saveOrgDetails()"
-              class="w-full bg-zinc-900 hover:bg-zinc-950 text-white py-2 px-4 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer font-sans"
-            >
-              Save Changes
+        @if (orgTab() === 'danger') {
+          <section class="card max-w-[720px] px-5 py-4">
+            <h2 class="card-title text-danger">{{ 'nx.sta.dangerZone' | translate }}</h2>
+            <p class="mt-2 text-[13px] text-secondary">{{ 'nx.sta.org.dangerText' | translate }}</p>
+            <button type="button" disabled class="btn mt-4 bg-neg-bg text-neg" [attr.title]="'nx.sta.org.deactivateHint' | translate">
+              {{ 'nx.sta.org.deactivate' | translate }}
             </button>
-          </div>
+          </section>
         }
       </div>
-      }
-
-      @if (orgTab() === 'metrics') {
-      <div class="space-y-8">
-
-        <div class="space-y-3">
-          <h3 class="font-bold text-zinc-800 text-base">Team</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="blue">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="All member accounts" matTooltipPosition="above">
-                  Total Users
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">group</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.users().length }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="emerald">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Currently enabled accounts" matTooltipPosition="above">
-                  Active Users
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">how_to_reg</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.activeUsers().length }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="slate">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Departments in org" matTooltipPosition="above">
-                  Active Teams
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">groups</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.teams().length }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="sky">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Shared chat spaces" matTooltipPosition="above">
-                  Collaboration Groups
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">forum</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.groups().length }}</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="space-y-3">
-          <h3 class="font-bold text-zinc-800 text-base">Sales &amp; Pipeline</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="violet">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Leads, customers &amp; vendors" matTooltipPosition="above">
-                  Total Partners
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">handshake</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.partners().length }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="blue">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="In active pipeline" matTooltipPosition="above">
-                  Open Deals
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">point_of_sale</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ openDeals() }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="emerald">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Won/confirmed revenue" matTooltipPosition="above">
-                  Sales This Month
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">paid</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ formatCurrency(state.salesThisMonth()) }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="amber">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Won vs lost deals" matTooltipPosition="above">
-                  Win Rate
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">emoji_events</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.winRate() }}%</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="space-y-3">
-          <h3 class="font-bold text-zinc-800 text-base">Operations</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="sky">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Open or in progress" matTooltipPosition="above">
-                  Open Tickets
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">support_agent</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ openTickets() }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="amber">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Across all teams" matTooltipPosition="above">
-                  Pending Tasks
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">checklist</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ pendingTasks() }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="rose">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Needs collection" matTooltipPosition="above">
-                  Overdue Invoices
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">receipt_long</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ state.overdueInvoices().length }}</div>
-            </div>
-
-            <div class="card tone-card rounded-2xl p-4 lg:p-6 flex flex-col justify-between hover:shadow-md transition-all" data-tone="violet">
-              <div class="flex items-center justify-between mb-4">
-                <h4 class="text-meta font-bold text-zinc-400 uppercase tracking-wider font-sans flex items-center gap-1 cursor-help" matTooltip="Currently running" matTooltipPosition="above">
-                  Active Campaigns
-                  <mat-icon class="text-[13px] w-3.5 h-3.5 flex items-center justify-center text-zinc-300">info</mat-icon>
-                </h4>
-                <div class="h-9 w-9 tone-icon rounded-xl flex items-center justify-center">
-                  <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">campaign</mat-icon>
-                </div>
-              </div>
-              <div class="text-base sm:text-lg lg:text-xl font-bold text-zinc-900 font-sans truncate">{{ activeCampaigns() }}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-      }
-
-      @if (orgTab() === 'danger') {
-      <div class="bg-zinc-100 border border-zinc-300/80 rounded-2xl p-6 shadow-xs">
-        <h3 class="font-bold text-zinc-950 text-base mb-2">Danger Zone</h3>
-        <p class="text-xs text-zinc-900/90 mb-4">Deactivating the organization will disable all user accounts and freeze CRM data collections. This action requires high administrative verification.</p>
-        <button
-          disabled
-          class="bg-zinc-200/50 text-rose-450 px-4 py-2.5 rounded-xl text-sm font-semibold border border-zinc-300/50 cursor-not-allowed select-none"
-          title="Contact support to deactivate your organization"
-        >
-          Deactivate Organization
-        </button>
-      </div>
-      }
-    </div>
-  `
+    </app-page>
+  `,
 })
 export class OrgSettingsComponent {
+  private notify = inject(ToastService);
+  private confirmDialog = inject(ConfirmService);
+  private i18n = inject(TranslationService);
   state = inject(CrmStateService);
 
   orgTab = signal('profile');
@@ -401,20 +183,9 @@ export class OrgSettingsComponent {
   editTimezone = '';
   editFiscalStart = 1;
 
-  months = [
-    { value: 1, name: 'January' },
-    { value: 2, name: 'February' },
-    { value: 3, name: 'March' },
-    { value: 4, name: 'April' },
-    { value: 5, name: 'May' },
-    { value: 6, name: 'June' },
-    { value: 7, name: 'July' },
-    { value: 8, name: 'August' },
-    { value: 9, name: 'September' },
-    { value: 10, name: 'October' },
-    { value: 11, name: 'November' },
-    { value: 12, name: 'December' }
-  ];
+  /** Month names are written in the interface language by getMonthName(). */
+  months = Array.from({ length: 12 }, (_, i) => ({ value: i + 1 }));
+  protected readonly industries = INDUSTRIES;
 
   isAdmin(): boolean {
     return this.state.hasAuthority('ADMIN_ACCESS');
@@ -456,7 +227,7 @@ export class OrgSettingsComponent {
 
     // Maximum 5MB validation
     if (file.size > 5 * 1024 * 1024) {
-      alert('File is too large. Maximum size is 5MB.');
+      this.notify.show(this.i18n.t('nx.sta.org.fileTooLarge'), { type: 'warning' });
       input.value = '';
       return;
     }
@@ -475,15 +246,19 @@ export class OrgSettingsComponent {
     );
   }
 
-  removeLogo() {
+  async removeLogo() {
     if (!this.isAdmin()) return;
-    if (confirm('Are you sure you want to remove the organization logo?')) {
+    if (await this.confirmDialog.ask({
+      title: this.i18n.t('nx.sta.org.removeLogoTitle'), message: this.i18n.t('nx.sta.org.removeLogoText'),
+      confirmLabel: this.i18n.t('nx.sta.org.removeLogo'), cancelLabel: this.i18n.t('nx.common.cancel'), danger: true,
+    })) {
       this.state.updateOrganization({ logoUrl: '' });
     }
   }
 
   getMonthName(val: number): string {
-    return this.months.find(m => m.value === val)?.name || 'January';
+    const month = this.months.find(m => m.value === Number(val))?.value ?? 1;
+    return new Intl.DateTimeFormat(this.i18n.currentLang(), { month: 'long' }).format(new Date(2000, month - 1, 1));
   }
 
   openDeals = computed(() =>
@@ -507,4 +282,70 @@ export class OrgSettingsComponent {
     const locale = cur === 'MAD' ? 'fr-MA' : cur === 'EUR' ? 'fr-FR' : 'en-US';
     return new Intl.NumberFormat(locale, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(value);
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** The Danger Zone segment is only offered to administrators, as its button was. */
+  protected segments = computed<SegOption[]>(() => [
+    { value: 'profile', label: this.i18n.t('profile.profile') },
+    { value: 'metrics', label: this.i18n.t('nx.sta.org.metrics') },
+    ...(this.isAdmin() ? [{ value: 'danger', label: this.i18n.t('nx.sta.dangerZone') }] : []),
+  ]);
+  /** The stored industry is one of the English values of the list; anything else is shown as stored. */
+  protected industryLabel(value: string): string {
+    return INDUSTRIES.includes(value) ? this.i18n.t('nx.e.industry.' + value) : value;
+  }
+
+  // Voice commands of this page (voice/commands/admin.commands.ts) act through these.
+  private needAdmin(): void {
+    if (!this.isAdmin()) throw new VoiceError('nx.sta.voice.notAllowed');
+  }
+  /** Opens the edit form (when it is not open yet), changes what was asked and saves with the form's own save. */
+  private change(patch: () => void): void {
+    this.needAdmin();
+    this.orgTab.set('profile');
+    if (!this.isEditing()) this.toggleEdit();
+    patch();
+    this.saveOrgDetails();
+  }
+  /** "March", "mars" or "3" → 3. */
+  private monthSaid(spoken: unknown): number {
+    const wanted = normalize(String(spoken));
+    const n = Number(wanted);
+    if (Number.isInteger(n) && n >= 1 && n <= 12) return n;
+    for (const lang of ['en', 'fr']) for (let m = 1; m <= 12; m++) {
+      if (normalize(new Intl.DateTimeFormat(lang, { month: 'long' }).format(new Date(2000, m - 1, 1))) === wanted) return m;
+    }
+    throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+  }
+  /** "Africa Casablanca" or just "Casablanca" → the IANA name the field expects. */
+  private zoneSaid(spoken: unknown): string {
+    const wanted = normalize(String(spoken));
+    const zones = Intl.supportedValuesOf('timeZone');
+    const hit = zones.find(z => normalize(z.replace(/_/g, ' ')) === wanted) ?? zones.find(z => normalize((z.split('/').pop() ?? '').replace(/_/g, ' ')) === wanted);
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'org.tab': tab => {
+      if (tab === 'danger') this.needAdmin();
+      this.orgTab.set(String(tab));
+    },
+    'org.edit': () => { this.needAdmin(); this.orgTab.set('profile'); if (!this.isEditing()) this.toggleEdit(); },
+    'org.cancel': () => { if (this.isEditing()) this.toggleEdit(); },
+    'org.save': () => {
+      this.needAdmin();
+      if (!this.isEditing()) throw new VoiceError('nx.sta.voice.noForm');
+      this.saveOrgDetails();
+    },
+    'org.rename': to => this.change(() => { this.editName = String(to); }),
+    'org.industry': value => this.change(() => { this.editIndustry = String(value); }),
+    'org.timezone': value => { const zone = this.zoneSaid(value); this.change(() => { this.editTimezone = zone; }); },
+    'org.fiscal': month => { const m = this.monthSaid(month); this.change(() => { this.editFiscalStart = m; }); },
+    /** Opens the confirmation; not awaited, so the voice bar does not wait for the user's answer. */
+    'org.logo.remove': () => {
+      this.needAdmin();
+      if (!this.state.organization().logoUrl) throw new VoiceError('nx.sta.voice.noLogo');
+      void this.removeLogo();
+    },
+  }));
 }

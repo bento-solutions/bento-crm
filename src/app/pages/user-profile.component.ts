@@ -1,371 +1,231 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { CrmStateService, CrmUser, RoleId } from '../services/crm-state.service';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
 import { RoleBadgeComponent } from '../shared/role-badge.component';
 import { errorMessage } from '../shared/error-message.util';
-import { MatIconModule } from '@angular/material/icon';
 import { TranslationService } from '../services/translation.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { SegOption, SegmentedComponent } from '../kit/segmented.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
+import { ToggleComponent } from '../kit/toggle.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
 
+const ROLE_IDS: RoleId[] = ['admin', 'manager', 'salesperson', 'support', 'viewer'];
+const THEMES: CrmUser['preferences']['theme'][] = ['light', 'dark', 'system'];
+type NotifyKey = 'notifyOnLeadAssign' | 'notifyOnDealUpdate' | 'notifyOnMention';
+
+/**
+ * A user's profile: /profile for the signed-in user, /settings/users/:userId for anyone else.
+ * Identity (name, job title, phone), role and team, notification / appearance / language
+ * preferences, collaboration groups, activity and deactivation. Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-user-profile',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, UserAvatarComponent, RoleBadgeComponent, MatIconModule],
+  imports: [FormsModule, RouterLink, DatePipe, TranslatePipe, RoleBadgeComponent, PageComponent, SegmentedComponent, AvatarComponent, IconComponent, ToggleComponent, EmptyStateComponent],
   template: `
-    <div class="space-y-8 font-sans">
-      <!-- Back button -->
-      <a routerLink="/settings/users" class="inline-flex items-center gap-1 text-xs font-semibold text-zinc-500 hover:text-zinc-800 transition-colors">
-        <mat-icon class="text-sm w-4 h-4 flex items-center justify-center">arrow_back</mat-icon>
-        Back to Users List
-      </a>
+    <app-page [label]="(isOwnProfile() ? 'nx.sta.profile.mine' : 'nx.sta.profile.user') | translate" [figure]="heroFigure()" [trailing]="heroTrailing()">
+      <p class="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-secondary">
+        @if (!isOwnProfile()) {
+          <a routerLink="/settings/users" class="btn btn-white btn-sm">
+            <app-icon name="arrow_back" [size]="16" class="rtl:-scale-x-100" />{{ 'nx.set.users' | translate }}
+          </a>
+        }
+        <span>{{ (isOwnProfile() ? 'nx.sta.profile.mineSubtitle' : 'nx.sta.profile.userSubtitle') | translate }}</span>
+      </p>
 
       @if (user(); as u) {
-        <!-- PROFILE HEADER CARD -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-6">
-          <div class="flex items-start justify-between">
-            <div class="flex flex-col sm:flex-row items-center sm:items-start gap-4">
-              <!-- Avatar size 56 -->
-              <app-user-avatar [userId]="u.id" [size]="56"></app-user-avatar>
-              
-              <div class="text-center sm:text-left space-y-1">
-                <div class="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
-                  @if (isEditingName()) {
-                    <input
-                      [(ngModel)]="editName"
-                      class="border border-zinc-200 rounded-xl px-2.5 py-1 text-sm font-bold text-zinc-800 focus:outline-blue-600"
-                    />
-                  } @else {
-                    <h2 class="text-lg font-bold text-zinc-900">{{ u.displayName }}</h2>
-                  }
-                  @if (canEdit()) {
-                    <button
-                      (click)="toggleEditName()"
-                      class="text-zinc-400 hover:text-zinc-700 p-1 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <mat-icon class="text-base w-4.5 h-4.5 flex items-center justify-center">
-                        {{ isEditingName() ? 'check' : 'edit' }}
-                      </mat-icon>
-                    </button>
-                  }
-                </div>
+        <div class="grid gap-2">
+          <!-- Identity -->
+          <section class="card px-5 py-4">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex min-w-0 flex-col items-center gap-4 min-[640px]:flex-row min-[640px]:items-start">
+                <app-avatar [name]="u.displayName" [size]="56" />
+                <div class="min-w-0 text-center min-[640px]:text-start">
+                  <div class="flex flex-wrap items-center justify-center gap-2 min-[640px]:justify-start">
+                    @if (isEditingName()) {
+                      <input class="field h-9 w-56" [(ngModel)]="editName" [attr.aria-label]="'nx.sta.users.displayName' | translate" (keydown.enter)="toggleEditName()" />
+                    } @else {
+                      <h2 class="text-[18px] font-medium">{{ u.displayName }}</h2>
+                    }
+                    @if (canEdit()) {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditName()"
+                        [attr.aria-label]="(isEditingName() ? 'nx.sta.profile.saveName' : 'nx.sta.profile.editName') | translate">
+                        <app-icon [name]="isEditingName() ? 'check' : 'edit'" [size]="16" /></button>
+                    }
+                  </div>
 
-                <div class="flex items-center justify-center sm:justify-start gap-1">
-                  @if (isEditingJobTitle()) {
-                    <input
-                      [(ngModel)]="editJobTitle"
-                      class="border border-zinc-200 rounded-xl px-2.5 py-0.5 text-xs text-zinc-700 focus:outline-blue-600"
-                    />
-                  } @else {
-                    <span class="text-xs text-zinc-500 font-semibold">{{ u.jobTitle || 'No job title' }}</span>
-                  }
-                  @if (canEdit()) {
-                    <button
-                      (click)="toggleEditJobTitle()"
-                      class="text-zinc-400 hover:text-zinc-700 p-0.5 rounded transition-colors cursor-pointer"
-                    >
-                      <mat-icon class="text-xs w-3.5 h-3.5 flex items-center justify-center">
-                        {{ isEditingJobTitle() ? 'check' : 'edit' }}
-                      </mat-icon>
-                    </button>
-                  }
-                </div>
+                  <div class="mt-1 flex flex-wrap items-center justify-center gap-2 min-[640px]:justify-start">
+                    @if (isEditingJobTitle()) {
+                      <input class="field h-9 w-56" [(ngModel)]="editJobTitle" [attr.aria-label]="'nx.sta.users.jobTitle' | translate" (keydown.enter)="toggleEditJobTitle()" />
+                    } @else {
+                      <span class="text-[14px] text-secondary">{{ u.jobTitle || ('profile.noJobTitle' | translate) }}</span>
+                    }
+                    @if (canEdit()) {
+                      <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditJobTitle()"
+                        [attr.aria-label]="(isEditingJobTitle() ? 'nx.sta.profile.saveJobTitle' : 'nx.sta.profile.editJobTitle') | translate">
+                        <app-icon [name]="isEditingJobTitle() ? 'check' : 'edit'" [size]="16" /></button>
+                    }
+                  </div>
 
-                <div class="text-xs text-zinc-400 font-sans pt-1">ID: {{ u.id }}</div>
+                  <p class="mt-1.5 text-[12px] text-secondary">{{ 'nx.sta.idLabel' | translate }} <span dir="ltr">{{ u.id }}</span></p>
+                </div>
               </div>
+              <span class="chip flex-none" [class]="u.isActive ? 'chip-pos' : 'chip-neutral'">{{ (u.isActive ? 'profile.active' : 'profile.inactive') | translate }}</span>
             </div>
 
-            <!-- Active / Inactive Badge -->
-            <span
-              [class]="u.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-zinc-100 text-zinc-500 border-zinc-200'"
-              class="inline-flex px-2.5 py-0.5 rounded-full text-meta font-bold border uppercase tracking-wider"
-            >
-              {{ u.isActive ? 'Active' : 'Inactive' }}
-            </span>
-          </div>
-
-          <!-- Email & Phone info grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-zinc-100">
-            <div>
-              <span class="block text-meta font-bold text-zinc-400 uppercase tracking-wider mb-0.5">Email (Immutable)</span>
-              <span class="text-sm font-semibold text-zinc-800 font-sans">{{ u.email }}</span>
-            </div>
-            <div>
-              <div class="flex items-center gap-1.5 mb-0.5">
-                <span class="block text-meta font-bold text-zinc-400 uppercase tracking-wider">Phone</span>
-                @if (canEdit()) {
-                  <button
-                    (click)="toggleEditPhone()"
-                    class="text-zinc-400 hover:text-zinc-700 p-0.5 rounded transition-colors cursor-pointer"
-                  >
-                    <mat-icon class="text-xs w-3.5 h-3.5 flex items-center justify-center">
-                      {{ isEditingPhone() ? 'check' : 'edit' }}
-                    </mat-icon>
-                  </button>
-                }
-              </div>
-              @if (isEditingPhone()) {
-                <input
-                  [(ngModel)]="editPhone"
-                  class="border border-zinc-200 rounded-xl px-2.5 py-0.5 text-xs text-zinc-700 focus:outline-blue-600 w-full max-w-xs"
-                />
-              } @else {
-                <span class="text-sm font-semibold text-zinc-800 font-sans">{{ u.phone || '—' }}</span>
-              }
-            </div>
-          </div>
-        </div>
-
-        <!-- Tabs -->
-        <div class="flex gap-5 sm:gap-6 border-b border-zinc-200">
-          <button (click)="profileTab.set('profile')" [class]="profileTab() === 'profile' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-            Profile
-          </button>
-          <button (click)="profileTab.set('preferences')" [class]="profileTab() === 'preferences' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-            Preferences
-          </button>
-          <button (click)="profileTab.set('groups')" [class]="profileTab() === 'groups' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-            Groups
-          </button>
-          <button (click)="profileTab.set('activity')" [class]="profileTab() === 'activity' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'" class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all whitespace-nowrap">
-            Activity
-          </button>
-        </div>
-
-        @if (profileTab() === 'profile') {
-        <!-- ROLE & TEAM SECTION -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 class="font-bold text-zinc-800 text-sm">Role & Team Assignment</h3>
-          
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <!-- Role -->
-            <div class="space-y-2">
-              <label for="system_role" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">System Role</label>
-              @if (isAdmin()) {
-                <div class="space-y-1">
-                  <select id="system_role"
-                    [value]="u.roleId"
-                    (change)="updateUserRole(u.id, $event)"
-                    class="border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white text-zinc-700 focus:outline-blue-600 focus:ring-zinc-700 font-semibold cursor-pointer w-full max-w-xs"
-                  >
-                    <option value="admin">Admin</option>
-                    <option value="manager">Manager</option>
-                    <option value="salesperson">Sales</option>
-                    <option value="support">Support</option>
-                    <option value="viewer">Viewer</option>
-                  </select>
-                  @if (roleError()) {
-                    <p class="text-meta text-zinc-900 font-semibold mt-1">{{ roleError() }}</p>
-                  }
-                </div>
-              } @else {
-                <div>
-                  <app-role-badge [roleId]="u.roleId"></app-role-badge>
-                </div>
-              }
-            </div>
-
-            <!-- Team -->
-            <div class="space-y-2">
-              <label for="team_link" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Team Link</label>
+            <div class="mt-4 grid gap-4 border-t border-line pt-4 min-[640px]:grid-cols-2">
               <div>
-                @if (u.teamId) {
-                  <a
-                    routerLink="/settings/teams"
-                    class="inline-flex items-center gap-1 bg-zinc-100 text-zinc-950 border border-zinc-200 hover:bg-zinc-200 px-3 py-1 rounded-xl text-xs font-bold transition-all shadow-xs"
-                  >
-                    <mat-icon class="text-xs w-4 h-4 flex items-center justify-center">groups</mat-icon>
-                    {{ getTeamName(u.teamId) }}
-                  </a>
+                <p class="field-label">{{ 'nx.col.email' | translate }} ({{ 'profile.immutable' | translate }})</p>
+                <p class="text-[14px] font-semibold" dir="ltr">{{ u.email }}</p>
+              </div>
+              <div>
+                <div class="mb-1.5 flex items-center gap-1.5">
+                  <span class="text-[12px] font-medium text-secondary">{{ 'profile.phone' | translate }}</span>
+                  @if (canEdit()) {
+                    <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditPhone()"
+                      [attr.aria-label]="(isEditingPhone() ? 'nx.sta.profile.savePhone' : 'nx.sta.profile.editPhone') | translate">
+                      <app-icon [name]="isEditingPhone() ? 'check' : 'edit'" [size]="16" /></button>
+                  }
+                </div>
+                @if (isEditingPhone()) {
+                  <input class="field max-w-[320px]" dir="ltr" [(ngModel)]="editPhone" [attr.aria-label]="'profile.phone' | translate" (keydown.enter)="toggleEditPhone()" />
                 } @else {
-                  <span class="text-xs text-zinc-400 font-semibold">— Unassigned</span>
+                  <p class="text-[14px] font-semibold" dir="ltr">{{ u.phone || '—' }}</p>
                 }
               </div>
             </div>
-          </div>
-        </div>
-        }
+          </section>
 
-        @if (profileTab() === 'preferences') {
-        <!-- PREFERENCES SECTION -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-6">
-          <h3 class="font-bold text-zinc-800 text-sm">Notification Preferences</h3>
+          <app-segmented class="max-w-[560px]" [options]="segments()" [value]="profileTab()" (valueChange)="profileTab.set($event)" />
 
-          <div class="space-y-3 max-w-md">
-            <!-- Toggle 1 -->
-            <label for="label_2" class="flex items-center justify-between p-2.5 rounded-xl border border-zinc-100 hover:bg-zinc-50/50 cursor-pointer select-none transition-colors">
-              <div>
-                <span class="text-xs font-bold text-zinc-800 block">Notify on lead assignment</span>
-                <span class="text-meta text-zinc-400 block mt-0.5">Send alerts when a lead is assigned to you</span>
-              </div>
-              <input
-                type="checkbox"
-                [checked]="u.preferences.notifyOnLeadAssign"
-                (change)="togglePreference(u, 'notifyOnLeadAssign')"
-                class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700 h-4 w-4"
-              />
-            </label>
-
-            <!-- Toggle 2 -->
-            <label for="label_3" class="flex items-center justify-between p-2.5 rounded-xl border border-zinc-100 hover:bg-zinc-50/50 cursor-pointer select-none transition-colors">
-              <div>
-                <span class="text-xs font-bold text-zinc-800 block">Notify on deal updates</span>
-                <span class="text-meta text-zinc-400 block mt-0.5">Receive updates when status/stage changes on your deals</span>
-              </div>
-              <input
-                type="checkbox"
-                [checked]="u.preferences.notifyOnDealUpdate"
-                (change)="togglePreference(u, 'notifyOnDealUpdate')"
-                class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700 h-4 w-4"
-              />
-            </label>
-
-            <!-- Toggle 3 -->
-            <label for="label_4" class="flex items-center justify-between p-2.5 rounded-xl border border-zinc-100 hover:bg-zinc-50/50 cursor-pointer select-none transition-colors">
-              <div>
-                <span class="text-xs font-bold text-zinc-800 block">Notify on mentions</span>
-                <span class="text-meta text-zinc-400 block mt-0.5">Get notified immediately when mentioned in group chats</span>
-              </div>
-              <input
-                type="checkbox"
-                [checked]="u.preferences.notifyOnMention"
-                (change)="togglePreference(u, 'notifyOnMention')"
-                class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700 h-4 w-4"
-              />
-            </label>
-          </div>
-
-          <div class="pt-4 border-t border-zinc-100 space-y-2">
-            <label for="appearance" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Appearance</label>
-            <select id="appearance"
-              [value]="u.preferences.theme"
-              (change)="changeTheme(u, $event)"
-              class="border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white text-zinc-700 font-semibold cursor-pointer w-full max-w-xs focus:outline-blue-600 focus:ring-zinc-700"
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
-          </div>
-
-          <div class="pt-4 border-t border-zinc-100 space-y-2">
-            <label for="interface_language" class="block text-xs font-semibold text-zinc-400 uppercase tracking-wider">Interface Language</label>
-            <select id="interface_language"
-              [value]="u.preferences.language"
-              (change)="changeLanguage(u, $event)"
-              class="border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white text-zinc-700 font-semibold cursor-pointer w-full max-w-xs focus:outline-blue-600 focus:ring-zinc-700"
-            >
-              @for (lang of translation.availableLanguages; track lang.code) {
-                <option [value]="lang.code">{{ lang.nativeLabel }} ({{ lang.code }})</option>
-              }
-            </select>
-          </div>
-        </div>
-        }
-
-        @if (profileTab() === 'groups') {
-        <!-- GROUPS SECTION -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-4">
-          <div class="flex items-center gap-2">
-            <h3 class="font-bold text-zinc-800 text-sm">Collaboration Groups</h3>
-            <span class="bg-zinc-100 text-zinc-600 text-meta font-bold px-2 py-0.5 rounded-full">
-              {{ getUserGroups(u.id).length }}
-            </span>
-          </div>
-
-          <div class="flex flex-wrap gap-2">
-            @for (grp of getUserGroups(u.id); track grp.id) {
-              <a
-                [routerLink]="['/groups']"
-                [queryParams]="{ groupId: grp.id }"
-                class="bg-zinc-50 border border-zinc-200/80 hover:bg-zinc-100 hover:text-zinc-950 hover:border-blue-300 px-3 py-1 rounded-xl text-xs font-semibold text-zinc-650 transition-colors shadow-2xs block"
-              >
-                # {{ grp.name }}
-              </a>
-            } @empty {
-              <span class="text-xs text-zinc-400 italic">This user does not belong to any collaboration groups.</span>
-            }
-          </div>
-        </div>
-        }
-
-        @if (profileTab() === 'activity') {
-        <!-- ACTIVITY SECTION -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 class="font-bold text-zinc-800 text-sm">Activity Details</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-semibold text-zinc-600">
-            <div>
-              <span class="text-meta font-bold text-zinc-400 uppercase block mb-0.5">Member since</span>
-              <span>{{ u.createdAt | date: 'dd MMMM yyyy, HH:mm' }}</span>
-            </div>
-            <div>
-              <span class="text-meta font-bold text-zinc-400 uppercase block mb-0.5">Last active</span>
-              <span>{{ getRelativeTime(u.lastActiveAt) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- DANGER ZONE (Admin only & not viewing own profile) -->
-        @if (isAdmin() && u.id !== state.currentUserId()) {
-          <div class="bg-zinc-100 border border-zinc-300 rounded-2xl p-6 shadow-xs space-y-4">
-            <h3 class="font-bold text-zinc-950 text-base">Danger Zone</h3>
-            <p class="text-xs text-zinc-900/90 leading-normal">
-              Deactivating this user will remove them from all assigned teams. They will not be able to log in or schedule meetings until reactivated.
-            </p>
-
-            @if (showDeactivateConfirm()) {
-              <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                <p class="text-xs text-zinc-950 font-bold">Are you absolutely sure you want to deactivate {{ u.displayName }}?</p>
-                <div class="flex items-center gap-2">
-                  <button
-                    (click)="showDeactivateConfirm.set(false)"
-                    class="bg-zinc-100 hover:bg-zinc-200 text-zinc-600 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    (click)="deactivateAccount(u.id)"
-                    class="bg-zinc-900 hover:bg-zinc-950 text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-xs"
-                  >
-                    Confirm Deactivation
-                  </button>
-                  @if (deactivateError()) {
-                    <span class="text-meta text-zinc-950 font-bold ml-2">{{ deactivateError() }}</span>
+          @if (profileTab() === 'profile') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'profile.roleTeam' | translate }}</h2>
+              <div class="mt-3 grid gap-6 min-[640px]:grid-cols-2">
+                <div>
+                  @if (isAdmin()) {
+                    <label class="field-label" for="profile-role">{{ 'profile.systemRole' | translate }}</label>
+                    <select id="profile-role" class="field max-w-[320px]" [value]="u.roleId" (change)="updateUserRole(u.id, $event)">
+                      @for (r of roleIds; track r) { <option [value]="r" [selected]="r === u.roleId">{{ 'roles.' + r | translate }}</option> }
+                    </select>
+                    @if (roleError()) { <p class="field-error mt-1">{{ roleError() }}</p> }
+                  } @else {
+                    <p class="field-label">{{ 'profile.systemRole' | translate }}</p>
+                    <app-role-badge [roleId]="u.roleId" />
+                  }
+                </div>
+                <div>
+                  <p class="field-label">{{ 'profile.teamLink' | translate }}</p>
+                  @if (u.teamId) {
+                    <a routerLink="/settings/teams" class="btn btn-white btn-sm"><app-icon name="groups" [size]="16" />{{ getTeamName(u.teamId) }}</a>
+                  } @else {
+                    <span class="text-[13px] font-semibold text-secondary">— {{ 'nx.sta.unassigned' | translate }}</span>
                   }
                 </div>
               </div>
-            } @else {
-              <button
-                (click)="showDeactivateConfirm.set(true)"
-                class="bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300 px-4 py-2 rounded-xl text-xs font-bold tracking-wide transition-colors cursor-pointer shadow-2xs"
-              >
-                Deactivate Account
-              </button>
+            </section>
+          }
+
+          @if (profileTab() === 'preferences') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'profile.notificationPrefs' | translate }}</h2>
+              <div class="mt-3 grid max-w-[480px] gap-2">
+                @for (p of notifyRows; track p.key) {
+                  <div class="tile flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div aria-hidden="true">
+                      <span class="block text-[13px] font-semibold">{{ p.label | translate }}</span>
+                      <span class="block text-[12px] text-secondary">{{ p.hint | translate }}</span>
+                    </div>
+                    <app-toggle [checked]="u.preferences[p.key]" (checkedChange)="togglePreference(u, p.key)" [label]="p.label | translate" />
+                  </div>
+                }
+              </div>
+
+              <div class="mt-4 border-t border-line pt-4">
+                <label class="field-label" for="profile-theme">{{ 'nx.sta.profile.appearance' | translate }}</label>
+                <select id="profile-theme" class="field max-w-[320px]" [value]="u.preferences.theme" (change)="changeTheme(u, $event)">
+                  @for (t of themes; track t) { <option [value]="t" [selected]="t === u.preferences.theme">{{ 'nx.e.theme.' + t | translate }}</option> }
+                </select>
+              </div>
+
+              <div class="mt-4 border-t border-line pt-4">
+                <label class="field-label" for="profile-language">{{ 'profile.interfaceLanguage' | translate }}</label>
+                <select id="profile-language" class="field max-w-[320px]" [value]="u.preferences.language" (change)="changeLanguage(u, $event)">
+                  @for (lang of translation.availableLanguages; track lang.code) {
+                    <option [value]="lang.code" [selected]="lang.code === u.preferences.language">{{ lang.nativeLabel }} ({{ lang.code }})</option>
+                  }
+                </select>
+              </div>
+            </section>
+          }
+
+          @if (profileTab() === 'groups') {
+            <section class="card px-5 py-4">
+              <div class="flex items-center gap-2">
+                <h2 class="card-title">{{ 'nx.sta.profile.groups' | translate }}</h2>
+                <span class="chip chip-neutral num">{{ getUserGroups(u.id).length }}</span>
+              </div>
+              <div class="mt-3 flex flex-wrap gap-1.5">
+                @for (grp of getUserGroups(u.id); track grp.id) {
+                  <a [routerLink]="['/groups']" [queryParams]="{ groupId: grp.id }" class="btn btn-white btn-sm"># {{ grp.name }}</a>
+                } @empty {
+                  <span class="text-[13px] text-secondary">{{ 'nx.sta.profile.noGroups' | translate }}</span>
+                }
+              </div>
+            </section>
+          }
+
+          @if (profileTab() === 'activity') {
+            <section class="card px-5 py-4">
+              <h2 class="card-title">{{ 'nx.sta.profile.activityDetails' | translate }}</h2>
+              <div class="mt-3 grid gap-4 min-[640px]:grid-cols-2">
+                <div>
+                  <p class="field-label">{{ 'nx.sta.profile.memberSince' | translate }}</p>
+                  <p class="num text-[13px] font-semibold">{{ u.createdAt | date: 'dd MMMM yyyy, HH:mm' }}</p>
+                </div>
+                <div>
+                  <p class="field-label">{{ 'nx.sta.profile.lastActive' | translate }}</p>
+                  <p class="text-[13px] font-semibold">{{ getRelativeTime(u.lastActiveAt) }}</p>
+                </div>
+              </div>
+            </section>
+
+            <!-- Danger zone: admins only, never on one's own profile. -->
+            @if (isAdmin() && u.id !== state.currentUserId()) {
+              <section class="card px-5 py-4">
+                <h2 class="card-title text-danger">{{ 'nx.sta.dangerZone' | translate }}</h2>
+                <p class="mt-2 text-[13px] text-secondary">{{ 'nx.sta.profile.dangerText' | translate }}</p>
+                @if (showDeactivateConfirm()) {
+                  <div class="tile mt-3 p-4">
+                    <p class="text-[13px] font-semibold">{{ 'nx.sta.profile.deactivateConfirm' | translate: { name: u.displayName } }}</p>
+                    <div class="mt-3 flex flex-wrap items-center gap-1">
+                      <button type="button" class="btn btn-white btn-sm" (click)="showDeactivateConfirm.set(false)">{{ 'nx.common.cancel' | translate }}</button>
+                      <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="deactivateAccount(u.id)">{{ 'nx.sta.confirmDeactivation' | translate }}</button>
+                      @if (deactivateError()) { <span class="field-error ms-2">{{ deactivateError() }}</span> }
+                    </div>
+                  </div>
+                } @else {
+                  <button type="button" class="btn btn-sm mt-3 bg-neg-bg text-neg" (click)="showDeactivateConfirm.set(true)">{{ 'nx.sta.profile.deactivateAccount' | translate }}</button>
+                }
+              </section>
             }
-          </div>
-        }
-        }
-      } @else {
-        <!-- 404 Empty State -->
-        <div class="bg-white border border-zinc-200/80 rounded-2xl p-16 text-center space-y-3">
-          <div class="w-16 h-16 bg-zinc-100 text-zinc-400 rounded-full flex items-center justify-center mx-auto">
-            <mat-icon style="font-size:32px;width:32px;height:32px">error_outline</mat-icon>
-          </div>
-          <h2 class="text-base font-bold text-zinc-900 font-sans">User profile not found</h2>
-          <p class="text-xs text-zinc-500 max-w-xs mx-auto">
-            The requested user account does not exist or may have been deleted permanently.
-          </p>
-          <a
-            routerLink="/settings/users"
-            class="inline-block bg-zinc-100 text-zinc-950 border border-zinc-200/50 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs"
-          >
-            Return to list
-          </a>
+          }
         </div>
+      } @else {
+        <section class="card px-5 py-4">
+          <app-empty-state icon="error" [title]="'nx.sta.profile.notFoundTitle' | translate" [text]="'nx.sta.profile.notFoundText' | translate">
+            <a routerLink="/settings/users" class="btn btn-white btn-sm">{{ 'nx.sta.profile.returnToList' | translate }}</a>
+          </app-empty-state>
+        </section>
       }
-    </div>
-  `
+    </app-page>
+  `,
 })
 export class UserProfileComponent {
   state = inject(CrmStateService);
@@ -375,6 +235,12 @@ export class UserProfileComponent {
 
   userId = signal<string | null>(null);
   profileTab = signal('profile');
+  readonly profileTabs = [
+    { id: 'profile', label: 'profile.profile' },
+    { id: 'preferences', label: 'profile.preferences' },
+    { id: 'groups', label: 'profile.groups' },
+    { id: 'activity', label: 'profile.activity' },
+  ];
 
   // Edit fields
   isEditingName = signal(false);
@@ -408,6 +274,8 @@ export class UserProfileComponent {
     });
   }
 
+  isOwnProfile = computed(() => this.state.currentUserId() === this.userId());
+
   user = computed(() => {
     const id = this.userId();
     if (!id) return null;
@@ -418,7 +286,7 @@ export class UserProfileComponent {
     const meId = this.state.currentUserId();
     const targetUser = this.user();
     if (!targetUser) return false;
-    
+
     // Admin can edit anyone, users can edit their own profiles
     return meId === targetUser.id || this.isAdmin();
   }
@@ -541,7 +409,7 @@ export class UserProfileComponent {
       this.state.updateUserRole(userId, val);
       this.roleError.set(null);
     } catch (err: unknown) {
-      this.roleError.set(errorMessage(err, 'Operation failed'));
+      this.roleError.set(errorMessage(err, this.translation.t('users.operationFailed')));
       // Reset select element visual state
       event.preventDefault();
     }
@@ -554,7 +422,7 @@ export class UserProfileComponent {
       this.deactivateError.set(null);
       this.router.navigate(['/settings/users']);
     } catch (err: unknown) {
-      this.deactivateError.set(errorMessage(err, 'Operation failed'));
+      this.deactivateError.set(errorMessage(err, this.translation.t('users.operationFailed')));
     }
   }
 
@@ -571,15 +439,124 @@ export class UserProfileComponent {
     const now = new Date();
     const diffMs = now.getTime() - new Date(date).getTime();
     const diffHrs = Math.floor(diffMs / (3600000));
-    
+
     if (diffHrs < 1) {
       const mins = Math.floor(diffMs / 60000);
-      return mins <= 1 ? 'Just active' : `Active ${mins} minutes ago`;
+      return mins <= 1 ? this.translation.t('nx.sta.profile.justActive') : this.translation.t('nx.sta.profile.activeMinutes', { n: mins });
     }
     if (diffHrs < 24) {
-      return `Active ${diffHrs} hours ago`;
+      return this.translation.t('nx.sta.profile.activeHours', { n: diffHrs });
     }
     const days = Math.floor(diffHrs / 24);
-    return days === 1 ? 'Active yesterday' : `Active ${days} days ago`;
+    return days === 1 ? this.translation.t('nx.sta.profile.activeYesterday') : this.translation.t('nx.sta.profile.activeDays', { n: days });
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly roleIds = ROLE_IDS;
+  protected readonly themes = THEMES;
+  protected readonly notifyRows: { key: NotifyKey; label: string; hint: string }[] = [
+    { key: 'notifyOnLeadAssign', label: 'profile.notifyLeadAssign', hint: 'profile.notifyLeadAssignDesc' },
+    { key: 'notifyOnDealUpdate', label: 'profile.notifyDealUpdate', hint: 'profile.notifyDealUpdateDesc' },
+    { key: 'notifyOnMention', label: 'profile.notifyMentions', hint: 'profile.notifyMentionsDesc' },
+  ];
+  protected segments = computed<SegOption[]>(() => this.profileTabs.map(t => ({ value: t.id, label: this.translation.t(t.label) })));
+  /** Hero figure: how many collaboration groups the user is in. */
+  protected heroFigure(): string {
+    const u = this.user();
+    return u ? '' + this.getUserGroups(u.id).length : '—';
+  }
+  protected heroTrailing(): string {
+    const u = this.user();
+    if (!u) return '';
+    return ' ' + this.translation.t(this.getUserGroups(u.id).length === 1 ? 'nx.sta.profile.group1' : 'nx.sta.profile.groupN');
+  }
+
+  // Voice commands of this page (voice/commands/admin.commands.ts) act through these.
+  /** The profile on screen, once the user list has arrived. */
+  private async shown(): Promise<CrmUser> {
+    for (let waited = 0; !this.user() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const u = this.user();
+    if (!u) throw new VoiceError('nx.sta.voice.noProfile');
+    return u;
+  }
+  private async editable(): Promise<CrmUser> {
+    const u = await this.shown();
+    if (!this.canEdit()) throw new VoiceError('nx.sta.voice.notAllowed');
+    return u;
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'profile.tab': tab => {
+      if (!this.profileTabs.some(t => t.id === tab)) throw new VoiceError('nx.voice.notFound', { name: String(tab) });
+      this.profileTab.set(String(tab));
+    },
+    // Name, job title, phone: typed into the inline field, then saved by the field's own check button.
+    'profile.name': async to => {
+      await this.editable();
+      if (!this.isEditingName()) this.toggleEditName();
+      this.editName = String(to);
+      this.toggleEditName();
+    },
+    'profile.jobTitle': async to => {
+      await this.editable();
+      if (!this.isEditingJobTitle()) this.toggleEditJobTitle();
+      this.editJobTitle = String(to);
+      this.toggleEditJobTitle();
+    },
+    'profile.phone': async to => {
+      await this.editable();
+      if (!this.isEditingPhone()) this.toggleEditPhone();
+      this.editPhone = String(to);
+      this.toggleEditPhone();
+    },
+    /** A notification switch: flipped only when it is not already as asked. */
+    'profile.notify': async (key, on) => {
+      const u = await this.editable();
+      const k = key as NotifyKey;
+      this.profileTab.set('preferences');
+      if (u.preferences[k] !== (on === true)) this.togglePreference(u, k);
+    },
+    'profile.theme': async theme => {
+      const u = await this.editable();
+      const value = String(theme) as CrmUser['preferences']['theme'];
+      if (!THEMES.includes(value)) throw new VoiceError('nx.voice.notFound', { name: String(theme) });
+      this.profileTab.set('preferences');
+      // Same two paths as the Appearance selector.
+      if (this.isSelf()) {
+        this.state.updateOwnProfile({ theme: value });
+        this.applyTheme(value);
+        return;
+      }
+      this.state.updateUser(u.id, { preferences: { ...u.preferences, theme: value } });
+    },
+    /** The role selector of the profile: administrators only, as on the page. */
+    'profile.role': async role => {
+      const u = await this.shown();
+      if (!this.isAdmin()) throw new VoiceError('nx.sta.voice.notAllowed');
+      const roleId = String(role) as RoleId;
+      if (!ROLE_IDS.includes(roleId)) throw new VoiceError('nx.voice.notFound', { name: String(role) });
+      this.profileTab.set('profile');
+      try {
+        this.state.updateUserRole(u.id, roleId);
+        this.roleError.set(null);
+      } catch (err: unknown) {
+        this.roleError.set(errorMessage(err, this.translation.t('users.operationFailed')));
+        throw new VoiceError('nx.voice.failed');
+      }
+    },
+    /** Opens the danger zone's own confirmation; the account is deactivated when the user confirms there. */
+    'profile.deactivate': async () => {
+      const u = await this.shown();
+      if (!this.isAdmin() || u.id === this.state.currentUserId()) throw new VoiceError('nx.sta.voice.notAllowed');
+      this.profileTab.set('activity');
+      this.showDeactivateConfirm.set(true);
+    },
+    // Shared with the Users page: the one "confirm / cancel the deactivation" command answers whichever confirmation is on screen.
+    'users.deactivate.confirm': async () => {
+      const u = await this.shown();
+      if (!this.isAdmin() || u.id === this.state.currentUserId()) throw new VoiceError('nx.sta.voice.notAllowed');
+      if (!this.showDeactivateConfirm()) throw new VoiceError('nx.sta.voice.nothingPending');
+      this.deactivateAccount(u.id);
+    },
+    'users.deactivate.cancel': () => this.showDeactivateConfirm.set(false),
+  }));
 }

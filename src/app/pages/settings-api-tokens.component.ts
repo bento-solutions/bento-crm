@@ -1,12 +1,17 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { ToastService } from '../services/toast.service';
 import { CrmStateService } from '../services/crm-state.service';
 import { ApiScope, ApiTokenView, ApiTokensApi } from '../services/domains/api-tokens.service';
+import { ConfirmService } from '../shared/ui/confirm.service';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
 interface ScopeOption {
   scope: ApiScope;
@@ -24,147 +29,138 @@ const SCOPES: ScopeOption[] = [
 /**
  * Settings → API tokens: personal tokens that let an AI agent (Claude, n8n, …) read the WhatsApp
  * inbox and propose or send messages as the person who created them, narrowed to chosen scopes.
+ * Logic carried over from bento-crm.
  */
 @Component({
   selector: 'app-settings-api-tokens',
-  imports: [FormsModule, MatIconModule, TranslatePipe],
-  styles: [`
-    .tk-card { background: var(--color-surface); border: 1px solid var(--color-border); }
-    .tk-muted { color: var(--color-text-secondary); }
-    .tk-faint { color: var(--color-text-tertiary); }
-    .tk-input { background: var(--color-bg); border: 1px solid var(--color-border); color: var(--color-text-primary); }
-    .tk-btn { border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-primary); }
-    .tk-btn-primary { background: var(--color-text-primary); color: var(--color-surface); }
-    .tk-btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-    .tk-danger { color: var(--color-danger); }
-    .tk-secret { background: var(--color-success-light); border: 1px solid var(--color-success); }
-    .tk-code { background: var(--color-bg); border: 1px solid var(--color-border); font-family: var(--font-mono); }
-    .tk-option { border: 1px solid var(--color-border); }
-    .tk-option:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-light); }
-    .tk-row { border-top: 1px solid var(--color-border-light); }
-  `],
+  imports: [FormsModule, TranslatePipe, PageComponent, IconComponent],
   template: `
-    <div class="space-y-6 max-w-3xl">
-      <section class="tk-card rounded-2xl p-6 space-y-4">
-        <div>
-          <h2 class="text-base font-bold">{{ 'tokens.title' | translate }}</h2>
-          <p class="text-sm tk-muted mt-1">{{ 'tokens.subtitle' | translate }}</p>
-        </div>
+    <app-page [label]="'tokens.title' | translate" [figure]="'' + tokens().length" [trailing]="heroTrailing()"
+      [action]="!creating() && !created() ? ('tokens.new' | translate) : ''" (act)="startCreate()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'tokens.subtitle' | translate }}</p>
 
-        @if (created(); as c) {
-          <div class="tk-secret rounded-xl p-4 space-y-3" role="alert">
-            <p class="text-sm font-semibold">{{ 'tokens.copyNow' | translate }}</p>
-            <div class="flex gap-2 items-center">
-              <code class="tk-code flex-1 rounded-lg px-3 py-2 text-xs break-all" dir="ltr">{{ c.token }}</code>
-              <button type="button" class="tk-btn text-xs font-semibold px-3 py-2 rounded-lg inline-flex items-center gap-1" (click)="copy(c.token, 'token')">
-                <mat-icon class="!text-[14px] !w-3.5 !h-3.5">content_copy</mat-icon>{{ (copied() === 'token' ? 'tokens.copied' : 'tokens.copy') | translate }}
-              </button>
-            </div>
-            <div>
-              <p class="text-xs font-semibold mb-1">{{ 'tokens.claudeCode' | translate }}</p>
-              <div class="flex gap-2 items-start">
-                <code class="tk-code flex-1 rounded-lg px-3 py-2 text-xs break-all" dir="ltr">{{ claudeCommand(c.token) }}</code>
-                <button type="button" class="tk-btn text-xs px-2 py-2 rounded-lg" (click)="copy(claudeCommand(c.token), 'claude')" [attr.aria-label]="'tokens.copy' | translate">
-                  <mat-icon class="!text-[14px] !w-3.5 !h-3.5">{{ copied() === 'claude' ? 'check' : 'content_copy' }}</mat-icon>
-                </button>
-              </div>
-            </div>
-            <div>
-              <p class="text-xs font-semibold mb-1">{{ 'tokens.claudeDesktop' | translate }}</p>
-              <div class="flex gap-2 items-start">
-                <code class="tk-code flex-1 rounded-lg px-3 py-2 text-xs break-all" dir="ltr">{{ desktopCommand() }}</code>
-                <button type="button" class="tk-btn text-xs px-2 py-2 rounded-lg" (click)="copy(desktopCommand(), 'desktop')" [attr.aria-label]="'tokens.copy' | translate">
-                  <mat-icon class="!text-[14px] !w-3.5 !h-3.5">{{ copied() === 'desktop' ? 'check' : 'content_copy' }}</mat-icon>
-                </button>
-              </div>
-              <p class="text-xs tk-muted mt-1">{{ 'tokens.desktopHint' | translate }}</p>
-            </div>
-            <button type="button" class="tk-btn text-xs px-3 py-1.5 rounded-lg" (click)="created.set(null)">{{ 'tokens.done' | translate }}</button>
-          </div>
-        }
+      <div class="grid max-w-[860px] gap-2">
+        @if (created() || creating()) {
+          <section class="card grid gap-4 px-5 py-4">
 
-        @if (creating()) {
-          <div class="space-y-4 pt-2">
-            <label class="block max-w-sm">
-              <span class="text-xs font-semibold tk-muted">{{ 'tokens.name' | translate }}</span>
-              <input class="tk-input w-full rounded-lg px-3 py-2 mt-1 text-sm" [placeholder]="'tokens.namePlaceholder' | translate"
-                     [ngModel]="name()" (ngModelChange)="name.set($event)" maxlength="100" />
-            </label>
-            <fieldset class="space-y-2">
-              <legend class="text-xs font-semibold tk-muted mb-1">{{ 'tokens.scopes' | translate }}</legend>
-              @for (opt of grantable(); track opt.scope) {
-                <label class="tk-option flex items-start gap-3 rounded-xl px-3 py-2 cursor-pointer">
-                  <input type="checkbox" class="mt-1" [checked]="scopes().has(opt.scope)" (change)="toggleScope(opt.scope)" />
-                  <span>
-                    <span class="text-sm font-semibold block"><code dir="ltr">{{ opt.scope }}</code></span>
-                    <span class="text-xs tk-muted">{{ ('tokens.scope.' + opt.scope) | translate }}</span>
-                  </span>
+            @if (created(); as c) {
+              <div class="tile-white grid gap-3 px-4 py-4" role="alert">
+                <p class="flex items-center gap-2 text-[13px] font-semibold"><app-icon name="check_circle" [size]="18" class="text-conf-high" />{{ 'tokens.copyNow' | translate }}</p>
+                <div class="flex items-center gap-1">
+                  <code class="tile min-w-0 flex-1 break-all px-3 py-2 font-mono text-[12px]" dir="ltr">{{ c.token }}</code>
+                  <button type="button" class="btn btn-surface btn-sm shrink-0" (click)="copy(c.token, 'token')">
+                    <app-icon name="content_copy" [size]="14" />{{ (copied() === 'token' ? 'tokens.copied' : 'tokens.copy') | translate }}
+                  </button>
+                </div>
+                <div>
+                  <p class="mb-1 text-[12px] font-semibold">{{ 'tokens.claudeCode' | translate }}</p>
+                  <div class="flex items-start gap-1">
+                    <code class="tile min-w-0 flex-1 break-all px-3 py-2 font-mono text-[12px]" dir="ltr">{{ claudeCommand(c.token) }}</code>
+                    <button type="button" class="btn btn-surface btn-icon btn-sm w-8 shrink-0" (click)="copy(claudeCommand(c.token), 'claude')" [attr.aria-label]="'tokens.copy' | translate">
+                      <app-icon [name]="copied() === 'claude' ? 'check' : 'content_copy'" [size]="16" />
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <p class="mb-1 text-[12px] font-semibold">{{ 'tokens.claudeDesktop' | translate }}</p>
+                  <div class="flex items-start gap-1">
+                    <code class="tile min-w-0 flex-1 break-all px-3 py-2 font-mono text-[12px]" dir="ltr">{{ desktopCommand() }}</code>
+                    <button type="button" class="btn btn-surface btn-icon btn-sm w-8 shrink-0" (click)="copy(desktopCommand(), 'desktop')" [attr.aria-label]="'tokens.copy' | translate">
+                      <app-icon [name]="copied() === 'desktop' ? 'check' : 'content_copy'" [size]="16" />
+                    </button>
+                  </div>
+                  <p class="mt-1 text-[12px] text-secondary">{{ 'tokens.desktopHint' | translate }}</p>
+                </div>
+                <div><button type="button" class="btn btn-black btn-sm" (click)="created.set(null)">{{ 'tokens.done' | translate }}</button></div>
+              </div>
+            }
+
+            @if (creating()) {
+              <div class="grid gap-4">
+                <h2 class="card-title">{{ 'tokens.new' | translate }}</h2>
+                <label class="block max-w-[380px]">
+                  <span class="field-label">{{ 'tokens.name' | translate }}</span>
+                  <input class="field" [placeholder]="'tokens.namePlaceholder' | translate"
+                    [ngModel]="name()" (ngModelChange)="name.set($event)" maxlength="100" />
                 </label>
-              }
-            </fieldset>
-            @if (scopes().has('whatsapp:send')) {
-              <p class="text-xs rounded-lg px-3 py-2" style="background: var(--color-warning-light)">{{ 'tokens.sendWarning' | translate }}</p>
-            }
-            <div class="grid gap-3 sm:grid-cols-2 max-w-lg">
-              <label>
-                <span class="text-xs font-semibold tk-muted">{{ 'tokens.expiry' | translate }}</span>
-                <select class="tk-input w-full rounded-lg px-3 py-2 mt-1 text-sm" [ngModel]="expiry()" (ngModelChange)="expiry.set(+$event)">
-                  @for (d of [30, 90, 365]; track d) {
-                    <option [value]="d">{{ 'tokens.days' | translate: { n: d } }}</option>
+                <fieldset class="m-0 grid gap-1 border-0 p-0">
+                  <legend class="field-label p-0">{{ 'tokens.scopes' | translate }}</legend>
+                  @for (opt of grantable(); track opt.scope) {
+                    <label class="tile-white flex cursor-pointer items-start gap-3 px-4 py-3">
+                      <input type="checkbox" class="mt-1 accent-black" [checked]="scopes().has(opt.scope)" (change)="toggleScope(opt.scope)" />
+                      <span>
+                        <span class="block text-[13px] font-semibold"><code class="font-mono" dir="ltr">{{ opt.scope }}</code></span>
+                        <span class="text-[12px] text-secondary">{{ ('tokens.scope.' + opt.scope) | translate }}</span>
+                      </span>
+                    </label>
                   }
-                </select>
-              </label>
-              <label>
-                <span class="text-xs font-semibold tk-muted">{{ 'tokens.cap' | translate }}</span>
-                <input type="number" min="1" max="200" class="tk-input w-full rounded-lg px-3 py-2 mt-1 text-sm"
-                       [ngModel]="cap()" (ngModelChange)="cap.set(+$event)" />
-              </label>
-            </div>
-            <div class="flex gap-2">
-              <button type="button" class="tk-btn-primary text-sm font-semibold px-4 py-2 rounded-lg"
-                      [disabled]="busy() || !name().trim() || scopes().size === 0" (click)="create()">
-                {{ 'tokens.create' | translate }}
-              </button>
-              <button type="button" class="tk-btn text-sm px-4 py-2 rounded-lg" (click)="creating.set(false)">{{ 'inbox.cancel' | translate }}</button>
-            </div>
-          </div>
-        } @else if (!created()) {
-          <button type="button" class="tk-btn-primary text-sm font-semibold px-4 py-2 rounded-lg" (click)="startCreate()">
-            {{ 'tokens.new' | translate }}
-          </button>
-        }
-      </section>
-
-      <section class="tk-card rounded-2xl p-6">
-        <h3 class="text-sm font-bold mb-2">{{ 'tokens.yours' | translate }}</h3>
-        @for (t of tokens(); track t.id) {
-          <div class="tk-row flex flex-wrap items-center justify-between gap-2 py-3">
-            <div class="min-w-0">
-              <p class="text-sm font-semibold">{{ t.name }} <code class="text-xs tk-faint" dir="ltr">{{ t.tokenPrefix }}…</code></p>
-              <p class="text-xs tk-muted">{{ t.scopes.join(', ') }} · {{ 'tokens.capShort' | translate: { n: t.maxSendsPerHour ?? 20 } }}</p>
-              <p class="text-xs tk-faint">
-                @if (t.revokedAt) {
-                  <span class="tk-danger">{{ 'tokens.revoked' | translate }}</span>
-                } @else if (expired(t)) {
-                  <span class="tk-danger">{{ 'tokens.expired' | translate }}</span>
-                } @else {
-                  {{ 'tokens.expires' | translate: { date: date(t.expiresAt) } }}
+                </fieldset>
+                @if (scopes().has('whatsapp:send')) {
+                  <p class="tile-white flex items-start gap-2 px-4 py-3 text-[13px] text-conf-mid">
+                    <app-icon name="warning" [size]="18" class="shrink-0" />{{ 'tokens.sendWarning' | translate }}
+                  </p>
                 }
-                · {{ t.lastUsedAt ? ('tokens.lastUsed' | translate: { date: date(t.lastUsedAt) }) : ('tokens.neverUsed' | translate) }}
-              </p>
-            </div>
-            @if (!t.revokedAt) {
-              <button type="button" class="tk-btn tk-danger text-xs font-semibold px-3 py-1.5 rounded-lg" (click)="revoke(t)">{{ 'tokens.revoke' | translate }}</button>
+                <div class="grid max-w-[520px] gap-3 min-[640px]:grid-cols-2">
+                  <label>
+                    <span class="field-label">{{ 'tokens.expiry' | translate }}</span>
+                    <select class="field" [ngModel]="expiry()" (ngModelChange)="expiry.set(+$event)">
+                      @for (d of expiryChoices; track d) {
+                        <option [value]="d">{{ 'tokens.days' | translate: { n: d } }}</option>
+                      }
+                    </select>
+                  </label>
+                  <label>
+                    <span class="field-label">{{ 'tokens.cap' | translate }}</span>
+                    <input type="number" min="1" max="200" class="field num"
+                      [ngModel]="cap()" (ngModelChange)="cap.set(+$event)" />
+                  </label>
+                </div>
+                <div class="flex gap-1">
+                  <button type="button" class="btn btn-black"
+                    [disabled]="busy() || !name().trim() || scopes().size === 0" (click)="create()">
+                    {{ 'tokens.create' | translate }}
+                  </button>
+                  <button type="button" class="btn btn-white" (click)="creating.set(false)">{{ 'inbox.cancel' | translate }}</button>
+                </div>
+              </div>
+            }
+          </section>
+        }
+
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'tokens.yours' | translate }}</h2>
+          <div class="mt-2 divide-y divide-line">
+            @for (t of tokens(); track t.id) {
+              <div class="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div class="min-w-0">
+                  <p class="text-[14px] font-medium">{{ t.name }} <code class="font-mono text-[12px] text-faint" dir="ltr">{{ t.tokenPrefix }}…</code></p>
+                  <p class="text-[12px] text-secondary"><span dir="ltr">{{ t.scopes.join(', ') }}</span> · {{ 'tokens.capShort' | translate: { n: t.maxSendsPerHour ?? 20 } }}</p>
+                  <p class="text-[12px] text-secondary">
+                    @if (t.revokedAt) {
+                      <span class="text-danger">{{ 'tokens.revoked' | translate }}</span>
+                    } @else if (expired(t)) {
+                      <span class="text-danger">{{ 'tokens.expired' | translate }}</span>
+                    } @else {
+                      {{ 'tokens.expires' | translate: { date: date(t.expiresAt) } }}
+                    }
+                    · {{ t.lastUsedAt ? ('tokens.lastUsed' | translate: { date: date(t.lastUsedAt) }) : ('tokens.neverUsed' | translate) }}
+                  </p>
+                </div>
+                @if (!t.revokedAt) {
+                  <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="revoke(t)">{{ 'tokens.revoke' | translate }}</button>
+                }
+              </div>
+            } @empty {
+              <p class="py-1 text-[12px] text-secondary">{{ 'tokens.none' | translate }}</p>
             }
           </div>
-        } @empty {
-          <p class="text-xs tk-faint">{{ 'tokens.none' | translate }}</p>
-        }
-      </section>
-    </div>
+        </section>
+      </div>
+    </app-page>
   `
 })
 export class SettingsApiTokensComponent implements OnInit {
+  private confirmDialog = inject(ConfirmService);
   private api = inject(ApiTokensApi);
   private state = inject(CrmStateService);
   private i18n = inject(TranslationService);
@@ -188,7 +184,7 @@ export class SettingsApiTokensComponent implements OnInit {
   }
 
   private reload(): void {
-    this.api.list().subscribe({ next: list => this.tokens.set(list), error: () => undefined });
+    this.api.list().subscribe({ next: list => { this.tokens.set(list); this.listed.set(true); }, error: () => { this.listed.set(true); } });
   }
 
   startCreate(): void {
@@ -212,19 +208,19 @@ export class SettingsApiTokensComponent implements OnInit {
       this.creating.set(false);
       this.reload();
     } catch (e) {
-      this.toast.show((e as { detail?: string })?.detail || this.i18n.t('waSettings.error'), { type: 'error' });
+      this.toast.show(((e as { error?: { detail?: string } })?.error?.detail ?? (e as { detail?: string })?.detail) || this.i18n.t('waSettings.error'), { type: 'error' });
     } finally {
       this.busy.set(false);
     }
   }
 
   async revoke(t: ApiTokenView): Promise<void> {
-    if (!confirm(this.i18n.t('tokens.revokeConfirm', { name: t.name }))) return;
+    if (!(await this.confirmDialog.ask({ title: this.i18n.t('tokens.revoke'), message: this.i18n.t('tokens.revokeConfirm', { name: t.name }), danger: true, confirmLabel: this.i18n.t('tokens.revoke') }))) return;
     try {
       await firstValueFrom(this.api.revoke(t.id));
       this.reload();
     } catch (e) {
-      this.toast.show((e as { detail?: string })?.detail || this.i18n.t('waSettings.error'), { type: 'error' });
+      this.toast.show(((e as { error?: { detail?: string } })?.error?.detail ?? (e as { detail?: string })?.detail) || this.i18n.t('waSettings.error'), { type: 'error' });
     }
   }
 
@@ -250,4 +246,68 @@ export class SettingsApiTokensComponent implements OnInit {
   date(iso?: string): string {
     return iso ? new Date(iso).toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly expiryChoices = [30, 90, 365];
+  /** The token list has arrived (or failed to): a voice command that names a token waits for it. */
+  private listed = signal(false);
+
+  /** Grey part of the hero figure: how many of the tokens still work. */
+  protected heroTrailing(): string {
+    const all = this.tokens();
+    return all.length ? ' ' + this.i18n.t('nx.stb.activeN', { n: all.filter(t => !t.revokedAt && !this.expired(t)).length }) : '';
+  }
+
+  // Voice commands of this page (voice/commands/settings.commands.ts) act through these.
+  // A token's value is never spoken or heard: commands name a token by the name it was given.
+  private async tokenNamed(spoken: unknown): Promise<ApiTokenView> {
+    for (let waited = 0; !this.listed() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+    const wanted = normalize(String(spoken));
+    const list = this.tokens().filter(t => !t.revokedAt);
+    const hit = list.find(t => normalize(t.name) === wanted) ?? list.find(t => normalize(t.name).includes(wanted));
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
+  }
+  /** The creation form, opened if it was not. */
+  private formOpen(): void {
+    if (!this.creating()) { this.created.set(null); this.startCreate(); }
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'settings.tokens.form': name => { this.created.set(null); this.startCreate(); if (name !== undefined) this.name.set(String(name)); },
+    'settings.tokens.create': async name => {
+      this.created.set(null);
+      this.startCreate();
+      this.name.set(String(name));
+      if (this.scopes().size === 0) throw new VoiceError('nx.stb.voice.tokNoScope');
+      await this.create();
+    },
+    'settings.tokens.scope': (scope, on) => {
+      this.formOpen();
+      if (!this.grantable().some(g => g.scope === scope)) throw new VoiceError('nx.stb.voice.tokScopeDenied', { scope: String(scope) });
+      if (this.scopes().has(scope as ApiScope) !== (on === true)) this.toggleScope(scope as ApiScope);
+    },
+    'settings.tokens.expiry': days => {
+      if (!this.expiryChoices.includes(Number(days))) throw new VoiceError('nx.stb.voice.tokExpiry');
+      this.formOpen();
+      this.expiry.set(Number(days));
+    },
+    'settings.tokens.cap': n => {
+      const cap = Number(n);
+      if (!Number.isInteger(cap) || cap < 1 || cap > 200) throw new VoiceError('nx.stb.voice.tokCap');
+      this.formOpen();
+      this.cap.set(cap);
+    },
+    'settings.tokens.submit': async () => {
+      if (!this.creating() || !this.name().trim() || this.scopes().size === 0) throw new VoiceError('nx.stb.voice.tokIncomplete');
+      await this.create();
+    },
+    'settings.tokens.cancel': () => this.creating.set(false),
+    'settings.tokens.copy': () => {
+      const c = this.created();
+      if (!c) throw new VoiceError('nx.stb.voice.tokNothingToCopy');
+      this.copy(c.token, 'token');
+    },
+    'settings.tokens.done': () => this.created.set(null),
+    'settings.tokens.revoke': async name => this.revoke(await this.tokenNamed(name)),
+  }));
 }

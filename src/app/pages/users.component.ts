@@ -1,522 +1,262 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { CrmStateService, CrmUser, RoleId } from '../services/crm-state.service';
 import { ToastService } from '../services/toast.service';
 import { InvitationDto, InvitationRole, InvitationStatus } from '../core/services/invitation-api.service';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
 import { RoleBadgeComponent } from '../shared/role-badge.component';
 import { errorMessage } from '../shared/error-message.util';
-import { MatIconModule } from '@angular/material/icon';
-import { PaginatorComponent } from '../shared/paginator.component';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { TranslationService } from '../services/translation.service';
+import { PageComponent } from '../kit/page.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
+import { PaginatorComponent } from '../kit/paginator.component';
+import { ToggleComponent } from '../kit/toggle.component';
+import { EmptyStateComponent } from '../kit/empty-state.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+const ROLE_IDS: RoleId[] = ['admin', 'manager', 'salesperson', 'support', 'viewer'];
+
+/**
+ * Settings → Users: invitations (send, edit, resend, revoke, copy link), the user list with its
+ * filters, editing a user, changing a role and deactivating an account. Logic carried over from bento-crm.
+ */
 @Component({
   selector: 'app-users',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, UserAvatarComponent, RoleBadgeComponent, MatIconModule, PaginatorComponent],
-  styles: [`
-    .panel {
-      max-height: 0;
-      overflow: hidden;
-      opacity: 0;
-      transition: max-height 0.25s ease, opacity 0.25s ease;
-    }
-    .panel.open {
-      max-height: 800px;
-      opacity: 1;
-    }
-  `],
+  imports: [FormsModule, RouterLink, TranslatePipe, RoleBadgeComponent, PageComponent, AvatarComponent, IconComponent, PaginatorComponent, ToggleComponent, EmptyStateComponent],
   template: `
-    <div class="space-y-6 font-sans">
-      <!-- Header -->
-      @if (canWrite()) {
-      <div class="flex justify-end">
-        <button
-          (click)="openAddPanel()"
-          class="bg-zinc-900 hover:bg-zinc-950 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
-        >
-          <mat-icon class="text-base w-4 h-4 flex items-center justify-center">mail</mat-icon>
-          Invite User
-        </button>
-      </div>
-      }
+    <app-page [label]="'nx.set.users' | translate" [figure]="'' + state.users().length" [trailing]="heroTrailing()"
+      [action]="canWrite() ? ('nx.sta.users.invite' | translate) : ''" (act)="openAddPanel()">
+      <p class="mb-2 text-[13px] text-secondary">{{ 'nx.sta.users.subtitle' | translate }}</p>
 
-      <!-- Add/Edit User Panel (Inline) -->
-      <div [class.open]="showAddPanel()" class="panel bg-zinc-50 border border-zinc-200/80 rounded-2xl p-0 shadow-xs">
-        <div class="p-6 space-y-4">
-          <h3 class="font-bold text-zinc-800 text-sm">
-            {{ panelTitle() }}
-          </h3>
-          @if (!editingUser() && !editingInvitation()) {
-            <p class="text-meta text-zinc-500 -mt-2 leading-relaxed">
-              We'll email an invitation link. The role and team you pick here are applied the
-              moment they accept — they set their own password and never receive one from us.
-            </p>
-          }
-          
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- Display Name -->
-            <div>
-              <label for="display_name" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">
-                Display Name{{ isInviteMode() ? '' : ' *' }}
-              </label>
-              <input id="display_name"
-                [(ngModel)]="formDisplayName"
-                type="text"
-                placeholder="e.g. Amina Alaoui"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-800"
-              />
+      <div class="grid gap-2">
+        <!-- Invite / edit user / edit invitation: one form, three modes. -->
+        @if (showAddPanel()) {
+          <section class="card px-5 py-4">
+            <h2 class="card-title">{{ panelTitle() }}</h2>
+            @if (!editingUser() && !editingInvitation()) {
+              <p class="mt-1 text-[12px] text-secondary">{{ 'nx.sta.users.inviteHint' | translate }}</p>
+            }
+            <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2">
+              <label><span class="field-label">{{ 'nx.sta.users.displayName' | translate }}{{ isInviteMode() ? '' : ' *' }}</span>
+                <input class="field" type="text" [(ngModel)]="formDisplayName" [placeholder]="'nx.sta.users.displayNamePlaceholder' | translate" /></label>
+              <label><span class="field-label">{{ 'nx.sta.users.email' | translate }} *</span>
+                <input class="field" type="email" dir="ltr" [(ngModel)]="formEmail" [disabled]="!!editingUser() || !!editingInvitation()"
+                  [placeholder]="'nx.sta.users.emailPlaceholder' | translate" /></label>
+              <label><span class="field-label">{{ 'nx.sta.users.jobTitle' | translate }}</span>
+                <input class="field" type="text" [(ngModel)]="formJobTitle" [placeholder]="'nx.sta.users.jobTitlePlaceholder' | translate" /></label>
+              <!-- Hidden when inviting: an invitation carries no phone number (the invitee supplies
+                   their own on the acceptance form), so a value typed here would be discarded. -->
+              <label [hidden]="isInviteMode()"><span class="field-label">{{ 'nx.sta.users.phone' | translate }}</span>
+                <input class="field" type="text" dir="ltr" [(ngModel)]="formPhone" [placeholder]="'nx.sta.users.phonePlaceholder' | translate" /></label>
+              <label><span class="field-label">{{ 'profile.systemRole' | translate }}</span>
+                <select class="field" [(ngModel)]="formRoleId">
+                  @for (r of roleIds; track r) { <option [value]="r">{{ 'roles.' + r | translate }}</option> }
+                </select></label>
+              <label><span class="field-label">{{ 'nx.sta.users.teamAssignment' | translate }}</span>
+                <select class="field" [(ngModel)]="formTeamId">
+                  <option value="">{{ 'nx.sta.unassigned' | translate }}</option>
+                  @for (team of state.teams(); track team.id) {
+                    <option [value]="team.id">{{ team.name }} ({{ 'nx.e.department.' + team.department | translate }})</option>
+                  }
+                </select></label>
             </div>
-
-            <!-- Email -->
-            <div>
-              <label for="email_address" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Email address *</label>
-              <input id="email_address"
-                [(ngModel)]="formEmail"
-                [disabled]="!!editingUser() || !!editingInvitation()"
-                type="email"
-                placeholder="e.g. a.alaoui@acg.ma"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-800 disabled:bg-zinc-100 disabled:text-zinc-400 disabled:cursor-not-allowed"
-              />
+            <div class="mt-4 flex justify-end gap-1">
+              <button type="button" class="btn btn-white" (click)="closeAddPanel()">{{ 'nx.common.cancel' | translate }}</button>
+              <button type="button" class="btn btn-black" (click)="saveUser()" [disabled]="!canSubmit()">{{ submitLabel() }}</button>
             </div>
+          </section>
+        }
 
-            <!-- Job Title -->
-            <div>
-              <label for="job_title" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Job Title</label>
-              <input id="job_title"
-                [(ngModel)]="formJobTitle"
-                type="text"
-                placeholder="e.g. Accountant Specialist"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-800"
-              />
+        <!-- Invitations. Only rendered when there are any, so an organization that never
+             invites anyone doesn't carry a permanently empty table. -->
+        @if (canRead() && visibleInvitations().length > 0) {
+          <section class="card px-3 py-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-2 pb-3">
+              <div class="flex items-center gap-2">
+                <app-icon name="mail" [size]="18" class="text-secondary" />
+                <h2 class="card-title">{{ 'nx.sta.users.invitations' | translate }}</h2>
+                <span class="chip chip-neutral num">{{ 'nx.sta.users.pendingN' | translate: { n: pendingCount() } }}</span>
+              </div>
+              <div class="flex items-center gap-2 text-[13px] text-secondary">
+                <app-toggle [checked]="showResolvedInvitations()" (checkedChange)="showResolvedInvitations.set($event)" [label]="'nx.sta.users.showResolved' | translate" />
+                <span aria-hidden="true">{{ 'nx.sta.users.showResolved' | translate }}</span>
+              </div>
             </div>
-
-            <!-- Phone. Hidden when inviting: an invitation carries no phone number -- the
-                 invitee supplies their own on the acceptance form -- so a value typed here
-                 would be silently discarded. -->
-            <div [hidden]="isInviteMode()">
-              <label for="phone_number" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Phone number</label>
-              <input id="phone_number"
-                [(ngModel)]="formPhone"
-                type="text"
-                placeholder="e.g. +212-661-234567"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-800"
-              />
+            <div class="hscroll">
+              <table class="ptable min-w-[900px]">
+                <thead><tr>
+                  <th>{{ 'nx.col.email' | translate }}</th>
+                  <th>{{ 'nx.sta.users.preRole' | translate }}</th>
+                  <th>{{ 'nx.sta.team' | translate }}</th>
+                  <th>{{ 'nx.col.status' | translate }}</th>
+                  <th>{{ 'nx.sta.users.invitedBy' | translate }}</th>
+                  <th class="text-end">{{ 'nx.p.col.actions' | translate }}</th>
+                </tr></thead>
+                <tbody>
+                  @for (invite of visibleInvitations(); track invite.id) {
+                    <tr>
+                      <td class="whitespace-nowrap">
+                        <span class="block font-medium" dir="ltr">{{ invite.email }}</span>
+                        @if (invite.display_name) { <span class="block text-[12px] text-secondary">{{ invite.display_name }}</span> }
+                      </td>
+                      <td class="whitespace-nowrap"><app-role-badge [roleId]="roleIdOf(invite)" /></td>
+                      <td class="t-muted whitespace-nowrap">{{ getTeamName(invite.team_id) }}</td>
+                      <td class="whitespace-nowrap">
+                        <span class="chip" [class]="invitationStatusClass(invite.status)">{{ invitationStatusLabel(invite.status) }}</span>
+                        <span class="mt-1 block text-[12px] text-secondary">{{ invitationSubtext(invite) }}</span>
+                      </td>
+                      <td class="t-muted whitespace-nowrap">{{ invite.invited_by_name || '—' }}</td>
+                      <td class="whitespace-nowrap text-end">
+                        @if (canWrite() && isOutstanding(invite)) {
+                          <div class="flex items-center justify-end gap-1">
+                            <button type="button" class="btn btn-white btn-sm" (click)="copyInvitationLink(invite)" [attr.title]="'nx.sta.users.copyLinkTitle' | translate">
+                              <app-icon name="content_copy" [size]="14" />{{ (copiedInviteId() === invite.id ? 'nx.sta.users.copied' : 'nx.sta.users.copyLink') | translate }}
+                            </button>
+                            <button type="button" class="btn btn-white btn-sm" (click)="editInvitation(invite)">{{ 'nx.sta.edit' | translate }}</button>
+                            <button type="button" class="btn btn-white btn-sm" (click)="resendInvitation(invite.id)">{{ 'nx.sta.users.resend' | translate }}</button>
+                            @if (revokeConfirmId() === invite.id) {
+                              <button type="button" class="btn btn-black btn-sm" (click)="executeRevoke(invite.id)">{{ 'nx.sta.users.confirmRevoke' | translate }}</button>
+                              <button type="button" class="btn btn-ghost btn-sm" (click)="revokeConfirmId.set(null)">{{ 'nx.common.cancel' | translate }}</button>
+                            } @else {
+                              <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="revokeConfirmId.set(invite.id)">{{ 'nx.sta.users.revoke' | translate }}</button>
+                            }
+                          </div>
+                        } @else {
+                          <span class="text-faint">—</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
             </div>
+          </section>
+        }
 
-            <!-- Role Dropdown -->
-            <div>
-              <label for="system_role" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">System Role</label>
-              <select id="system_role"
-                [(ngModel)]="formRoleId"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-700 cursor-pointer font-semibold"
-              >
-                <option value="admin">Admin</option>
-                <option value="manager">Manager</option>
-                <option value="salesperson">Sales (Salesperson)</option>
-                <option value="support">Support</option>
-                <option value="viewer">Viewer</option>
-              </select>
-            </div>
-
-            <!-- Team Dropdown -->
-            <div>
-              <label for="team_assignment" class="block text-xs font-semibold text-zinc-500 uppercase mb-1">Team Assignment</label>
-              <select id="team_assignment"
-                [(ngModel)]="formTeamId"
-                class="w-full border border-zinc-200 rounded-xl px-3 py-2 text-sm bg-white focus:outline-blue-600 text-zinc-700 cursor-pointer font-semibold"
-              >
-                <option value="">Unassigned</option>
-                @for (team of state.teams(); track team.id) {
-                  <option [value]="team.id">{{ team.name }} ({{ team.department }})</option>
-                }
-              </select>
+        <!-- Users: filters and list -->
+        <section class="card px-3 py-4">
+          <div class="flex flex-wrap items-center gap-2 px-2 pb-3">
+            <input class="field w-64 max-w-full" type="search" [ngModel]="searchTerm()" (ngModelChange)="searchTerm.set($event)"
+              [placeholder]="'nx.sta.users.searchPlaceholder' | translate" [attr.aria-label]="'nx.sta.users.searchLabel' | translate" />
+            <select class="field w-auto min-w-[150px]" [ngModel]="selectedRole()" (ngModelChange)="selectedRole.set($event)" [attr.aria-label]="'nx.sta.users.filterRole' | translate">
+              <option value="all">{{ 'nx.sta.users.allRoles' | translate }}</option>
+              @for (r of roleIds; track r) { <option [value]="r">{{ 'roles.' + r | translate }}</option> }
+            </select>
+            <select class="field w-auto min-w-[150px]" [ngModel]="selectedTeam()" (ngModelChange)="selectedTeam.set($event)" [attr.aria-label]="'nx.sta.users.filterTeam' | translate">
+              <option value="all">{{ 'nx.sta.users.allTeams' | translate }}</option>
+              <option value="unassigned">{{ 'nx.sta.unassigned' | translate }}</option>
+              @for (t of state.teams(); track t.id) { <option [value]="t.id">{{ t.name }}</option> }
+            </select>
+            <div class="ms-auto flex items-center gap-2 text-[13px] text-secondary">
+              <app-toggle [checked]="showInactive()" (checkedChange)="showInactive.set($event)" [label]="'nx.sta.users.showInactive' | translate" />
+              <span aria-hidden="true">{{ 'nx.sta.users.showInactive' | translate }}</span>
             </div>
           </div>
 
-          <div class="flex justify-end gap-2 pt-2 border-t border-zinc-100">
-            <button
-              (click)="closeAddPanel()"
-              class="px-4 py-2 border border-zinc-200 text-zinc-600 text-xs font-semibold rounded-xl hover:bg-zinc-100 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              (click)="saveUser()"
-              [disabled]="!canSubmit()"
-              class="px-4 py-2 bg-zinc-900 hover:bg-zinc-950 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
-            >
-              {{ submitLabel() }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Pending invitations. Only rendered when there are any, so an organization that
-           never invites anyone doesn't carry a permanently empty table. -->
-      @if (canRead() && visibleInvitations().length > 0) {
-        <div class="bg-white border border-zinc-200/80 rounded-2xl overflow-hidden shadow-xs">
-          <div class="px-6 py-4 border-b border-zinc-100 flex items-center justify-between gap-3">
-            <div class="flex items-center gap-2">
-              <mat-icon class="text-zinc-400 text-base w-4 h-4 flex items-center justify-center">mail</mat-icon>
-              <h3 class="font-bold text-zinc-800 text-sm">Invitations</h3>
-              <span class="bg-zinc-100 text-zinc-600 px-2 py-0.5 rounded-full text-meta font-bold">
-                {{ pendingCount() }} pending
-              </span>
-            </div>
-            <label for="show_resolved_invites" class="inline-flex items-center gap-2 cursor-pointer select-none">
-              <input id="show_resolved_invites"
-                type="checkbox"
-                [(ngModel)]="showResolvedInvitations"
-                class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700 h-4 w-4"
-              />
-              <span class="text-xs font-semibold text-zinc-600">Show accepted &amp; revoked</span>
-            </label>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-slate-200">
-              <thead class="bg-zinc-50">
-                <tr>
-                  <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Email</th>
-                  <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Pre-assigned role</th>
-                  <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Team</th>
-                  <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Status</th>
-                  <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Invited by</th>
-                  <th class="px-6 py-3.5 text-right text-xs font-bold text-zinc-500 uppercase tracking-wider">Actions</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100 bg-white">
-                @for (invite of visibleInvitations(); track invite.id) {
-                  <tr class="hover:bg-zinc-50/40 transition-colors">
-                    <td class="px-6 py-4 whitespace-nowrap">
-                      <span class="text-xs text-zinc-800 font-medium font-mono block">{{ invite.email }}</span>
-                      @if (invite.display_name) {
-                        <span class="text-meta text-zinc-400 block font-medium mt-0.5">{{ invite.display_name }}</span>
-                      }
-                    </td>
-
-                    <td class="px-6 py-4 whitespace-nowrap text-xs">
-                      <app-role-badge [roleId]="roleIdOf(invite)"></app-role-badge>
-                    </td>
-
-                    <td class="px-6 py-4 whitespace-nowrap text-xs font-semibold text-zinc-700">
-                      {{ getTeamName(invite.team_id) }}
-                    </td>
-
-                    <td class="px-6 py-4 whitespace-nowrap text-xs">
-                      <div class="flex flex-col gap-1">
-                        <span [class]="invitationStatusClass(invite.status)"
-                          class="inline-flex w-fit px-2 py-0.5 rounded-full text-meta font-bold border">
-                          {{ invitationStatusLabel(invite.status) }}
-                        </span>
-                        <span class="text-meta text-zinc-400 font-medium">{{ invitationSubtext(invite) }}</span>
+          <div class="hscroll">
+            <table class="ptable min-w-[860px]">
+              <thead><tr>
+                <th>{{ 'nx.sta.users.details' | translate }}</th>
+                <th>{{ 'nx.col.email' | translate }}</th>
+                <th>{{ 'profile.systemRole' | translate }}</th>
+                <th>{{ 'nx.sta.team' | translate }}</th>
+                <th>{{ 'nx.col.status' | translate }}</th>
+                <th class="text-end">{{ 'nx.p.col.actions' | translate }}</th>
+              </tr></thead>
+              <tbody>
+                @for (user of paginatedUsers(); track user.id) {
+                  <tr>
+                    <td class="whitespace-nowrap">
+                      <div class="flex items-center gap-3">
+                        <a [routerLink]="['/settings/users', user.id]" [attr.aria-label]="user.displayName"><app-avatar [name]="user.displayName" [size]="36" /></a>
+                        <div>
+                          <a [routerLink]="['/settings/users', user.id]" class="block font-semibold hover:underline">{{ user.displayName }}</a>
+                          <span class="block text-[12px] text-secondary">{{ user.jobTitle || ('users.noTitle' | translate) }}</span>
+                        </div>
                       </div>
                     </td>
-
-                    <td class="px-6 py-4 whitespace-nowrap text-xs font-medium text-zinc-600">
-                      {{ invite.invited_by_name || '—' }}
+                    <td class="t-muted whitespace-nowrap" dir="ltr">{{ user.email }}</td>
+                    <td class="whitespace-nowrap">
+                      @if (editingRoleIdUserId() === user.id) {
+                        <select class="field h-9 w-auto" [value]="user.roleId" (change)="changeUserRole(user.id, $event)" (blur)="cancelRoleEdit()" (keydown.esc)="cancelRoleEdit()"
+                          [attr.aria-label]="'nx.sta.users.changeRole' | translate">
+                          @for (r of roleIds; track r) { <option [value]="r" [selected]="r === user.roleId">{{ 'roles.' + r | translate }}</option> }
+                        </select>
+                        @if (roleErrorUserId() === user.id) { <p class="field-error mt-1">{{ roleErrorMessage() }}</p> }
+                      } @else {
+                        <app-role-badge [roleId]="user.roleId" />
+                      }
                     </td>
-
-                    <td class="px-6 py-4 whitespace-nowrap text-right text-xs">
-                      @if (canWrite() && isOutstanding(invite)) {
-                        <div class="flex items-center justify-end gap-2">
-                          <button
-                            (click)="copyInvitationLink(invite)"
-                            title="Copy invitation link"
-                            class="bg-white border border-zinc-200 text-zinc-600 px-2.5 py-1 rounded-lg text-meta font-bold hover:bg-zinc-50 cursor-pointer inline-flex items-center gap-1"
-                          >
-                            <mat-icon class="text-[14px] w-3.5 h-3.5">content_copy</mat-icon>
-                            {{ copiedInviteId() === invite.id ? 'Copied' : 'Copy link' }}
-                          </button>
-                          <button
-                            (click)="editInvitation(invite)"
-                            class="bg-white border border-zinc-200 text-zinc-600 px-3 py-1 rounded-lg text-meta font-bold hover:bg-zinc-50 cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            (click)="resendInvitation(invite.id)"
-                            class="bg-white border border-zinc-200 text-zinc-600 px-3 py-1 rounded-lg text-meta font-bold hover:bg-zinc-50 cursor-pointer"
-                          >
-                            Resend
-                          </button>
-                          @if (revokeConfirmId() === invite.id) {
-                            <button
-                              (click)="executeRevoke(invite.id)"
-                              class="bg-zinc-900 text-white px-3 py-1 rounded-lg text-meta font-bold cursor-pointer shadow-xs"
-                            >
-                              Confirm revoke
-                            </button>
-                            <button
-                              (click)="revokeConfirmId.set(null)"
-                              class="text-zinc-500 hover:text-zinc-700 px-1 text-meta font-bold cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          } @else {
-                            <button
-                              (click)="revokeConfirmId.set(invite.id)"
-                              class="bg-white border border-zinc-200 text-zinc-600 px-3 py-1 rounded-lg text-meta font-bold hover:bg-zinc-50 cursor-pointer"
-                            >
-                              Revoke
-                            </button>
+                    <td class="t-muted whitespace-nowrap">{{ getTeamName(user.teamId) }}</td>
+                    <td class="whitespace-nowrap">
+                      <span class="chip" [class]="user.isActive ? 'chip-pos' : 'chip-neutral'">{{ (user.isActive ? 'profile.active' : 'profile.inactive') | translate }}</span>
+                    </td>
+                    <td class="whitespace-nowrap text-end">
+                      @if (canWrite()) {
+                        <div class="flex items-center justify-end gap-1">
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="editUser(user)"
+                            [attr.title]="'nx.sta.users.editDetails' | translate" [attr.aria-label]="'nx.sta.users.editDetailsOf' | translate: { name: user.displayName }">
+                            <app-icon name="edit" [size]="16" /></button>
+                          <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="startRoleEdit(user.id)"
+                            [attr.title]="'nx.sta.users.changeRole' | translate" [attr.aria-label]="'nx.sta.users.changeRoleOf' | translate: { name: user.displayName }">
+                            <app-icon name="swap_horiz" [size]="16" /></button>
+                          @if (user.isActive && user.id !== state.currentUserId()) {
+                            <button type="button" class="btn btn-icon btn-sm w-8 bg-neg-bg text-neg" (click)="confirmDeactivate(user.id)"
+                              [attr.title]="'nx.sta.deactivate' | translate" [attr.aria-label]="'nx.sta.users.deactivateOf' | translate: { name: user.displayName }">
+                              <app-icon name="block" [size]="16" /></button>
                           }
                         </div>
-                      } @else {
-                        <span class="text-meta text-zinc-300 font-bold">—</span>
                       }
                     </td>
                   </tr>
+
+                  <!-- Inline deactivation confirmation -->
+                  @if (deactivateConfirmUserId() === user.id) {
+                    <tr>
+                      <td colspan="6">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                          <div class="flex items-center gap-2 text-[13px] font-semibold">
+                            <app-icon name="warning" [size]="18" class="text-danger" />
+                            <span>{{ 'nx.sta.users.deactivateConfirm' | translate: { name: user.displayName } }}</span>
+                          </div>
+                          <div class="flex items-center gap-1">
+                            @if (deactivateErrorMessage()) { <span class="field-error me-2">{{ deactivateErrorMessage() }}</span> }
+                            <button type="button" class="btn btn-white btn-sm" (click)="cancelDeactivate()">{{ 'nx.common.cancel' | translate }}</button>
+                            <button type="button" class="btn btn-sm bg-neg-bg text-neg" (click)="executeDeactivate(user.id)">{{ 'nx.sta.confirmDeactivation' | translate }}</button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                } @empty {
+                  <tr><td colspan="6">
+                    <app-empty-state icon="group_off" [title]="'nx.sta.users.emptyTitle' | translate" [text]="'nx.sta.users.emptyText' | translate">
+                      <button type="button" class="btn btn-white btn-sm" (click)="clearFilters()">{{ 'nx.sta.users.clearFilters' | translate }}</button>
+                    </app-empty-state>
+                  </td></tr>
                 }
               </tbody>
             </table>
           </div>
-        </div>
-      }
-
-      <!-- Filter Bar -->
-      <div class="bg-white border border-zinc-200/80 rounded-2xl p-4 shadow-xs flex flex-wrap gap-4 items-center justify-between">
-        <div class="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
-          <!-- Search input -->
-          <div class="relative flex-1 max-w-xs">
-            <input
-              [(ngModel)]="searchTerm"
-              type="text"
-              placeholder="Search by name or email..."
-              class="w-full border border-zinc-200 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-blue-600 text-zinc-800"
-            />
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
-              <mat-icon class="text-sm w-4 h-4 flex items-center justify-center">search</mat-icon>
-            </div>
-          </div>
-
-          <!-- Role Select -->
-          <select
-            [(ngModel)]="selectedRole"
-            class="border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white text-zinc-600 cursor-pointer font-semibold focus:outline-blue-600"
-          >
-            <option value="all">All Roles</option>
-            <option value="admin">Admin</option>
-            <option value="manager">Manager</option>
-            <option value="salesperson">Sales</option>
-            <option value="support">Support</option>
-            <option value="viewer">Viewer</option>
-          </select>
-
-          <!-- Team Select -->
-          <select
-            [(ngModel)]="selectedTeam"
-            class="border border-zinc-200 rounded-xl px-3 py-2 text-xs bg-white text-zinc-600 cursor-pointer font-semibold focus:outline-blue-600"
-          >
-            <option value="all">All Teams</option>
-            <option value="unassigned">Unassigned</option>
-            @for (t of state.teams(); track t.id) {
-              <option [value]="t.id">{{ t.name }}</option>
-            }
-          </select>
-        </div>
-
-        <!-- Status Toggle toggleInactive -->
-        <label for="label_6" class="inline-flex items-center gap-2 cursor-pointer select-none">
-          <input id="label_6"
-            type="checkbox"
-            [(ngModel)]="showInactive"
-            class="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700 h-4 w-4"
-          />
-          <span class="text-xs font-semibold text-zinc-600">Show Inactive accounts</span>
-        </label>
+          @if (filteredUsers().length > 0) {
+            <app-paginator [total]="filteredUsers().length" [sizes]="pageSizes"
+              [page]="usersPage() - 1" (pageChange)="usersPage.set($event + 1)"
+              [size]="usersPageSize()" (sizeChange)="usersPageSize.set($event)" />
+          }
+        </section>
       </div>
-
-      <!-- Table / User List -->
-      <div class="bg-white border border-zinc-200/80 rounded-2xl overflow-x-auto shadow-xs">
-        <table class="min-w-full divide-y divide-slate-200">
-          <thead class="bg-zinc-50">
-            <tr>
-              <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">User details</th>
-              <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Email</th>
-              <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">System Role</th>
-              <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Team</th>
-              <th class="px-6 py-3.5 text-left text-xs font-bold text-zinc-500 uppercase tracking-wider">Status</th>
-              <th class="px-6 py-3.5 text-right text-xs font-bold text-zinc-500 uppercase tracking-wider">Actions</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100 bg-white">
-            @for (user of paginatedUsers(); track user.id) {
-              <!-- Standard row -->
-              <tr class="hover:bg-zinc-50/40 transition-colors">
-                <!-- Avatar + Name -->
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <div class="flex items-center gap-3">
-                    <a [routerLink]="['/settings/users', user.id]" class="hover:opacity-85 transition-opacity">
-                      <app-user-avatar [userId]="user.id" [size]="36"></app-user-avatar>
-                    </a>
-                    <div>
-                      <a [routerLink]="['/settings/users', user.id]" class="table-name-link font-bold text-xs text-zinc-800 hover:text-zinc-900 block transition-colors">
-                        {{ user.displayName }}
-                      </a>
-                      <span class="text-meta text-zinc-400 block font-medium mt-0.5">{{ user.jobTitle || 'No title' }}</span>
-                    </div>
-                  </div>
-                </td>
-
-                <!-- Email -->
-                <td class="px-6 py-4 whitespace-nowrap text-xs text-zinc-600 font-medium font-mono">
-                  {{ user.email }}
-                </td>
-
-                <!-- Role badge -->
-                <td class="px-6 py-4 whitespace-nowrap text-xs">
-                  @if (editingRoleIdUserId() === user.id) {
-                    <div class="space-y-1">
-                      <select
-                        [value]="user.roleId"
-                        (change)="changeUserRole(user.id, $event)"
-                        (blur)="cancelRoleEdit()"
-                        (keydown.esc)="cancelRoleEdit()"
-                        class="border border-zinc-200 rounded-lg px-2 py-1 text-xs bg-white text-zinc-700 focus:outline-blue-600 focus:ring-1 focus:ring-zinc-700"
-                       
-                      >
-                        <option value="admin">Admin</option>
-                        <option value="manager">Manager</option>
-                        <option value="salesperson">Sales</option>
-                        <option value="support">Support</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
-                      @if (roleErrorUserId() === user.id) {
-                        <p class="text-meta text-zinc-900 leading-tight font-medium">{{ roleErrorMessage() }}</p>
-                      }
-                    </div>
-                  } @else {
-                    <app-role-badge [roleId]="user.roleId"></app-role-badge>
-                  }
-                </td>
-
-                <!-- Team -->
-                <td class="px-6 py-4 whitespace-nowrap text-xs font-semibold text-zinc-700">
-                  {{ getTeamName(user.teamId) }}
-                </td>
-
-                <!-- Status -->
-                <td class="px-6 py-4 whitespace-nowrap text-xs">
-                  <span
-                    [class]="user.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-zinc-100 text-zinc-500 border-zinc-200'"
-                    class="inline-flex px-2 py-0.5 rounded-full text-meta font-bold border"
-                  >
-                    {{ user.isActive ? 'Active' : 'Inactive' }}
-                  </span>
-                </td>
-
-                <!-- Actions Menu -->
-                <td class="px-6 py-4 whitespace-nowrap text-right text-xs relative">
-                  @if (canWrite()) {
-                  <button
-                    (click)="toggleMenu(user.id, $event)"
-                    class="text-zinc-400 hover:text-zinc-700 p-1 rounded-lg transition-colors flex items-center ml-auto cursor-pointer"
-                  >
-                    <mat-icon class="text-base w-5 h-5 flex items-center justify-center">more_vert</mat-icon>
-                  </button>
-                  }
-
-                  <!-- Actions Dropdown panel -->
-                  @if (activeMenuUserId() === user.id && canWrite()) {
-                    <div class="absolute right-6 top-11 bg-white border border-zinc-200 rounded-xl shadow-lg py-1.5 z-10 w-36 text-left animate-in fade-in slide-in-from-top-1 duration-100">
-                      <button
-                        (click)="editUser(user)"
-                        class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer"
-                      >
-                        <mat-icon class="text-zinc-400 text-sm w-4 h-4 flex items-center justify-center">edit</mat-icon>
-                        Edit Details
-                      </button>
-                      <button
-                        (click)="startRoleEdit(user.id)"
-                        class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer"
-                      >
-                        <mat-icon class="text-zinc-400 text-sm w-4 h-4 flex items-center justify-center">swap_horiz</mat-icon>
-                        Change Role
-                      </button>
-                      @if (user.isActive && user.id !== state.currentUserId()) {
-                        <button
-                          (click)="confirmDeactivate(user.id)"
-                          class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-zinc-900 hover:bg-zinc-100 font-medium cursor-pointer"
-                        >
-                          <mat-icon class="text-zinc-500 text-sm w-4 h-4 flex items-center justify-center">block</mat-icon>
-                          Deactivate
-                        </button>
-                      }
-                    </div>
-                  }
-                </td>
-              </tr>
-
-              <!-- Inline Deactivation Confirmation row -->
-              @if (deactivateConfirmUserId() === user.id) {
-                <tr class="bg-zinc-100/40">
-                  <td colspan="6" class="px-6 py-3 border-t border-zinc-200">
-                    <div class="flex items-center justify-between">
-                      <div class="flex items-center gap-2 text-zinc-950 text-xs font-semibold">
-                        <mat-icon class="text-zinc-700 text-sm w-4 h-4 flex items-center justify-center">warning</mat-icon>
-                        <span>Deactivate {{ user.displayName }}? This cannot be undone.</span>
-                      </div>
-                      <div class="flex items-center gap-2">
-                        @if (deactivateErrorMessage()) {
-                          <span class="text-meta text-zinc-950 font-bold mr-2">{{ deactivateErrorMessage() }}</span>
-                        }
-                        <button
-                          (click)="cancelDeactivate()"
-                          class="bg-white border border-zinc-200 text-zinc-600 px-3 py-1 rounded-lg text-meta font-bold hover:bg-zinc-50 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          (click)="executeDeactivate(user.id)"
-                          class="bg-zinc-900 text-white px-3 py-1 rounded-lg text-meta font-bold hover:bg-rose-750 cursor-pointer shadow-xs"
-                        >
-                          Confirm Deactivation
-                        </button>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              }
-            } @empty {
-              <!-- Empty state row -->
-              <tr>
-                <td colspan="6" class="px-6 py-12 text-center">
-                  <div class="flex flex-col items-center justify-center max-w-sm mx-auto space-y-3">
-                    <div class="w-12 h-12 bg-zinc-100 text-zinc-400 rounded-full flex items-center justify-center">
-                      <i class="ti ti-users-off text-2xl leading-none"></i>
-                    </div>
-                    <p class="text-xs font-bold text-zinc-800 font-sans">No users match your filters</p>
-                    <p class="text-meta text-zinc-500">Try adjusting your filters, query string or toggle settings to locate the user.</p>
-                    <button
-                      (click)="clearFilters()"
-                      class="bg-zinc-100 text-zinc-950 hover:bg-zinc-200 border border-zinc-200/50 px-3 py-1.5 rounded-lg text-meta font-bold tracking-wide transition-colors cursor-pointer"
-                    >
-                      Clear Filters
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-        @if (filteredUsers().length > 0) {
-          <app-paginator
-            [currentPage]="usersPage()"
-            [totalPages]="usersTotalPages()"
-            [pageSize]="usersPageSize()"
-            (pageChange)="usersPage.set($event)"
-            (pageSizeChange)="usersPageSize.set($event)" />
-        }
-      </div>
-    </div>
-  `
+    </app-page>
+  `,
 })
 export class UsersComponent {
   state = inject(CrmStateService);
   private toast = inject(ToastService);
+  private i18n = inject(TranslationService);
+  private router = inject(Router);
 
   // Filters signals
   searchTerm = signal<string>('');
@@ -543,7 +283,6 @@ export class UsersComponent {
   formTeamId = '';
 
   // Interactivity signals
-  activeMenuUserId = signal<string | null>(null);
   editingRoleIdUserId = signal<string | null>(null);
   roleErrorUserId = signal<string | null>(null);
   roleErrorMessage = signal<string>('');
@@ -551,14 +290,7 @@ export class UsersComponent {
   deactivateConfirmUserId = signal<string | null>(null);
   deactivateErrorMessage = signal<string>('');
 
-  // Close menus when clicking anywhere
   constructor() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('click', () => {
-        this.activeMenuUserId.set(null);
-      });
-    }
-
     // Invitations are loaded here rather than eagerly at startup: they are only ever shown on
     // this page, and only to a user who can read them. The effect waits for the authority
     // check to become true, since the current user may still be hydrating when this runs.
@@ -575,15 +307,6 @@ export class UsersComponent {
 
   canRead(): boolean {
     return this.state.hasAuthority('USERS_READ');
-  }
-
-  toggleMenu(userId: string, event: Event) {
-    event.stopPropagation();
-    if (this.activeMenuUserId() === userId) {
-      this.activeMenuUserId.set(null);
-    } else {
-      this.activeMenuUserId.set(userId);
-    }
   }
 
   // Filter computation
@@ -615,8 +338,8 @@ export class UsersComponent {
 
     // 4. Search Query Filter
     if (query) {
-      list = list.filter(u => 
-        u.displayName.toLowerCase().includes(query) || 
+      list = list.filter(u =>
+        u.displayName.toLowerCase().includes(query) ||
         u.email.toLowerCase().includes(query)
       );
     }
@@ -664,7 +387,6 @@ export class UsersComponent {
     this.formRoleId = user.roleId;
     this.formTeamId = user.teamId || '';
     this.showAddPanel.set(true);
-    this.activeMenuUserId.set(null);
   }
 
   /** Reuses the same panel so changing a pending invite's role reads like editing a user. */
@@ -693,15 +415,15 @@ export class UsersComponent {
   }
 
   panelTitle(): string {
-    if (this.editingUser()) return 'Edit User details';
-    if (this.editingInvitation()) return 'Edit pending invitation';
-    return 'Invite a user by email';
+    if (this.editingUser()) return this.i18n.t('nx.sta.users.editUserTitle');
+    if (this.editingInvitation()) return this.i18n.t('nx.sta.users.editInvitationTitle');
+    return this.i18n.t('nx.sta.users.inviteTitle');
   }
 
   submitLabel(): string {
-    if (this.editingUser()) return 'Save changes';
-    if (this.editingInvitation()) return 'Save invitation';
-    return 'Send invitation';
+    if (this.editingUser()) return this.i18n.t('nx.sta.saveChanges');
+    if (this.editingInvitation()) return this.i18n.t('nx.sta.users.saveInvitation');
+    return this.i18n.t('nx.sta.users.sendInvitation');
   }
 
   canSubmit(): boolean {
@@ -785,37 +507,37 @@ export class UsersComponent {
 
   invitationStatusLabel(status: InvitationStatus): string {
     switch (status) {
-      case 'PENDING': return 'Pending';
-      case 'ACCEPTED': return 'Accepted';
-      case 'REVOKED': return 'Revoked';
-      case 'EXPIRED': return 'Expired';
+      case 'PENDING':
+      case 'ACCEPTED':
+      case 'REVOKED':
+      case 'EXPIRED': return this.i18n.t('nx.e.invitationStatus.' + status);
       default: return status;
     }
   }
 
   invitationStatusClass(status: InvitationStatus): string {
     switch (status) {
-      case 'ACCEPTED': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      case 'PENDING': return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'EXPIRED': return 'bg-zinc-100 text-zinc-600 border-zinc-200';
-      case 'REVOKED': return 'bg-zinc-100 text-zinc-500 border-zinc-200';
-      default: return 'bg-zinc-100 text-zinc-500 border-zinc-200';
+      case 'ACCEPTED': return 'chip-pos';
+      case 'PENDING': return 'chip-neutral text-conf-mid';
+      case 'EXPIRED': return 'chip-neutral';
+      case 'REVOKED': return 'chip-neutral';
+      default: return 'chip-neutral';
     }
   }
 
   /** The line under the badge: whichever date actually explains the current status. */
   invitationSubtext(invite: InvitationDto): string {
     if (invite.status === 'ACCEPTED' && invite.accepted_at) {
-      return 'Joined ' + this.formatDate(invite.accepted_at);
+      return this.i18n.t('nx.sta.users.inv.joined', { date: this.formatDate(invite.accepted_at) });
     }
     if (invite.status === 'REVOKED' && invite.revoked_at) {
-      return 'Revoked ' + this.formatDate(invite.revoked_at);
+      return this.i18n.t('nx.sta.users.inv.revoked', { date: this.formatDate(invite.revoked_at) });
     }
     if (invite.status === 'EXPIRED') {
-      return 'Expired ' + this.formatDate(invite.expires_at);
+      return this.i18n.t('nx.sta.users.inv.expired', { date: this.formatDate(invite.expires_at) });
     }
-    const sent = invite.send_count > 1 ? ' · sent ' + invite.send_count + '×' : '';
-    return 'Expires ' + this.formatDate(invite.expires_at) + sent;
+    const sent = invite.send_count > 1 ? ' · ' + this.i18n.t('nx.sta.users.inv.sent', { n: invite.send_count }) : '';
+    return this.i18n.t('nx.sta.users.inv.expires', { date: this.formatDate(invite.expires_at) }) + sent;
   }
 
   private formatDate(iso: string): string {
@@ -827,18 +549,18 @@ export class UsersComponent {
     if (link) {
       navigator.clipboard.writeText(link).then(() => {
         this.copiedInviteId.set(invite.id);
-        this.toast.show('Invitation link copied to clipboard', { type: 'success' });
+        this.toast.show(this.i18n.t('nx.sta.users.linkCopied'), { type: 'success' });
         setTimeout(() => {
           if (this.copiedInviteId() === invite.id) {
             this.copiedInviteId.set(null);
           }
         }, 2500);
       }).catch(() => {
-        this.toast.show('Failed to copy link to clipboard', { type: 'error' });
+        this.toast.show(this.i18n.t('nx.sta.users.linkCopyFailed'), { type: 'error' });
       });
     } else {
       this.resendInvitation(invite.id);
-      this.toast.show('Fresh invitation link generated. You can now copy it.', { type: 'info' });
+      this.toast.show(this.i18n.t('nx.sta.users.linkFresh'), { type: 'info' });
     }
   }
 
@@ -860,7 +582,6 @@ export class UsersComponent {
     this.editingRoleIdUserId.set(userId);
     this.roleErrorUserId.set(null);
     this.roleErrorMessage.set('');
-    this.activeMenuUserId.set(null);
   }
 
   changeUserRole(userId: string, event: Event) {
@@ -870,7 +591,7 @@ export class UsersComponent {
       this.cancelRoleEdit();
     } catch (err: unknown) {
       this.roleErrorUserId.set(userId);
-      this.roleErrorMessage.set(errorMessage(err, 'Operation failed'));
+      this.roleErrorMessage.set(errorMessage(err, this.i18n.t('users.operationFailed')));
     }
   }
 
@@ -883,7 +604,6 @@ export class UsersComponent {
     if (!this.canWrite()) return;
     this.deactivateConfirmUserId.set(userId);
     this.deactivateErrorMessage.set('');
-    this.activeMenuUserId.set(null);
   }
 
   executeDeactivate(userId: string) {
@@ -891,7 +611,7 @@ export class UsersComponent {
       this.state.deactivateUser(userId);
       this.cancelDeactivate();
     } catch (err: unknown) {
-      this.deactivateErrorMessage.set(errorMessage(err, 'Deactivation failed'));
+      this.deactivateErrorMessage.set(errorMessage(err, this.i18n.t('users.deactivationFailed')));
     }
   }
 
@@ -905,4 +625,133 @@ export class UsersComponent {
     if (!teamId) return '—';
     return this.state.teams().find(t => t.id === teamId)?.name || '—';
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  protected readonly roleIds = ROLE_IDS;
+  protected readonly pageSizes = [10, 25, 50];
+  /** Grey part of the hero figure: how many of the accounts are active. */
+  protected heroTrailing(): string {
+    return this.state.users().length ? ' ' + this.i18n.t('nx.sta.users.activeN', { n: this.state.activeUsers().length }) : '';
+  }
+
+  // Voice commands of this page (voice/commands/admin.commands.ts) act through these.
+  private needWrite(): void {
+    if (!this.canWrite()) throw new VoiceError('nx.sta.voice.notAllowed');
+  }
+  /** The page may have just been opened by the command: the lists get a moment to arrive. */
+  private async until(ready: () => boolean): Promise<void> {
+    for (let waited = 0; !ready() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+  }
+  private notFound(spoken: unknown): VoiceError {
+    return new VoiceError('nx.voice.notFound', { name: String(spoken) });
+  }
+  private async userNamed(spoken: unknown): Promise<CrmUser> {
+    await this.until(() => this.state.users().length > 0);
+    const wanted = normalize(String(spoken));
+    const list = this.state.users();
+    const hit = list.find(u => normalize(u.displayName) === wanted) ?? list.find(u => normalize(u.displayName).includes(wanted))
+      ?? list.find(u => normalize(u.email).includes(wanted));
+    if (!hit) throw this.notFound(spoken);
+    return hit;
+  }
+  /** A live invitation by the invitee's name or address. */
+  private async invitationNamed(spoken: unknown): Promise<InvitationDto> {
+    await this.until(() => this.state.invitationsLoaded());
+    const wanted = normalize(String(spoken));
+    const list = this.state.invitations().filter(i => this.isOutstanding(i));
+    const hit = list.find(i => normalize(i.display_name ?? '') === wanted || normalize(i.email) === wanted)
+      ?? list.find(i => normalize(i.display_name ?? '').includes(wanted) || normalize(i.email).includes(wanted));
+    if (!hit) throw this.notFound(spoken);
+    return hit;
+  }
+  /** A team by its name; '' for "unassigned / no team". */
+  private async teamIdNamed(spoken: unknown): Promise<string> {
+    await this.until(() => this.state.teams().length > 0);
+    const wanted = normalize(String(spoken));
+    const list = this.state.teams();
+    const hit = list.find(t => normalize(t.name) === wanted) ?? list.find(t => normalize(t.name).includes(wanted));
+    if (!hit) throw this.notFound(spoken);
+    return hit.id;
+  }
+  private roleSaid(role: unknown): RoleId {
+    const id = String(role) as RoleId;
+    if (!ROLE_IDS.includes(id)) throw this.notFound(role);
+    return id;
+  }
+  private needForm(): void {
+    if (!this.showAddPanel()) throw new VoiceError('nx.sta.voice.noForm');
+  }
+  /** Narrows the list to one user so the row (and what opens in it) is on screen. */
+  private showRow(user: CrmUser): void {
+    if (!user.isActive) this.showInactive.set(true);
+    this.selectedRole.set('all');
+    this.selectedTeam.set('all');
+    this.searchTerm.set(user.displayName);
+    this.usersPage.set(1);
+  }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    /** "Invite a user (called X)": the invitation form, with the name filled in when one was said; the user types the address and sends. */
+    'users.invite.form': name => {
+      this.needWrite();
+      this.openAddPanel();
+      if (name) this.formDisplayName = String(name);
+    },
+    'users.edit': async name => { this.needWrite(); this.editUser(await this.userNamed(name)); },
+    'users.open': async name => { await this.router.navigate(['/settings/users', (await this.userNamed(name)).id]); },
+    /** "Make X a manager": what the role selector of the row does. */
+    'users.role': async (name, role) => {
+      this.needWrite();
+      const user = await this.userNamed(name);
+      const roleId = this.roleSaid(role);
+      this.showRow(user);
+      this.startRoleEdit(user.id);
+      try {
+        this.state.updateUserRole(user.id, roleId);
+        this.cancelRoleEdit();
+      } catch (err: unknown) {
+        this.roleErrorUserId.set(user.id);
+        this.roleErrorMessage.set(errorMessage(err, this.i18n.t('users.operationFailed')));
+        throw new VoiceError('nx.voice.failed');
+      }
+    },
+    /** Opens the row's own confirmation; the account is deactivated when the user confirms there (or says "confirm the deactivation"). */
+    'users.deactivate': async name => {
+      this.needWrite();
+      const user = await this.userNamed(name);
+      if (!user.isActive || user.id === this.state.currentUserId()) throw new VoiceError('nx.sta.voice.cannotDeactivate', { name: user.displayName });
+      this.showRow(user);
+      this.confirmDeactivate(user.id);
+    },
+    'users.deactivate.confirm': () => {
+      this.needWrite();
+      const id = this.deactivateConfirmUserId();
+      if (!id) throw new VoiceError('nx.sta.voice.nothingPending');
+      this.executeDeactivate(id);
+    },
+    'users.deactivate.cancel': () => this.cancelDeactivate(),
+    'users.search': query => { this.searchTerm.set(String(query ?? '')); this.usersPage.set(1); },
+    'users.filter.role': role => { this.selectedRole.set(role === 'all' ? 'all' : this.roleSaid(role)); this.usersPage.set(1); },
+    'users.filter.team': async name => {
+      this.selectedTeam.set(name === 'all' || name === 'unassigned' ? name : await this.teamIdNamed(name));
+      this.usersPage.set(1);
+    },
+    'users.inactive': show => { this.showInactive.set(show === true); this.usersPage.set(1); },
+    'users.filter.clear': () => { this.clearFilters(); this.usersPage.set(1); },
+    // The form that is open (invitation, user or pending invitation).
+    'users.form.role': role => { this.needForm(); this.formRoleId = this.roleSaid(role); },
+    'users.form.team': async name => { this.needForm(); this.formTeamId = name === 'unassigned' ? '' : await this.teamIdNamed(name); },
+    'users.form.save': () => {
+      this.needWrite();
+      this.needForm();
+      if (!this.canSubmit()) throw new VoiceError('nx.sta.voice.formIncomplete');
+      this.saveUser();
+    },
+    'users.form.cancel': () => this.closeAddPanel(),
+    // Invitations.
+    'users.invitation.edit': async name => { this.needWrite(); this.editInvitation(await this.invitationNamed(name)); },
+    'users.invitation.resend': async name => { this.needWrite(); this.resendInvitation((await this.invitationNamed(name)).id); },
+    'users.invitation.revoke': async name => { this.needWrite(); this.executeRevoke((await this.invitationNamed(name)).id); },
+    'users.invitation.copy': async name => { this.needWrite(); this.copyInvitationLink(await this.invitationNamed(name)); },
+    'users.invitations.resolved': show => this.showResolvedInvitations.set(show === true),
+  }));
 }

@@ -1,557 +1,74 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { CommonModule } from '@angular/common';
-import { MatIconModule } from '@angular/material/icon';
 import { CrmStateService } from '../services/crm-state.service';
-import { AuthApiService, OrganizationChoice } from '../core/services/auth-api.service';
+import { AuthApiService, LoginResponse, OrganizationChoice } from '../core/services/auth-api.service';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
+import { AuthFrameComponent } from '../kit/auth-frame.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
 
+/** Sign-in. Logic, calls and payloads are bento-crm's; only the template is new. */
 @Component({
   selector: 'app-login',
-  standalone: true,
-  imports: [FormsModule, CommonModule, MatIconModule, RouterLink, TranslatePipe],
-  styles: [`
-    :host {
-      display: block;
-      min-height: 100vh;
-      background: var(--color-bg, #FAFAFA);
-    }
-
-    .login-container {
-      display: flex;
-      min-height: 100vh;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-
-    .login-card {
-      width: 100%;
-      max-width: 400px;
-      background: #FFFFFF;
-      border: 1px solid #E4E4E7;
-      border-radius: 16px;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-      padding: 40px 32px 32px;
-    }
-
-    .login-logo {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      margin-bottom: 32px;
-    }
-
-    .login-logo img {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      object-fit: contain;
-    }
-
-    .login-logo span {
-      font-weight: 700;
-      font-size: 20px;
-      letter-spacing: -0.02em;
-      color: #09090B;
-    }
-
-    .login-title {
-      text-align: center;
-      margin-bottom: 6px;
-    }
-
-    .login-title h1 {
-      font-size: 18px;
-      font-weight: 700;
-      color: #09090B;
-      margin: 0;
-    }
-
-    .login-title p {
-      font-size: 13px;
-      color: #71717A;
-      margin: 4px 0 0;
-    }
-
-    .form-group {
-      margin-bottom: 16px;
-    }
-
-    .form-group label {
-      display: block;
-      font-size: 12px;
-      font-weight: 600;
-      color: #09090B;
-      margin-bottom: 6px;
-    }
-
-    .form-input {
-      width: 100%;
-      padding: 9px 12px;
-      background: #FAFAFA;
-      border: 1px solid #E4E4E7;
-      border-radius: 8px;
-      font-size: 13px;
-      color: #09090B;
-      outline: none;
-      transition: all 150ms ease;
-      box-sizing: border-box;
-    }
-
-    .form-input::placeholder {
-      color: #A1A1AA;
-    }
-
-    .form-input:focus {
-      background: #FFFFFF;
-      border-color: var(--color-accent);
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-    }
-
-    .password-input-wrapper {
-      position: relative;
-      display: flex;
-      align-items: center;
-      width: 100%;
-    }
-
-    .password-input {
-      padding-inline-end: 38px;
-    }
-
-    .password-toggle-btn {
-      position: absolute;
-      inset-inline-end: 8px;
-      top: 50%;
-      transform: translateY(-50%);
-      background: transparent;
-      border: none;
-      padding: 4px;
-      margin: 0;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      color: #71717A;
-      border-radius: 6px;
-      transition: color 150ms ease, background-color 150ms ease;
-    }
-
-    .password-toggle-btn:hover {
-      color: #09090B;
-      background-color: #F4F4F5;
-    }
-
-    .toggle-icon {
-      font-size: 18px;
-      width: 18px;
-      height: 18px;
-      line-height: 18px;
-    }
-
-    .login-btn {
-      width: 100%;
-      padding: 10px 16px;
-      background: var(--color-text-primary);
-      color: #FFFFFF;
-      border: none;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 150ms ease;
-      margin-top: 8px;
-    }
-
-    .login-btn:hover {
-      background: #27272A;
-    }
-
-    .login-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .error-msg {
-      background: #FEF2F2;
-      border: 1px solid #FECACA;
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 12px;
-      color: #991B1B;
-      margin-bottom: 16px;
-      text-align: center;
-    }
-
-    .forgot-link {
-      display: block;
-      text-align: right;
-      font-size: 11px;
-      font-weight: 500;
-      color: #71717A;
-      margin-top: 4px;
-      cursor: pointer;
-      text-decoration: none;
-    }
-
-    .forgot-link:hover {
-      color: #09090B;
-    }
-
-    .signup-link {
-      text-align: center;
-      font-size: 12px;
-      color: #71717A;
-      margin: 20px 0 0;
-    }
-
-    .signup-link a {
-      color: #09090B;
-      font-weight: 600;
-      text-decoration: none;
-      cursor: pointer;
-    }
-
-    .signup-link a:hover {
-      color: var(--color-accent);
-    }
-
-    .org-selection-header {
-      text-align: center;
-      margin-bottom: 20px;
-    }
-
-    .org-selection-header h2 {
-      font-size: 18px;
-      font-weight: 700;
-      color: #09090B;
-      margin: 0;
-    }
-
-    .org-selection-header p {
-      font-size: 13px;
-      color: #71717A;
-      margin: 6px 0 0;
-      line-height: 1.4;
-    }
-
-    .org-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-bottom: 20px;
-    }
-
-    .org-item-card {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      width: 100%;
-      padding: 12px 14px;
-      background: #FAFAFA;
-      border: 1px solid #E4E4E7;
-      border-radius: 10px;
-      cursor: pointer;
-      text-align: start;
-      transition: all 150ms ease;
-    }
-
-    .org-item-card:hover:not(:disabled) {
-      background: #F4F4F5;
-      border-color: #D4D4D8;
-      transform: translateY(-1px);
-    }
-
-    .org-item-card:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-
-    .org-item-avatar {
-      width: 36px;
-      height: 36px;
-      border-radius: 8px;
-      background: #09090B;
-      color: #FFFFFF;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 700;
-      font-size: 14px;
-      flex-shrink: 0;
-      overflow: hidden;
-    }
-
-    .org-avatar-img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      border-radius: 8px;
-    }
-
-    .org-item-content {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .org-item-name {
-      font-size: 13px;
-      font-weight: 600;
-      color: #09090B;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .org-item-meta {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 2px;
-    }
-
-    .org-item-role {
-      font-size: 11px;
-      font-weight: 600;
-      color: #52525B;
-      background: #E4E4E7;
-      padding: 1px 6px;
-      border-radius: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
-    .org-item-arrow {
-      color: #A1A1AA;
-      font-size: 20px;
-      width: 20px;
-      height: 20px;
-    }
-
-    .spinner {
-      width: 18px;
-      height: 18px;
-      border: 2px solid #E4E4E7;
-      border-top-color: #09090B;
-      border-radius: 50%;
-      animation: spin 0.6s linear infinite;
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    .org-item-date {
-      font-size: 11px;
-      color: #71717A;
-    }
-
-    .org-warning-box {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      background: #FFFBEB;
-      border: 1px solid #FDE68A;
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 16px;
-      font-size: 12px;
-      color: #92400E;
-      line-height: 1.4;
-      text-align: start;
-    }
-
-    .org-warning-icon {
-      font-size: 18px;
-      width: 18px;
-      height: 18px;
-      color: #D97706;
-      flex-shrink: 0;
-      margin-top: 1px;
-    }
-
-    .org-warning-text {
-      flex: 1;
-    }
-
-    .org-warning-title {
-      font-weight: 700;
-      margin-inline-end: 4px;
-    }
-
-    .back-btn {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      width: 100%;
-      padding: 9px 14px;
-      background: transparent;
-      border: 1px solid #E4E4E7;
-      border-radius: 8px;
-      color: #71717A;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 150ms ease;
-    }
-
-    .back-btn:hover:not(:disabled) {
-      background: #FAFAFA;
-      color: #09090B;
-    }
-
-    .back-icon {
-      font-size: 16px;
-      width: 16px;
-      height: 16px;
-    }
-  `],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule, RouterLink, DatePipe, TranslatePipe, AuthFrameComponent, AvatarComponent, IconComponent],
   template: `
-    <div class="login-container">
-      <div class="login-card">
-        <div class="login-logo">
-          <img src="logo.webp" alt="Bento Logo" />
-          <span>Bento</span>
-        </div>
-
-        @if (availableOrgs().length > 0) {
-          <div class="org-selection-header">
-            <h2>{{ 'login.selectWorkspace' | translate }}</h2>
-            <p>{{ 'login.multipleWorkspacesDesc' | translate }}</p>
-          </div>
-
-          <div class="org-warning-box">
-            <mat-icon class="org-warning-icon">info</mat-icon>
-            <div class="org-warning-text">
-              <span class="org-warning-title">{{ 'login.singleOrgTitle' | translate }}:</span>
-              {{ 'login.singleOrgNotice' | translate }}
-            </div>
-          </div>
-
-          @if (error()) {
-            <div class="error-msg">{{ error() }}</div>
-          }
-
-          <div class="org-list">
-            @for (org of availableOrgs(); track org.organization_id) {
-              <button
-                type="button"
-                class="org-item-card"
-                (click)="selectOrganizationAndLogin(org.organization_id)"
-                [disabled]="loading()"
-              >
-                <div class="org-item-avatar">
-                  @if (org.logo_url) {
-                    <img [src]="resolveLogoUrl(org.logo_url)" [alt]="org.organization_name" class="org-avatar-img" />
-                  } @else {
-                    {{ (org.organization_name ? org.organization_name.charAt(0) : 'W').toUpperCase() }}
-                  }
-                </div>
-                <div class="org-item-content">
-                  <div class="org-item-name">{{ org.organization_name }}</div>
-                  <div class="org-item-meta">
-                    @if (org.role) {
-                      <span class="org-item-role">{{ org.role }}</span>
-                    }
-                    @if (org.joined_at) {
-                      <span class="org-item-date">{{ 'login.joinedDate' | translate }}: {{ org.joined_at | date:'mediumDate' }}</span>
-                    }
-                    @if (org.last_active_at) {
-                      <span class="org-item-date">• {{ 'login.lastActive' | translate }}: {{ org.last_active_at | date:'mediumDate' }}</span>
-                    }
-                  </div>
-                </div>
-                @if (loading() && selectedOrgId() === org.organization_id) {
-                  <div class="spinner"></div>
-                } @else {
-                  <mat-icon class="org-item-arrow">chevron_right</mat-icon>
-                }
-              </button>
-            }
-          </div>
-
-          <button
-            type="button"
-            class="back-btn"
-            (click)="resetToLoginForm()"
-            [disabled]="loading()"
-          >
-            <mat-icon class="back-icon">arrow_back</mat-icon>
-            <span>{{ 'login.backToLogin' | translate }}</span>
-          </button>
-        } @else {
-          <div class="login-title">
-            <h1>{{ 'login.title' | translate }}</h1>
-            <p>{{ 'login.subtitle' | translate }}</p>
-          </div>
-
-          @if (error()) {
-            <div class="error-msg">{{ error() }}</div>
-          }
-
-          <form (ngSubmit)="onLogin()">
-            <div class="form-group">
-              <label for="email">{{ 'login.email' | translate }}</label>
-              <input
-                id="email"
-                type="email"
-                [(ngModel)]="email"
-                name="email"
-                class="form-input"
-                [placeholder]="'login.emailPlaceholder' | translate"
-                autocomplete="email"
-                required
-              />
-            </div>
-
-            <div class="form-group">
-              <label for="password">{{ 'login.password' | translate }}</label>
-              <div class="password-input-wrapper">
-                <input
-                  id="password"
-                  [type]="showPassword() ? 'text' : 'password'"
-                  [(ngModel)]="password"
-                  name="password"
-                  class="form-input password-input"
-                  [placeholder]="'login.passwordPlaceholder' | translate"
-                  autocomplete="current-password"
-                  required
-                />
-                <button
-                  type="button"
-                  class="password-toggle-btn"
-                  (click)="togglePasswordVisibility()"
-                  [attr.aria-label]="(showPassword() ? 'login.hidePassword' : 'login.showPassword') | translate"
-                  tabindex="-1"
-                >
-                  <mat-icon class="toggle-icon">{{ showPassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
-                </button>
-              </div>
-              <a class="forgot-link">{{ 'login.forgotPassword' | translate }}</a>
-            </div>
-
-            <button
-              type="submit"
-              class="login-btn"
-              [disabled]="loading()"
-            >
-              {{ loading() ? ('login.signingIn' | translate) : ('login.signIn' | translate) }}
+    @if (availableOrgs().length > 0) {
+      <app-auth-frame [label]="'login.multipleWorkspacesDesc' | translate" [title]="'login.selectWorkspace' | translate">
+        <div class="card p-3">
+          <p class="tile mb-2 px-4 py-3 text-[12px] text-secondary"><strong class="font-semibold text-black">{{ 'login.singleOrgTitle' | translate }}:</strong> {{ 'login.singleOrgNotice' | translate }}</p>
+          @if (error()) { <p class="field-error px-3 pb-2" role="alert">{{ error() }}</p> }
+          @for (org of availableOrgs(); track org.organization_id) {
+            <button type="button" class="arow w-full border-0 bg-transparent text-start" (click)="selectOrganizationAndLogin(org.organization_id)" [disabled]="loading()">
+              @if (org.logo_url) {
+                <img class="size-9 flex-none rounded-[10px] object-cover" [src]="resolveLogoUrl(org.logo_url)" alt="" />
+              } @else {
+                <app-avatar [name]="org.organization_name" [size]="36" [square]="true" tone="light" />
+              }
+              <span class="min-w-0 flex-1">
+                <span class="arow-title block truncate">{{ org.organization_name }}</span>
+                <span class="arow-sub block truncate">
+                  @if (org.role) { {{ org.role }} }
+                  @if (org.joined_at) { · {{ 'login.joinedDate' | translate }}: {{ org.joined_at | date:'mediumDate' }} }
+                  @if (org.last_active_at) { • {{ 'login.lastActive' | translate }}: {{ org.last_active_at | date:'mediumDate' }} }
+                </span>
+              </span>
+              <app-icon [name]="loading() && selectedOrgId() === org.organization_id ? 'progress_activity' : 'chevron_right'" [class]="loading() && selectedOrgId() === org.organization_id ? 'animate-spin' : 'rtl:-scale-x-100'" />
             </button>
-          </form>
-
-          <p class="signup-link">
-            {{ 'login.newToBento' | translate }}
-            <a routerLink="/onboarding">{{ 'login.createOrg' | translate }}</a>
-          </p>
-        }
-      </div>
-    </div>
-  `
+          }
+          <button type="button" class="btn btn-white mt-3" (click)="resetToLoginForm()" [disabled]="loading()">
+            <app-icon name="arrow_back" [size]="18" class="rtl:-scale-x-100" /> <span>{{ 'login.backToLogin' | translate }}</span>
+          </button>
+        </div>
+      </app-auth-frame>
+    } @else {
+      <app-auth-frame [label]="'login.subtitle' | translate" [title]="'login.title' | translate">
+        <form class="card grid gap-4 p-6" (ngSubmit)="onLogin()">
+          @if (error()) { <p class="field-error" role="alert">{{ error() }}</p> }
+          <div>
+            <label class="field-label" for="email">{{ 'login.email' | translate }}</label>
+            <input id="email" class="field" type="email" name="email" [(ngModel)]="email" autocomplete="email" [placeholder]="'login.emailPlaceholder' | translate" />
+          </div>
+          <div>
+            <label class="field-label" for="password">{{ 'login.password' | translate }}</label>
+            <div class="relative">
+              <input id="password" class="field pe-11" [type]="showPassword() ? 'text' : 'password'" name="password" [(ngModel)]="password" autocomplete="current-password" [placeholder]="'login.passwordPlaceholder' | translate" />
+              <button type="button" class="absolute end-1 top-1 grid size-[34px] place-items-center rounded-[8px] border-0 bg-transparent text-secondary" (click)="togglePasswordVisibility()"
+                [attr.aria-label]="(showPassword() ? 'login.hidePassword' : 'login.showPassword') | translate">
+                <app-icon [name]="showPassword() ? 'visibility_off' : 'visibility'" [size]="18" />
+              </button>
+            </div>
+          </div>
+          <a class="justify-self-end text-[12px] text-secondary">{{ 'login.forgotPassword' | translate }}</a>
+          <button type="submit" class="btn btn-black h-11" [disabled]="loading()">{{ loading() ? ('login.signingIn' | translate) : ('login.signIn' | translate) }}</button>
+        </form>
+        <p class="mt-5 text-[13px] text-secondary">{{ 'login.newToBento' | translate }} <a routerLink="/onboarding" class="font-semibold text-black">{{ 'login.createOrg' | translate }}</a></p>
+      </app-auth-frame>
+    }
+  `,
 })
 export class LoginComponent {
   private state = inject(CrmStateService);
@@ -599,6 +116,7 @@ export class LoginComponent {
       next: (response) => {
         this.handleLoginSuccess(response);
       },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API error, as in bento-crm
       error: (err: any) => {
         console.error('Login failed:', err);
 
@@ -616,7 +134,7 @@ export class LoginComponent {
             if (Array.isArray(parsed?.organizations)) {
               orgs = parsed.organizations;
             }
-          } catch {}
+          } catch { /* not JSON: fall through to the generic message */ }
         }
 
         if (Array.isArray(orgs) && orgs.length > 0) {
@@ -651,6 +169,7 @@ export class LoginComponent {
       next: (response) => {
         this.handleLoginSuccess(response);
       },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped API error, as in bento-crm
       error: (err: any) => {
         console.error('Organization login failed:', err);
         this.loading.set(false);
@@ -661,15 +180,14 @@ export class LoginComponent {
     });
   }
 
-  private handleLoginSuccess(response: any): void {
-    localStorage.setItem('accessToken', response.access_token);
-    if (response.refresh_token) {
-      localStorage.setItem('refreshToken', response.refresh_token);
-    }
-    localStorage.setItem('bento_auth', 'true');
+  private handleLoginSuccess(response: LoginResponse): void {
     this.loading.set(false);
-    this.state.setCurrentUser(response.user.id);
-    this.router.navigate(['/']);
+    this.state.startSession(response);
+    // While signed out, authGuard turned the first navigation away, which leaves
+    // the router believing it is already at "/" -- so a plain navigate(['/']) was
+    // ignored as a same-URL navigation and the shell came up with an empty outlet
+    // (a blank dashboard) until a reload. 'reload' makes the router run it anyway.
+    this.router.navigate(['/'], { onSameUrlNavigation: 'reload' });
   }
 
 }

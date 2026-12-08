@@ -1,13 +1,19 @@
-import { Component, inject, signal, computed, effect, OnInit } from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, effect, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import {
-  CrmStateService,
-  CustomerCard,
-  VatStatus,
-} from '../services/crm-state.service';
+import { ApiService } from '../services/api.service';
+import { LedgerPartnerGroupsComponent } from './ledger/ledger-partner-groups.component';
+import { ClientChecklistsComponent } from './checklists/client-checklists.component';
+import { ClientPortalAccessComponent } from './checklists/client-portal-access.component';
+import { OpenAdvancesComponent } from './advances/open-advances.component';
+import { PartnerStatementComponent } from './partner-balances/partner-statement.component';
+import { LedgerGroupsStore } from '../services/domains/ledger-groups.store';
+import type { PartnerSide } from '../services/domains/statements.service';
+import { CrmStateService, CustomerCard, VatStatus } from '../services/crm-state.service';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { IconComponent } from '../kit/icon.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
 
 const MOROCCAN_CITIES = [
   'Casablanca', 'Rabat', 'Marrakech', 'Tangier', 'Fès', 'Agadir',
@@ -21,327 +27,158 @@ const JOB_TITLES = [
   'Operations Manager', 'Sales Manager', 'Administrative Assistant',
 ];
 
+/** The customer record: legal and fiscal identity, hierarchy, addresses, contacts. Converts a prospect on first save. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-customer-card',
-  imports: [MatIconModule, CommonModule, FormsModule],
+  imports: [FormsModule, TranslatePipe, PageComponent, IconComponent, LedgerPartnerGroupsComponent, ClientChecklistsComponent, ClientPortalAccessComponent, OpenAdvancesComponent, PartnerStatementComponent],
   template: `
-    <div class="max-w-7xl mx-auto space-y-6 pb-12">
-
-      <!-- Page Header Strip -->
-      <div class="bg-zinc-100 rounded-2xl p-5 flex items-center justify-between flex-wrap gap-4">
-        <div class="flex items-center gap-4">
-          <button (click)="goBack()" title="Go back" class="w-10 h-10 rounded-xl btn-secondary flex items-center justify-center text-zinc-400 hover:text-zinc-900 transition-all">
-            <mat-icon class="text-[22px]">arrow_back</mat-icon>
-          </button>
-        </div>
-        <button (click)="saveCard()" [disabled]="!isValid()" class="bg-zinc-900 hover:bg-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shadow-lg shadow-zinc-300">
-          <mat-icon class="w-5 h-5 text-[20px]! leading-none!">save</mat-icon>
-          {{ isExisting() ? 'Update' : 'Convert to Customer' }}
-        </button>
+    <app-page [label]="(isExisting() ? 'nx.cc.title' : 'nx.cc.convertTitle') | translate" [figure]="form().accountId || '—'" [trailing]="form().name ? ' ' + form().name : ''"
+      [action]="(isExisting() ? 'nx.cc.update' : 'nx.cc.convert') | translate" [actionDisabled]="!isValid()" (act)="saveCard()">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p class="text-[13px] text-secondary">{{ (isExisting() ? 'nx.cc.sub' : 'nx.cc.convertSub') | translate }}</p>
+        <button type="button" class="btn btn-white btn-sm" (click)="goBack()">{{ 'nx.common.cancel' | translate }}</button>
       </div>
 
-      <!-- Section 1: Business Relation -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center gap-2.5 pb-3 border-b border-white/30">
-          <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-            <mat-icon class="text-[18px]">business</mat-icon>
+      <div class="grid gap-2">
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'nx.cc.s1' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2 min-[1024px]:grid-cols-4">
+            <label><span class="field-label">{{ 'nx.cc.accountId' | translate }}</span><input class="field num" [value]="form().accountId" disabled /></label>
+            <label><span class="field-label">{{ 'nx.cc.recordType' | translate }}</span>
+              <select class="field" name="recordType" [(ngModel)]="form().recordType">@for (o of ['Organization', 'Individual']; track o) { <option [value]="o">{{ 'nx.e.rec.' + o | translate }}</option> }</select></label>
+            <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.name' | translate }} *</span><input class="field" name="name" [(ngModel)]="form().name" required [placeholder]="'nx.cc.name.ph' | translate" /></label>
+            <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.searchName' | translate }}</span><input class="field" name="searchName" [(ngModel)]="form().searchName" [placeholder]="'nx.cc.searchName.ph' | translate" /></label>
+            <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.erp' | translate }}</span><input class="field" name="erpAccount" [(ngModel)]="form().erpAccount" [placeholder]="'nx.cc.erp.ph' | translate" /></label>
           </div>
-          <h3 class="text-base font-bold text-zinc-800">1. Business Relation</h3>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label for="account_id" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Account ID</label>
-            <input id="account_id" [value]="form().accountId" disabled class="w-full input-field rounded-xl p-2.5 text-sm text-zinc-500 opacity-60">
-          </div>
-          <div>
-            <label for="record_type" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Record Type</label>
-            <select id="record_type" [(ngModel)]="form().recordType" name="recordType" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-              <option value="Organization">Organization</option>
-              <option value="Individual">Individual</option>
-            </select>
-          </div>
-          <div class="lg:col-span-2">
-            <label for="official_company_nam" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Official Company Name</label>
-            <input id="official_company_nam" [(ngModel)]="form().name" name="name" type="text" placeholder="e.g. Casablanca Technologies S.A.R.L." class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div>
-            <label for="search_name" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Search Name</label>
-            <input id="search_name" [(ngModel)]="form().searchName" name="searchName" type="text" placeholder="Short name / Acronym" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div>
-            <label for="erp_customer_account" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">ERP Customer Account</label>
-            <input id="erp_customer_account" [(ngModel)]="form().erpAccount" name="erpAccount" type="text" placeholder="Link to financial backend" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- Section 2: Moroccan Legal & Fiscal -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center gap-2.5 pb-3 border-b border-white/30">
-          <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-            <mat-icon class="text-[18px]">gavel</mat-icon>
-          </div>
-          <h3 class="text-base font-bold text-zinc-800">2. Moroccan Legal & Fiscal Details</h3>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label for="ice" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">ICE</label>
-            <input id="ice" [(ngModel)]="form().ice" name="ice" type="text" maxlength="15" placeholder="15 digits"
-              (input)="onIceInput($event)"
-              class="w-full rounded-xl p-2.5 text-sm outline-none font-mono transition-all"
-              [class.input-field]="!iceError()"
-              [class.bg-zinc-100/50]="iceError()"
-              [class.border-zinc-400/50]="iceError()">
-            @if (iceError()) {
-              <p class="text-zinc-700 text-xs mt-1.5 font-medium">{{ iceError() }}</p>
-            }
-          </div>
-          <div>
-            <label for="if_identifiant_fisca" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">IF (Identifiant Fiscal)</label>
-            <input id="if_identifiant_fisca" [(ngModel)]="form().ifField" name="ifField" type="text" placeholder="IF" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div>
-            <label for="rc_registre_de_comme" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">RC (Registre de Commerce)</label>
-            <input id="rc_registre_de_comme" [(ngModel)]="form().rc" name="rc" type="text" placeholder="RC number" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div>
-            <label for="ville_rc" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Ville RC</label>
-            <select id="ville_rc" [(ngModel)]="form().rcCity" name="rcCity" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-              <option value="">Select city</option>
-              @for (city of cities; track city) {
-                <option [value]="city">{{ city }}</option>
-              }
-            </select>
-          </div>
-          <div>
-            <label for="tp_taxe_professionne" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">TP (Taxe Professionnelle)</label>
-            <input id="tp_taxe_professionne" [(ngModel)]="form().tp" name="tp" type="text" placeholder="TP number" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div class="lg:col-span-3">
-            <label for="tva_vat_status" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">TVA / VAT Status</label>
-            <div class="flex flex-wrap gap-4">
-              @for (option of vatOptions; track option) {
-                <label for="label_11" class="flex items-center gap-2 text-sm text-zinc-600 cursor-pointer badge rounded-lg px-3 py-1.5">
-                  <input id="label_11" type="checkbox" [checked]="form().vatStatus.includes(option)" (change)="toggleVat(option)"
-                    class="w-4 h-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-700">
-                  {{ option }}
-                </label>
-              }
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Section 3: Corporate Hierarchy -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center gap-2.5 pb-3 border-b border-white/30">
-          <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-            <mat-icon class="text-[18px]">account_tree</mat-icon>
-          </div>
-          <h3 class="text-base font-bold text-zinc-800">3. Corporate Hierarchy</h3>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label for="organization_type" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Organization Type</label>
-            <select id="organization_type" [(ngModel)]="form().orgType" name="orgType" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-              <option value="Headquarter">Headquarter</option>
-              <option value="Subsidiary">Subsidiary</option>
-              <option value="Branch">Branch</option>
-            </select>
-          </div>
-          <div class="md:col-span-2">
-            <label for="parent_account" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Parent Account</label>
-            <select id="parent_account" [(ngModel)]="form().parentAccountId" name="parentAccountId" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-              <option [ngValue]="null">None (standalone)</option>
-              @for (card of existingCards(); track card.id) {
-                @if (card.id !== form().id) {
-                  <option [ngValue]="card.id">{{ card.name }} ({{ card.accountId }})</option>
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'nx.cc.s2' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2 min-[1024px]:grid-cols-4">
+            <label><span class="field-label">ICE *</span><input class="field num" name="ice" [(ngModel)]="form().ice" maxlength="15" inputmode="numeric" [placeholder]="'nx.cc.ice.ph' | translate" (input)="onIceInput($event)" />
+              @if (iceError(); as err) { <span class="field-error" role="alert">{{ err | translate }}</span> }</label>
+            <label><span class="field-label">{{ 'nx.cc.if' | translate }} *</span><input class="field" name="ifField" [(ngModel)]="form().ifField" placeholder="IF" /></label>
+            <label><span class="field-label">{{ 'nx.cc.rc' | translate }} *</span><input class="field" name="rc" [(ngModel)]="form().rc" [placeholder]="'nx.cc.rc.ph' | translate" /></label>
+            <label><span class="field-label">{{ 'nx.cc.rcCity' | translate }}</span>
+              <select class="field" name="rcCity" [(ngModel)]="form().rcCity"><option value="">{{ 'nx.cc.selectCity' | translate }}</option>@for (city of cities; track city) { <option [value]="city">{{ city }}</option> }</select></label>
+            <label><span class="field-label">{{ 'nx.cc.tp' | translate }}</span><input class="field" name="tp" [(ngModel)]="form().tp" [placeholder]="'nx.cc.tp.ph' | translate" /></label>
+            <fieldset class="m-0 border-0 p-0 min-[1024px]:col-span-3"><legend class="field-label p-0">{{ 'nx.cc.vat' | translate }}</legend>
+              <div class="flex flex-wrap gap-1.5">
+                @for (option of vatOptions; track option) {
+                  <label class="chip chip-white h-9 cursor-pointer gap-2 px-3"><input type="checkbox" class="accent-black" [checked]="form().vatStatus.includes(option)" (change)="toggleVat(option)" />{{ en('vat', option) | translate }}</label>
                 }
-              }
-            </select>
+              </div></fieldset>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- Section 4: Addresses -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center justify-between pb-3 border-b border-white/30">
-          <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-              <mat-icon class="text-[18px]">location_on</mat-icon>
-            </div>
-            <h3 class="text-base font-bold text-zinc-800">4. Addresses</h3>
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'nx.cc.s3' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2">
+            <label><span class="field-label">{{ 'nx.cc.orgType' | translate }}</span>
+              <select class="field" name="orgType" [(ngModel)]="form().orgType">@for (o of ['Headquarter', 'Subsidiary', 'Branch']; track o) { <option [value]="o">{{ 'nx.e.org.' + o | translate }}</option> }</select></label>
+            <label><span class="field-label">{{ 'nx.cc.parent' | translate }}</span>
+              <select class="field" name="parentAccountId" [(ngModel)]="form().parentAccountId"><option [ngValue]="null">{{ 'nx.cc.parent.none' | translate }}</option>
+                @for (card of existingCards(); track card.id) { @if (card.id !== form().id) { <option [ngValue]="card.id">{{ card.name }} ({{ card.accountId }})</option> } }</select></label>
           </div>
-          <button (click)="addAddress()" class="btn-secondary rounded-xl px-3.5 py-2 text-sm font-semibold text-zinc-900 flex items-center gap-1.5">
-            <mat-icon class="text-[18px] w-[18px] h-[18px]">add_circle</mat-icon>
-            Add Address
-          </button>
-        </div>
-        <div class="overflow-x-auto -mx-2">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="text-xs text-zinc-400 font-semibold uppercase tracking-wider border-b border-white/30">
-                <th class="text-left py-2.5 px-2">Type</th>
-                <th class="text-left py-2.5 px-2">Street Address</th>
-                <th class="text-left py-2.5 px-2">Zone Industrielle</th>
-                <th class="text-left py-2.5 px-2">Postal Code</th>
-                <th class="text-left py-2.5 px-2">City</th>
-                <th class="text-center py-2.5 px-2">Primary</th>
-                <th class="text-center py-2.5 w-10">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (addr of form().addresses; track addr.id; let i = $index) {
-                <tr class="border-b border-white/20 hover:bg-white/30 transition-colors">
-                  <td class="py-2.5 px-2">
-                    <select [(ngModel)]="addr.addressType" [name]="'addrType' + i" class="w-36 input-field rounded-lg p-1.5 text-xs outline-none bg-transparent">
-                      <option value="Siège Social / Fiscal">Siège Social / Fiscal</option>
-                      <option value="Delivery">Delivery</option>
-                      <option value="Warehouse">Warehouse</option>
-                      <option value="Billing">Billing</option>
-                    </select>
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="addr.streetAddress" [name]="'addrStreet' + i" type="text" placeholder="N°, Boulevard, Rue, Étage" class="w-44 input-field rounded-lg p-1.5 text-xs outline-none">
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="addr.industrialZone" [name]="'addrZone' + i" type="text" placeholder="e.g. ZI Sapino" class="w-32 input-field rounded-lg p-1.5 text-xs outline-none">
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="addr.postalCode" [name]="'addrPostal' + i" type="text" maxlength="5" placeholder="20000" class="w-20 input-field rounded-lg p-1.5 text-xs outline-none font-mono">
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <select [(ngModel)]="addr.city" [name]="'addrCity' + i" class="w-28 input-field rounded-lg p-1.5 text-xs outline-none bg-transparent">
-                      @for (city of cities; track city) {
-                        <option [value]="city">{{ city }}</option>
-                      }
-                    </select>
-                  </td>
-                  <td class="py-2.5 px-2 text-center">
-                    <input type="radio" [name]="'primaryAddr'" [checked]="addr.isPrimary" (change)="setPrimaryAddress(i)"
-                      class="w-4 h-4 text-zinc-900 border-zinc-300 focus:ring-zinc-700">
-                  </td>
-                  <td class="py-2.5 px-2 text-center">
-                    <button (click)="removeAddress(i)" title="Remove address" class="w-7 h-7 rounded-lg btn-secondary flex items-center justify-center text-zinc-400 hover:text-zinc-700 transition-colors">
-                      <mat-icon class="text-[16px] w-[16px] h-[16px]">remove_circle</mat-icon>
-                    </button>
-                  </td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="7" class="py-10 text-center text-zinc-400 text-sm">No addresses added yet.</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      </section>
+        </section>
 
-      <!-- Section 5: Company Contact Information -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center gap-2.5 pb-3 border-b border-white/30">
-          <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-            <mat-icon class="text-[18px]">contact_phone</mat-icon>
-          </div>
-          <h3 class="text-base font-bold text-zinc-800">5. Company Contact Information</h3>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label for="main_phone" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Main Phone</label>
-            <input id="main_phone" [(ngModel)]="form().mainPhone" name="mainPhone" type="text" placeholder="+212 5XX XX XX XX"
-              (input)="onPhoneInput($event)"
-              class="w-full input-field rounded-xl p-2.5 text-sm outline-none font-mono">
-            <p class="text-zinc-400 text-xs mt-1.5">Format: +212 X XX XX XX XX</p>
-          </div>
-          <div>
-            <label for="corporate_email" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Corporate Email</label>
-            <input id="corporate_email" [(ngModel)]="form().corporateEmail" name="corporateEmail" type="email" placeholder="contact@client.ma" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-          <div>
-            <label for="website_url" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Website URL</label>
-            <input id="website_url" [(ngModel)]="form().websiteUrl" name="websiteUrl" type="url" placeholder="https://www.client.ma" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-          </div>
-        </div>
-      </section>
+        @if (groupsStore.enabled()) {
+          <section class="card px-5 py-4">
+            <app-ledger-partner-groups side="BOTH" [(customerGroupId)]="groups().customerGroupId" [(supplierGroupId)]="groups().supplierGroupId" [(businessGroupId)]="groups().businessGroupId" />
+          </section>
+        }
 
-      <!-- Section 6: Associated Personnel -->
-      <section class="card rounded-2xl p-6 space-y-5">
-        <div class="flex items-center justify-between pb-3 border-b border-white/30">
-          <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-lg bg-zinc-200/60 text-zinc-900 flex items-center justify-center">
-              <mat-icon class="text-[18px]">people</mat-icon>
-            </div>
-            <h3 class="text-base font-bold text-zinc-800">6. Associated Personnel</h3>
+        <section class="card px-5 py-4">
+          <div class="flex items-center justify-between gap-2"><h2 class="card-title">{{ 'nx.cc.s4' | translate }}</h2>
+            <button type="button" class="btn btn-white btn-sm" (click)="addAddress()"><app-icon name="add" [size]="16" /> {{ 'nx.cc.addAddress' | translate }}</button></div>
+          <div class="hscroll mt-2">
+            <table class="ptable">
+              <thead><tr><th>{{ 'nx.col.type' | translate }}</th><th>{{ 'nx.cc.street' | translate }}</th><th>{{ 'nx.cc.zone' | translate }}</th><th>{{ 'nx.cc.postal' | translate }}</th><th>{{ 'nx.cc.city' | translate }}</th><th class="text-center">{{ 'nx.cc.primary' | translate }}</th><th class="w-10"><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th></tr></thead>
+              <tbody>
+                @for (addr of form().addresses; track addr.id; let i = $index) {
+                  <tr>
+                    <td><select class="field min-w-44 bg-white" [name]="'addrType' + i" [(ngModel)]="addr.addressType" [attr.aria-label]="'nx.col.type' | translate">@for (o of addressTypes; track o) { <option [value]="o">{{ en('addr', o) | translate }}</option> }</select></td>
+                    <td><input class="field min-w-52 bg-white" [name]="'addrStreet' + i" [(ngModel)]="addr.streetAddress" [placeholder]="'nx.cc.street.ph' | translate" [attr.aria-label]="'nx.cc.street' | translate" /></td>
+                    <td><input class="field min-w-36 bg-white" [name]="'addrZone' + i" [(ngModel)]="addr.industrialZone" [placeholder]="'nx.cc.zone.ph' | translate" [attr.aria-label]="'nx.cc.zone' | translate" /></td>
+                    <td><input class="field num min-w-24 bg-white" [name]="'addrPostal' + i" [(ngModel)]="addr.postalCode" maxlength="5" placeholder="20000" [attr.aria-label]="'nx.cc.postal' | translate" /></td>
+                    <td><select class="field min-w-36 bg-white" [name]="'addrCity' + i" [(ngModel)]="addr.city" [attr.aria-label]="'nx.cc.city' | translate">@for (city of cities; track city) { <option [value]="city">{{ city }}</option> }</select></td>
+                    <td class="text-center"><input type="radio" class="accent-black" name="primaryAddr" [checked]="addr.isPrimary" (change)="setPrimaryAddress(i)" [attr.aria-label]="'nx.cc.primary' | translate" /></td>
+                    <td><button type="button" class="btn btn-surface btn-icon btn-sm w-8" (click)="removeAddress(i)" [attr.aria-label]="'nx.cc.removeAddress' | translate" [title]="'nx.cc.removeAddress' | translate"><app-icon name="remove_circle" [size]="16" /></button></td>
+                  </tr>
+                } @empty { <tr><td colspan="7" class="py-5 text-center text-[12px] text-secondary">{{ 'nx.cc.noAddress' | translate }}</td></tr> }
+              </tbody>
+            </table>
           </div>
-          <button (click)="addPersonnel()" class="btn-secondary rounded-xl px-3.5 py-2 text-sm font-semibold text-zinc-900 flex items-center gap-1.5">
-            <mat-icon class="text-[18px] w-[18px] h-[18px]">add_circle</mat-icon>
-            Add Person
-          </button>
-        </div>
-        <div class="overflow-x-auto -mx-2">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="text-xs text-zinc-400 font-semibold uppercase tracking-wider border-b border-white/30">
-                <th class="text-left py-2.5 px-2">Full Name</th>
-                <th class="text-left py-2.5 px-2">Job Title</th>
-                <th class="text-left py-2.5 px-2">Direct Mobile</th>
-                <th class="text-left py-2.5 px-2">Direct Email</th>
-                <th class="text-center py-2.5 px-2">Primary</th>
-                <th class="text-center py-2.5 w-10">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (person of form().personnel; track person.id; let i = $index) {
-                <tr class="border-b border-white/20 hover:bg-white/30 transition-colors">
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="person.fullName" [name]="'personName' + i" type="text" placeholder="First and Last Name" class="w-40 input-field rounded-lg p-1.5 text-xs outline-none">
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <select [(ngModel)]="person.jobTitle" [name]="'personTitle' + i" class="w-32 input-field rounded-lg p-1.5 text-xs outline-none bg-transparent">
-                      @for (title of jobTitles; track title) {
-                        <option [value]="title">{{ title }}</option>
-                      }
-                    </select>
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="person.directMobile" [name]="'personMobile' + i" type="text" placeholder="+212 6XX XX XX XX"
-                      class="w-36 input-field rounded-lg p-1.5 text-xs outline-none font-mono">
-                  </td>
-                  <td class="py-2.5 px-2">
-                    <input [(ngModel)]="person.directEmail" [name]="'personEmail' + i" type="email" placeholder="name@client.ma" class="w-40 input-field rounded-lg p-1.5 text-xs outline-none">
-                  </td>
-                  <td class="py-2.5 px-2 text-center">
-                    <input type="radio" [name]="'primaryPerson'" [checked]="person.isPrimary" (change)="setPrimaryPerson(i)"
-                      class="w-4 h-4 text-zinc-900 border-zinc-300 focus:ring-zinc-700">
-                  </td>
-                  <td class="py-2.5 px-2 text-center">
-                    <button (click)="removePersonnel(i)" title="Remove personnel" class="w-7 h-7 rounded-lg btn-secondary flex items-center justify-center text-zinc-400 hover:text-zinc-700 transition-colors">
-                      <mat-icon class="text-[16px] w-[16px] h-[16px]">remove_circle</mat-icon>
-                    </button>
-                  </td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="6" class="py-10 text-center text-zinc-400 text-sm">No personnel added yet.</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  `
+        </section>
+
+        <section class="card px-5 py-4">
+          <h2 class="card-title">{{ 'nx.cc.s5' | translate }}</h2>
+          <div class="mt-3 grid gap-3 min-[768px]:grid-cols-3">
+            <label><span class="field-label">{{ 'nx.cc.mainPhone' | translate }}</span><input class="field num" name="mainPhone" [(ngModel)]="form().mainPhone" placeholder="+212 5XX XX XX XX" (input)="onPhoneInput($event)" dir="ltr" />
+              <span class="mt-1 block text-[11px] text-secondary">{{ 'nx.cc.phoneHint' | translate }}</span></label>
+            <label><span class="field-label">{{ 'nx.cc.email' | translate }}</span><input class="field" type="email" name="corporateEmail" [(ngModel)]="form().corporateEmail" placeholder="contact@client.ma" /></label>
+            <label><span class="field-label">{{ 'nx.cc.website' | translate }}</span><input class="field" type="url" name="websiteUrl" [(ngModel)]="form().websiteUrl" placeholder="https://www.client.ma" /></label>
+          </div>
+        </section>
+
+        <section class="card px-5 py-4">
+          <div class="flex items-center justify-between gap-2"><h2 class="card-title">{{ 'nx.cc.s6' | translate }}</h2>
+            <button type="button" class="btn btn-white btn-sm" (click)="addPersonnel()"><app-icon name="person_add" [size]="16" /> {{ 'nx.cc.addPerson' | translate }}</button></div>
+          <div class="hscroll mt-2">
+            <table class="ptable">
+              <thead><tr><th>{{ 'nx.cc.fullName' | translate }}</th><th>{{ 'nx.cc.jobTitle' | translate }}</th><th>{{ 'nx.cc.mobile' | translate }}</th><th>{{ 'nx.cc.directEmail' | translate }}</th><th class="text-center">{{ 'nx.cc.primary' | translate }}</th><th class="w-10"><span class="sr-only">{{ 'nx.p.col.actions' | translate }}</span></th></tr></thead>
+              <tbody>
+                @for (person of form().personnel; track person.id; let i = $index) {
+                  <tr>
+                    <td><input class="field min-w-48 bg-white" [name]="'personName' + i" [(ngModel)]="person.fullName" [placeholder]="'nx.cc.fullName.ph' | translate" [attr.aria-label]="'nx.cc.fullName' | translate" /></td>
+                    <td><select class="field min-w-48 bg-white" [name]="'personTitle' + i" [(ngModel)]="person.jobTitle" [attr.aria-label]="'nx.cc.jobTitle' | translate">@for (title of jobTitles; track title) { <option [value]="title">{{ en('job', title) | translate }}</option> }</select></td>
+                    <td><input class="field num min-w-44 bg-white" [name]="'personMobile' + i" [(ngModel)]="person.directMobile" placeholder="+212 6XX XX XX XX" dir="ltr" [attr.aria-label]="'nx.cc.mobile' | translate" /></td>
+                    <td><input class="field min-w-48 bg-white" type="email" [name]="'personEmail' + i" [(ngModel)]="person.directEmail" placeholder="name@client.ma" [attr.aria-label]="'nx.cc.directEmail' | translate" /></td>
+                    <td class="text-center"><input type="radio" class="accent-black" name="primaryPerson" [checked]="person.isPrimary" (change)="setPrimaryPerson(i)" [attr.aria-label]="'nx.cc.primary' | translate" /></td>
+                    <td><button type="button" class="btn btn-surface btn-icon btn-sm w-8" (click)="removePersonnel(i)" [attr.aria-label]="'nx.cc.removePerson' | translate" [title]="'nx.cc.removePerson' | translate"><app-icon name="remove_circle" [size]="16" /></button></td>
+                  </tr>
+                } @empty { <tr><td colspan="6" class="py-5 text-center text-[12px] text-secondary">{{ 'nx.cc.noPerson' | translate }}</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- General ledger: advance invoices and advance payments not used yet. -->
+        @if (clientId() && isExisting()) {
+          <app-open-advances [partnerId]="clientId()" />
+        }
+
+        <!-- General ledger: the partner's statement (customer or supplier, from the partner type). -->
+        @if (statementSide(); as side) {
+          @if (clientId() && isExisting() && state.hasAuthority('LEDGER_READ')) {
+            <section class="card px-5 py-4">
+              <app-partner-statement [partnerId]="clientId()" [type]="side" [heading]="true" />
+            </section>
+          }
+        }
+
+        <!-- Practice: documents asked from this client, and who can sign in to the client portal. -->
+        @if (clientId() && (isExisting() || isCustomer()) && state.hasAuthority('PARTNERS_READ')) {
+          <app-client-checklists [partnerId]="clientId()" />
+          <app-client-portal-access [partnerId]="clientId()" />
+        }
+      </div>
+    </app-page>
+  `,
 })
 export class CustomerCardComponent implements OnInit {
   state = inject(CrmStateService);
   route = inject(ActivatedRoute);
   router = inject(Router);
+  private api = inject(ApiService);
 
   cities = MOROCCAN_CITIES;
   jobTitles = JOB_TITLES;
   vatOptions: VatStatus[] = ['Standard', 'No VAT', 'Export Trade'];
 
   partnerId = '';
+  /** The client shown, as a signal for the checklist and portal-access sections. */
+  clientId = signal('');
   isExisting = signal(false);
 
   form = signal<CustomerCard>(this.emptyCard());
@@ -349,8 +186,23 @@ export class CustomerCardComponent implements OnInit {
   iceError = signal<string | null>(null);
 
   partner = computed(() => this.state.partners().find(p => p.id === this.partnerId));
+  /** Fetched by id: after a reload the shared partner list only holds leads. */
+  private fetchedType = signal<string | null>(null);
+  isCustomer = computed(() => (this.fetchedType() ?? this.partner()?.type ?? '').toString().toUpperCase() === 'CUSTOMER');
+
+  /** The statement's side: a customer's receivable, or a supplier's payable; none for leads and prospects. */
+  statementSide = computed<PartnerSide | null>(() => {
+    const t = (this.fetchedType() ?? this.partner()?.type ?? '').toString().toUpperCase();
+    return t === 'CUSTOMER' ? 'CUSTOMER' : t === 'VENDOR' || t === 'SUPPLIER' ? 'SUPPLIER' : null;
+  });
 
   existingCards = computed(() => this.state.customerCards());
+
+  groupsStore = inject(LedgerGroupsStore);
+  /** The partner's posting groups, edited in place by the accounting section. */
+  groups = signal<{ customerGroupId: string | null; supplierGroupId: string | null; businessGroupId: string | null }>(
+    { customerGroupId: null, supplierGroupId: null, businessGroupId: null });
+  private loadedGroups = JSON.stringify(this.groups());
 
   constructor() {
     // Applies the card once it arrives from the backend, covering the case where
@@ -368,6 +220,24 @@ export class CustomerCardComponent implements OnInit {
   ngOnInit() {
     this.route.paramMap.subscribe(params => {
       this.partnerId = params.get('id') || '';
+      this.clientId.set(this.partnerId);
+      this.fetchedType.set(null);
+      if (this.partnerId) {
+        this.api.getPartner(this.partnerId).subscribe({
+          next: p => {
+            this.fetchedType.set(String(p?.type ?? ''));
+            const raw = (p ?? {}) as unknown as Record<string, string | null | undefined>;
+            const g = {
+              customerGroupId: raw['customerGroupId'] ?? raw['customer_group_id'] ?? null,
+              supplierGroupId: raw['supplierGroupId'] ?? raw['supplier_group_id'] ?? null,
+              businessGroupId: raw['businessGroupId'] ?? raw['business_group_id'] ?? null,
+            };
+            this.groups.set(g);
+            this.loadedGroups = JSON.stringify(g);
+          },
+          error: () => this.fetchedType.set(null),
+        });
+      }
       this.state.loadCustomerCard(this.partnerId);
       const existing = this.state.getCustomerCard(this.partnerId);
       if (existing) {
@@ -438,7 +308,7 @@ export class CustomerCardComponent implements OnInit {
     input.value = val;
     this.form().ice = val;
     if (val.length > 0 && val.length !== 15) {
-      this.iceError.set('ICE must be exactly 15 digits');
+      this.iceError.set('nx.cc.iceError');
     } else {
       this.iceError.set(null);
     }
@@ -527,10 +397,30 @@ export class CustomerCardComponent implements OnInit {
       this.state.convertToCustomer(this.partnerId);
     }
     this.state.saveCustomerCard(this.form());
+    if (this.groupsStore.enabled() && JSON.stringify(this.groups()) !== this.loadedGroups) {
+      this.state.updatePartner(this.partnerId, { ...this.groups() });
+    }
     this.goBack();
   }
 
   goBack() {
     this.router.navigateByUrl('/partners');
   }
+
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  addressTypes = ['Siège Social / Fiscal', 'Delivery', 'Warehouse', 'Billing'];
+  en(group: string, value: string): string { return `nx.e.${group}.${String(value).replace(/[^A-Za-z0-9]/g, '')}`; }
+
+  // Voice commands of this page (voice/commands/partners.commands.ts) act through these.
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'card.save': () => this.saveCard(),
+    'card.cancel': () => this.goBack(),
+    'card.address.add': () => this.addAddress(),
+    'card.person.add': name => { this.addPersonnel(); if (name) this.form().personnel[this.form().personnel.length - 1].fullName = String(name); },
+    'card.set': (field, value) => {
+      const f = this.form() as unknown as Record<string, unknown>;
+      f[String(field)] = field === 'ice' ? String(value).replace(/\D/g, '').slice(0, 15) : String(value);
+      this.form.set({ ...this.form() });
+    },
+  }));
 }

@@ -1,1063 +1,516 @@
-import { Component, inject, signal, computed, effect } from '@angular/core';
-import { Router } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
+import { TrashButtonComponent } from '../shared/trash/trash-button.component';
+import { Component, DestroyRef, inject, signal, computed, effect } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
 import { CrmStateService, Lead, LeadActivity, LeadAttachment, CrmUser } from '../services/crm-state.service';
 import { PartnersService, Partner } from '../services/domains/partners.service';
 import { ApiService } from '../services/api.service';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { CreatedByBadgeComponent } from '../shared/created-by-badge.component';
-import { UserAvatarComponent } from '../shared/user-avatar.component';
-import { DataStatusBannerComponent } from '../shared/data-status-banner.component';
-import { PaginatorComponent } from '../shared/paginator.component';
+import { ToastService } from '../services/toast.service';
+import { TranslationService } from '../services/translation.service';
+import { ConfirmService } from '../shared/ui/confirm.service';
+import { csvCell } from '../shared/csv.util';
+import { TranslatePipe } from '../pipes/translate.pipe';
+import { PageComponent } from '../kit/page.component';
+import { KpiCardComponent } from '../kit/kpi-card.component';
+import { SegmentedComponent, SegOption } from '../kit/segmented.component';
+import { PaginatorComponent } from '../kit/paginator.component';
+import { DialogComponent } from '../kit/dialog.component';
+import { DrawerComponent } from '../kit/drawer.component';
+import { AvatarComponent } from '../kit/avatar.component';
+import { IconComponent } from '../kit/icon.component';
+import { EmptyComponent } from '../kit/pending.component';
+import { LedgerPartnerGroupsComponent } from './ledger/ledger-partner-groups.component';
+import { ImportLeadsComponent } from './partners/import-leads.component';
+import { VoiceRegistry } from '../voice/voice-registry.service';
+import { VoiceError } from '../voice/voice.service';
+import { normalize } from '../voice/voice-parser';
 
+import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
+
+/** Customers tab: the partner directory (customers, leads and prospects, suppliers). Logic carried over from bento-crm. */
 @Component({
   selector: 'app-partners',
-  imports: [MatIconModule, CommonModule, FormsModule, CreatedByBadgeComponent, UserAvatarComponent, DataStatusBannerComponent, PaginatorComponent],
+  imports: [FormsModule, TranslatePipe, TrashButtonComponent, PageComponent, KpiCardComponent, SegmentedComponent, PaginatorComponent, DialogComponent, DrawerComponent, AvatarComponent, IconComponent, EmptyComponent,
+    LedgerPartnerGroupsComponent, ImportLeadsComponent],
   template: `
-    <div class="space-y-8">
+    <app-page [label]="hero().label" [figure]="hero().figure" [trailing]="hero().trailing" [action]="canCreate() ? hero().action : ''" [loading]="state.partnersLoading()"
+      (act)="activeTab() === 'Lead' ? openAddLeadModal() : openCreateModal()">
+
+      @if (state.partnersError(); as err) {
+        <p class="card mb-2 flex items-center gap-2 px-5 py-3 text-[13px] text-danger" role="alert"><app-icon name="error" [size]="18" /> {{ 'nx.p.loadFailed' | translate }}</p>
+      }
+
+      <!-- Leads and prospects share the Leads pill. -->
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+        @if (activeTab() === 'Lead' || activeTab() === 'Prospect') {
+          <app-segmented class="w-[min(360px,100%)]" [options]="leadTabs()" [value]="activeTab()" (valueChange)="pickTab($event)" />
+        }
+        <div class="ms-auto flex items-center gap-2">
+          @if (activeTab() === 'Lead' && canCreate()) {
+            <button type="button" class="btn btn-white" (click)="importOpen.set(true)"><app-icon name="upload_file" [size]="18" /> {{ 'nx.p.import' | translate }}</button>
+          }
+          <app-trash-button type="partners" (restored)="trashRestored()" />
+        </div>
+      </div>
+
       @if (state.partnersLoading()) {
-        @if (activeTab() === 'Lead') {
-          <app-data-status-banner [loading]="true" [variant]="'rows'" [columns]="10" [rows]="8" />
-        } @else {
-          <app-data-status-banner [loading]="true" [variant]="'tiles'" [tiles]="6" />
-        }
-      }
-      @if (state.partnersError()) {
-        <app-data-status-banner [error]="state.partnersError()" />
-      }
-      <div class="flex gap-5 sm:gap-6 border-b border-zinc-200">
-        <button
-          (click)="activeTab.set('Lead'); state.breadcrumbLabel.set('Leads')"
-          [class]="activeTab() === 'Lead' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'"
-          class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap"
-        >
-          <mat-icon class="text-[18px] w-[18px] h-[18px]">filter_alt</mat-icon>
-          Leads
-          <span class="text-xs">{{ state.leadsData().length }}</span>
-        </button>
-        <button
-          (click)="activeTab.set('Customer'); state.breadcrumbLabel.set('Customers'); partnersPage.set(1)"
-          [class]="activeTab() === 'Customer' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'"
-          class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap"
-        >
-          <mat-icon class="text-[18px] w-[18px] h-[18px]">people</mat-icon>
-          Customers
-          <span class="text-xs">{{ customers().length }}</span>
-        </button>
-        <button
-          (click)="activeTab.set('Prospect'); state.breadcrumbLabel.set('Prospects'); partnersPage.set(1)"
-          [class]="activeTab() === 'Prospect' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'"
-          class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap"
-        >
-          <mat-icon class="text-[18px] w-[18px] h-[18px]">person_search</mat-icon>
-          Prospects
-          <span class="text-xs">{{ prospects().length }}</span>
-        </button>
-        <button
-          (click)="activeTab.set('Vendor'); state.breadcrumbLabel.set('Vendors'); partnersPage.set(1)"
-          [class]="activeTab() === 'Vendor' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-400 hover:text-zinc-600'"
-          class="px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap"
-        >
-          <mat-icon class="text-[18px] w-[18px] h-[18px]">store</mat-icon>
-          Vendors
-          <span class="text-xs">{{ vendors().length }}</span>
-        </button>
-      </div>
+        <div class="card grid gap-2 p-5" aria-busy="true">@for (i of [1,2,3,4,5,6]; track i) { <div class="skeleton h-10"></div> }</div>
+      } @else if (activeTab() === 'Lead') {
+        <div class="grid grid-cols-2 gap-2 min-[1024px]:grid-cols-4">
+          <app-kpi-card [value]="'' + totalLeadsCount()" [label]="'nx.p.kpi.total' | translate" />
+          <app-kpi-card [value]="'' + qualifiedLeadsCount()" [label]="'nx.p.kpi.qualified' | translate" />
+          <app-kpi-card [value]="avgLeadScore() + ' %'" [label]="'nx.p.kpi.score' | translate" />
+          <app-kpi-card [value]="conversionRate() + ' %'" [label]="'nx.p.kpi.conversion' | translate" />
+        </div>
 
-      <!-- Page Header actions -->
-      <div class="flex justify-end">
-        @if (canCreate()) {
-        @if (activeTab() === 'Lead') {
-          <button (click)="openAddLeadModal()" class="bg-zinc-900 hover:bg-zinc-950 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shadow-lg shadow-zinc-300">
-            <mat-icon class="w-5 h-5 text-[20px]! leading-none! flex items-center justify-center">add</mat-icon>
-            Add New Lead
-          </button>
-        } @else {
-          <button (click)="openCreateModal()" class="bg-zinc-900 hover:bg-zinc-950 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shadow-lg shadow-zinc-300">
-            <mat-icon class="w-5 h-5 text-[20px]! leading-none! flex items-center justify-center">person_add</mat-icon>
-            New {{activeTab()}}
-          </button>
-        }
-        }
-      </div>
-
-      @if (!state.partnersLoading()) {
-        @if (activeTab() === 'Lead') {
-          <!-- Leads Management -->
-          <div class="space-y-6">
-            <!-- KPI Metrics Dashboard -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div class="card rounded-2xl p-4 lg:p-5 flex items-center justify-between">
-                <div class="space-y-1">
-                  <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Total Leads</span>
-                  <div class="text-lg sm:text-xl lg:text-2xl font-bold text-zinc-900 truncate">{{ totalLeadsCount() }}</div>
-                </div>
-                <div class="p-3 icon-badge-primary rounded-xl">
-                  <mat-icon class="w-6 h-6 text-[24px]! leading-none!">people_outline</mat-icon>
-                </div>
-              </div>
-              <div class="card rounded-2xl p-4 lg:p-5 flex items-center justify-between">
-                <div class="space-y-1">
-                  <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Qualified Leads</span>
-                  <div class="text-lg sm:text-xl lg:text-2xl font-bold text-zinc-900 truncate">{{ qualifiedLeadsCount() }}</div>
-                </div>
-                <div class="p-3 icon-badge-primary rounded-xl">
-                  <mat-icon class="w-6 h-6 text-[24px]! leading-none!">verified_user</mat-icon>
-                </div>
-              </div>
-              <div class="card rounded-2xl p-4 lg:p-5 flex items-center justify-between">
-                <div class="space-y-1">
-                  <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Avg Lead Score</span>
-                  <div class="text-lg sm:text-xl lg:text-2xl font-bold text-zinc-900 truncate">{{ avgLeadScore() }}%</div>
-                </div>
-                <div class="p-3 icon-badge-primary rounded-xl">
-                  <mat-icon class="w-6 h-6 text-[24px]! leading-none!">star_outline</mat-icon>
-                </div>
-              </div>
-              <div class="card rounded-2xl p-4 lg:p-5 flex items-center justify-between">
-                <div class="space-y-1">
-                  <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Conversion Rate</span>
-                  <div class="text-lg sm:text-xl lg:text-2xl font-bold text-zinc-900 truncate">{{ conversionRate() }}%</div>
-                </div>
-                <div class="p-3 icon-badge-primary rounded-xl">
-                  <mat-icon class="w-6 h-6 text-[24px]! leading-none!">trending_up</mat-icon>
-                </div>
-              </div>
-            </div>
-
-            <!-- Filters & Data Table -->
-            <div class="card rounded-2xl overflow-hidden">
-              <div class="p-5 border-b border-white/30 flex flex-wrap gap-4 items-center justify-between">
-                <div class="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-                  <div class="relative flex-1 sm:w-64">
-                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-zinc-400 pointer-events-none">
-                      <mat-icon class="w-5 h-5 text-[20px]!">search</mat-icon>
-                    </span>
-                    <input
-                      [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event); currentPage.set(1)"
-                      type="text"
-                      placeholder="Search name, company..."
-                      class="w-full input-field rounded-xl pl-10! pr-4! py-2! text-sm outline-none placeholder:text-zinc-400"
-                    >
-                  </div>
-                  <select [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); currentPage.set(1)" class="input-field rounded-xl px-3 py-2 text-sm outline-none bg-transparent">
-                    <option value="">All Statuses</option>
-                    <option value="New">New</option>
-                    <option value="Contacted">Contacted</option>
-                    <option value="Attempted Contact">Attempted Contact</option>
-                    <option value="Meeting Scheduled">Meeting Scheduled</option>
-                    <option value="Qualified">Qualified</option>
-                    <option value="Proposal Requested">Proposal Requested</option>
-                    <option value="Converted">Converted</option>
-                    <option value="Lost">Lost</option>
-                    <option value="Disqualified">Disqualified</option>
-                  </select>
-                  <select [ngModel]="priorityFilter()" (ngModelChange)="priorityFilter.set($event); currentPage.set(1)" class="input-field rounded-xl px-3 py-2 text-sm outline-none bg-transparent">
-                    <option value="">All Priorities</option>
-                    <option value="High">High</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Low">Low</option>
-                  </select>
-                </div>
-                <div class="text-xs text-zinc-400 font-semibold uppercase">
-                  Showing {{ pageStart() }}-{{ pageEnd() }} of {{ filteredLeads().length }} leads
-                </div>
-              </div>
-
-              <!-- Table -->
-              <div class="overflow-x-auto">
-                <table class="min-w-full">
-                  <thead>
-                    <tr class="border-b border-white/20">
-                      <th scope="col" class="px-3 py-3 text-left w-8">
-                        <input type="checkbox" [checked]="paginatedLeads().length > 0 && selectedLeadIds().size === paginatedLeads().length" (change)="toggleSelectAllLeads($event)" class="w-4 h-4 rounded border-zinc-300 cursor-pointer" />
-                      </th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Lead</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Company</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Qual.</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Score</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Origin</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Owner</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Status</th>
-                      <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Action</th>
-                      <th scope="col" class="px-3 py-3 text-center text-meta font-bold text-zinc-400 uppercase tracking-wider">View</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (lead of paginatedLeads(); track lead.id) {
-                      <tr class="border-b border-white/10 hover:bg-white/30 transition-colors group">
-                        <td class="px-3 py-2.5 whitespace-nowrap" (click)="$event.stopPropagation()">
-                          <input type="checkbox" [checked]="isLeadSelected(lead.id)" (change)="toggleLeadSelect(lead.id, $event)" class="w-4 h-4 rounded border-zinc-300 cursor-pointer" />
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap">
-                          <div class="flex items-center gap-2">
-                            <div class="h-8 w-8 bg-zinc-100 text-zinc-950 font-bold rounded-lg text-meta flex items-center justify-center shrink-0">
-                              {{ getInitials(lead.name) }}
-                            </div>
-                            <div class="min-w-0">
-                              <button (click)="selectLead(lead)" class="table-name-link text-xs font-semibold text-zinc-900 group-hover:text-zinc-900 transition-colors truncate max-w-[120px] block text-left" [title]="'View ' + lead.name">{{ lead.name }}</button>
-                              <div class="text-meta text-zinc-400">{{ lead.id }}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap">
-                          <div class="text-xs font-semibold text-zinc-800 truncate max-w-[130px]">{{ lead.companyName }}</div>
-                          <div class="text-meta text-zinc-400 truncate max-w-[130px]">{{ lead.company?.city || 'No city' }}, {{ lead.company?.country || 'No country' }}</div>
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap" (click)="$event.stopPropagation()">
-                          @if (canWrite()) {
-                            <select [ngModel]="lead.qualification" (ngModelChange)="onQualificationChange(lead.id, $event)" (click)="$event.stopPropagation()" [class]="getQualificationClass(lead.qualification)" class="px-1.5 py-0.5 text-meta font-bold uppercase rounded-md badge border cursor-pointer focus:outline-none" title="Change qualification">
-                              @for (q of leadQualificationOptions; track q) { <option [value]="q">{{ q }}</option> }
-                            </select>
-                          } @else {
-                            <span class="px-1.5 py-0.5 text-meta font-bold uppercase rounded-md badge border" [class]="getQualificationClass(lead.qualification)">
-                              {{ lead.qualification }}
-                            </span>
-                          }
-                          <div class="flex items-center gap-1 mt-1">
-                            <span [class]="getPriorityBadge(lead.priority)" class="px-1.5 py-0.5 text-meta font-bold uppercase rounded-md badge">
-                              {{ lead.priority }}
-                            </span>
-                            <span [class]="getTempBadge(lead.temperature)" class="px-1.5 py-0.5 text-meta font-bold uppercase rounded-md badge">
-                              {{ lead.temperature }}
-                            </span>
-                          </div>
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap" (click)="$event.stopPropagation()">
-                          @if (canWrite() && scoreEditFor() === lead.id) {
-                            <div class="flex items-center gap-1.5">
-                              <input type="range" min="0" max="100" step="1" [ngModel]="scoreDraft()" (ngModelChange)="scoreDraft.set($event)" (change)="commitScore(lead.id)" class="w-20 accent-zinc-900 cursor-pointer" [attr.aria-label]="'Score for ' + lead.name">
-                              <span class="text-meta font-bold text-zinc-700 w-6 text-right">{{ scoreDraft() }}</span>
-                            </div>
-                          } @else {
-                            <button (click)="canWrite() && openScoreEditor(lead, $event)" class="flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-white/40 transition-colors" [title]="canWrite() ? 'Click to adjust score' : null">
-                              <div class="w-10 bg-white/30 rounded-full h-1.5 overflow-hidden">
-                                <div [style.width.%]="lead.score" [class]="getScoreColor(lead.score)" class="h-full rounded-full"></div>
-                              </div>
-                              <span class="text-meta font-bold text-zinc-700">{{ lead.score }}</span>
-                            </button>
-                          }
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap">
-                          <div class="flex items-center gap-1">
-                            <span class="px-1.5 py-0.5 text-meta font-semibold rounded-md badge text-zinc-700">
-                              {{ lead.origin || lead.campaigns?.[0]?.source || '—' }}
-                            </span>
-                          </div>
-                          <div class="text-meta text-zinc-400 mt-0.5">{{ lead.campaigns?.[0]?.campaign || '—' }}</div>
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap" (click)="$event.stopPropagation()">
-                          @if (canWrite()) {
-                            <button (click)="openOwnerMenu(lead, $event)" class="flex items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-white/40 transition-colors truncate max-w-[130px]" title="Assign owner">
-                              @if (lead.assignedToUserId) {
-                                <app-user-avatar [userId]="lead.assignedToUserId" [size]="20" />
-                              } @else {
-                                <mat-icon class="w-3 h-3 text-[12px]! text-zinc-400 shrink-0">person_outline</mat-icon>
-                              }
-                              <span class="text-xs text-zinc-600 truncate">{{ state.leadOwnerName(lead) || 'Unassigned' }}</span>
-                              <mat-icon class="w-3 h-3 text-[12px]! text-zinc-400 shrink-0">expand_more</mat-icon>
-                            </button>
-                          } @else {
-                            <div class="text-xs text-zinc-600 flex items-center gap-1 truncate max-w-[110px]">
-                              <mat-icon class="w-3 h-3 text-[12px]! text-zinc-400 shrink-0">person_outline</mat-icon>
-                              {{ state.leadOwnerName(lead) || 'Unassigned' }}
-                            </div>
-                          }
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap" (click)="$event.stopPropagation()">
-                          @if (canWrite()) {
-                            <select [ngModel]="lead.status" (ngModelChange)="onStatusChange(lead.id, $event)" (click)="$event.stopPropagation()" [class]="getStatusClass(lead.status)" class="px-2 py-0.5 text-meta font-semibold rounded-full badge whitespace-nowrap border cursor-pointer focus:outline-none" title="Change status">
-                              @for (s of leadStatusOptions; track s) { <option [value]="s">{{ s }}</option> }
-                            </select>
-                          } @else {
-                            <span [class]="getStatusClass(lead.status)" class="px-2 py-0.5 text-meta font-semibold rounded-full badge whitespace-nowrap">
-                              {{ lead.status }}
-                            </span>
-                          }
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap relative">
-                          @if (lead.status !== 'Converted' && canWrite()) {
-                            <button (click)="$event.stopPropagation(); toggleConvertMenu(lead.id, $event)" class="btn-secondary rounded-lg px-2 py-1 text-meta font-semibold text-zinc-900 transition-all flex items-center gap-1 whitespace-nowrap">
-                              <mat-icon class="text-[12px] w-3 h-3">arrow_forward</mat-icon>
-                              Convert
-                            </button>
-                            @if (activeConvertMenuId() === lead.id) {
-                              <div class="absolute right-0 top-8 bg-white border border-zinc-200 rounded-xl shadow-lg py-1.5 z-10 w-44 text-left animate-in fade-in slide-in-from-top-1 duration-100">
-                                <button (click)="$event.stopPropagation(); convertLeadToProspect(lead); activeConvertMenuId.set(null)" class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer">
-                                  <mat-icon class="text-zinc-400 text-sm w-4 h-4">swap_horiz</mat-icon>
-                                  Convert to Prospect
-                                </button>
-                                <button (click)="$event.stopPropagation(); markLeadAsLost(lead); activeConvertMenuId.set(null)" class="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer">
-                                  <mat-icon class="text-zinc-400 text-sm w-4 h-4">cancel</mat-icon>
-                                  Mark as Lost
-                                </button>
-                              </div>
-                            }
-                          } @else {
-                            <span class="px-2 py-1 text-meta font-bold uppercase tracking-wider rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Converted</span>
-                          }
-                        </td>
-                        <td class="px-3 py-2.5 whitespace-nowrap text-center">
-                          <button (click)="$event.stopPropagation(); selectLead(lead)" class="w-8 h-8 shrink-0 rounded-lg bg-white flex items-center justify-center text-[#378ADD] hover:text-[#2E5AAC] hover:bg-zinc-50 transition-all mx-auto" title="View">
-                            <mat-icon class="text-[18px] w-[18px] h-[18px] flex items-center justify-center">visibility</mat-icon>
-                          </button>
-                        </td>
-                      </tr>
-                    } @empty {
-                      <tr>
-                        <td colspan="10" class="px-6 py-12 text-center text-zinc-400">
-                          <mat-icon class="text-[48px]! w-12 h-12 mb-3 text-zinc-300 block mx-auto">people_alt</mat-icon>
-                          <p class="font-semibold text-zinc-500">No leads found</p>
-                          <p class="text-xs text-zinc-400 mt-1">Try resetting filters or adding a new lead record.</p>
-                        </td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-
-              <!-- Owner picker popover (fixed: avoids clipping by the table's overflow-x container) -->
-              @if (ownerMenuFor(); as menuLeadId) {
-                <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
-                <div class="fixed inset-0 z-[60]" (click)="closeOwnerMenu()" (window:scroll)="closeOwnerMenu()" (window:resize)="closeOwnerMenu()">
-                  <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
-                  <div class="fixed bg-white border border-zinc-200 rounded-xl shadow-xl py-1.5 w-64 max-h-72 overflow-y-auto" [style.left.px]="ownerMenuPos().x" [style.top.px]="ownerMenuPos().y" (click)="$event.stopPropagation()">
-                    <button (click)="chooseOwner(menuLeadId, null)" class="flex items-center gap-2.5 w-full px-3 py-2 hover:bg-zinc-50 text-left text-xs font-semibold text-zinc-500">
-                      <span class="w-6 h-6 rounded-full bg-zinc-100 flex items-center justify-center shrink-0"><mat-icon class="text-zinc-400 text-[16px]! w-4 h-4">person_off</mat-icon></span>
-                      Unassigned
-                    </button>
-                    <div class="border-t border-zinc-100 my-1"></div>
-                    @for (u of state.assignableMembers(); track u.id) {
-                      <button (click)="chooseOwner(menuLeadId, u.id)" class="flex items-center gap-2.5 w-full px-3 py-1.5 hover:bg-zinc-50 text-left">
-                        <app-user-avatar [userId]="u.id" [size]="24" />
-                        <span class="flex-1 min-w-0">
-                          <span class="block text-xs font-semibold text-zinc-800 truncate">{{ u.displayName }}</span>
-                          <span class="block text-[10px] text-zinc-400 truncate">{{ memberTeamName(u) }}</span>
-                        </span>
-                        @if (state.isMarketingMember(u)) {
-                          <span class="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 shrink-0">Marketing</span>
-                        }
-                      </button>
-                    } @empty {
-                      <p class="px-3 py-2 text-xs text-zinc-400">No members found.</p>
-                    }
-                  </div>
-                </div>
-              }
-
-              <!-- Pagination -->
-              <div class="px-5 py-3 border-t border-white/20 flex flex-wrap items-center justify-between gap-4">
-                <div class="flex items-center gap-1.5 text-xs text-zinc-500">
-                  <span>Rows per page:</span>
-                  <select [ngModel]="pageSize()" (ngModelChange)="pageSize.set($event); currentPage.set(1)" class="input-field rounded-lg px-2 py-1 text-xs outline-none bg-transparent">
-                    <option [value]="5">5</option>
-                    <option [value]="10">10</option>
-                    <option [value]="20">20</option>
-                    <option [value]="50">50</option>
-                  </select>
-                </div>
-                <div class="flex items-center gap-1">
-                  <button (click)="goToPage(1)" [disabled]="currentPage() === 1" title="First page" class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold transition-all" [class]="currentPage() === 1 ? 'text-zinc-300 cursor-not-allowed' : 'btn-secondary text-zinc-600 hover:text-zinc-900'">
-                    <mat-icon class="text-[14px]! w-3.5 h-3.5">first_page</mat-icon>
-                  </button>
-                  <button (click)="goToPage(currentPage() - 1)" [disabled]="currentPage() === 1" title="Previous page" class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold transition-all" [class]="currentPage() === 1 ? 'text-zinc-300 cursor-not-allowed' : 'btn-secondary text-zinc-600 hover:text-zinc-900'">
-                    <mat-icon class="text-[14px]! w-3.5 h-3.5">chevron_left</mat-icon>
-                  </button>
-                  <span class="text-xs text-zinc-500 font-semibold px-2">
-                    Page {{ currentPage() }} of {{ totalPages() }}
-                  </span>
-                  <button (click)="goToPage(currentPage() + 1)" [disabled]="currentPage() === totalPages()" title="Next page" class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold transition-all" [class]="currentPage() === totalPages() ? 'text-zinc-300 cursor-not-allowed' : 'btn-secondary text-zinc-600 hover:text-zinc-900'">
-                    <mat-icon class="text-[14px]! w-3.5 h-3.5">chevron_right</mat-icon>
-                  </button>
-                  <button (click)="goToPage(totalPages())" [disabled]="currentPage() === totalPages()" title="Last page" class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold transition-all" [class]="currentPage() === totalPages() ? 'text-zinc-300 cursor-not-allowed' : 'btn-secondary text-zinc-600 hover:text-zinc-900'">
-                    <mat-icon class="text-[14px]! w-3.5 h-3.5">last_page</mat-icon>
-                  </button>
-                </div>
-              </div>
-            </div>
+        <section class="card mt-2 px-3 pb-4 pt-4">
+          <div class="flex flex-wrap items-center gap-2 px-2 pb-3">
+            <label class="relative block w-[220px] max-w-full">
+              <app-icon name="search" [size]="18" class="absolute start-3 top-3 text-faint" />
+              <input class="field ps-10" type="search" name="q" [placeholder]="'nx.p.search' | translate" [attr.aria-label]="'nx.p.search' | translate" [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event); currentPage.set(1)" />
+            </label>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.status' | translate" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); currentPage.set(1)">
+              <option value="">{{ 'nx.p.f.status' | translate }}</option>
+              @for (s of leadStatusOptions; track s) { <option [value]="s">{{ en('status', s) | translate }}</option> }
+            </select>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.priority' | translate" [ngModel]="priorityFilter()" (ngModelChange)="priorityFilter.set($event); currentPage.set(1)">
+              <option value="">{{ 'nx.p.f.priority' | translate }}</option>
+              @for (s of ['High', 'Medium', 'Low']; track s) { <option [value]="s">{{ en('priority', s) | translate }}</option> }
+            </select>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.brand' | translate" [ngModel]="brandFilter()" (ngModelChange)="brandFilter.set($event); currentPage.set(1)">
+              <option value="">{{ 'nx.p.f.brand' | translate }}</option>
+              @for (b of state.brands(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }
+            </select>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.businessType' | translate" [ngModel]="businessTypeFilter()" (ngModelChange)="businessTypeFilter.set($event); currentPage.set(1)">
+              <option value="">{{ 'nx.p.f.businessType' | translate }}</option>
+              @for (b of state.businessTypes(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }
+            </select>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.product' | translate" [ngModel]="interestedProductFilter()" (ngModelChange)="interestedProductFilter.set($event); currentPage.set(1)">
+              <option value="">{{ 'nx.p.f.product' | translate }}</option>
+              @for (b of state.brands(); track b.id) { <option [value]="b.name">{{ b.name }}</option> }
+            </select>
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.owner' | translate" [ngModel]="assigneeFilter()" (ngModelChange)="setAssigneeFilter($event)">
+              <option value="">{{ 'nx.p.f.owner' | translate }}</option>
+              <option value="NONE">{{ 'nx.p.unassigned' | translate }}</option>
+              @for (u of state.users(); track u.id) { <option [value]="u.id">{{ u.displayName }}</option> }
+            </select>
+            <span class="ms-auto text-[12px] text-secondary num">{{ 'nx.p.showing' | translate: { from: pageStart(), to: pageEnd(), total: filteredLeads().length } }}</span>
           </div>
 
           @if (selectedLeadIds().size > 0) {
-            <div class="bulk-action-bar">
-              <span class="text-body font-semibold">{{ selectedLeadIds().size }} selected</span>
-              <div class="w-px h-4 bg-white/20"></div>
-              <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkAssignLeadOwner($event)">
-                <option value="">Assign owner…</option>
-                @for (u of state.assignableMembers(); track u.id) { <option [value]="u.id">{{u.displayName}}</option> }
+            <div class="card-dark mx-2 mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]">
+              <span class="num font-semibold">{{ 'nx.p.selected' | translate: { n: selectedLeadIds().size } }}</span>
+              <select class="field h-9 w-auto" [attr.aria-label]="'nx.p.bulk.owner' | translate" (change)="bulkAssignLeadOwner($event)">
+                <option value="">{{ 'nx.p.bulk.owner' | translate }}</option>
+                @for (u of state.assignableMembers(); track u.id) { <option [value]="u.id">{{ u.displayName }}</option> }
               </select>
-              <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkChangeLeadStage($event)">
-                <option value="">Change stage…</option>
-                @for (s of leadStatusOptions; track s) { <option [value]="s">{{s}}</option> }
+              <select class="field h-9 w-auto" [attr.aria-label]="'nx.p.bulk.stage' | translate" (change)="bulkChangeLeadStage($event)">
+                <option value="">{{ 'nx.p.bulk.stage' | translate }}</option>
+                @for (s of leadStatusOptions; track s) { <option [value]="s">{{ en('status', s) | translate }}</option> }
               </select>
-              <button class="text-body font-semibold px-3 py-1.5 rounded-md hover:bg-white/10 transition-colors" (click)="bulkExportLeads()">Export CSV</button>
-              <button class="text-meta ml-2 opacity-70 hover:opacity-100 transition-opacity" (click)="clearLeadSelection()">Clear</button>
+              <button type="button" class="btn btn-white btn-sm" (click)="bulkExportLeads()"><app-icon name="download" [size]="16" /> {{ 'nx.p.bulk.export' | translate }}</button>
+              <button type="button" class="btn btn-sm bg-dark-2 text-white" (click)="clearLeadSelection()">{{ 'nx.p.bulk.clear' | translate }}</button>
             </div>
           }
 
-          <!-- Slide-over details pane for lead -->
-          @if (selectedLead(); as lead) {
-            <div class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="slide-over-title" role="dialog" aria-modal="true">
-              <div class="absolute inset-0 overflow-hidden">
-                <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
-                <div (click)="closeDetails()" class="absolute inset-0 bg-transparent"></div>
-                <div class="pointer-events-none fixed inset-y-0 right-0 flex max-w-full pl-10">
-                  <div class="pointer-events-auto w-screen max-w-2xl transform bg-white shadow-xl flex flex-col h-full">
-                    
-                    <!-- Header -->
-                    <div class="px-6 py-5 border-b border-white/20 flex items-center justify-between">
-                      <div class="flex items-center gap-4">
-                        <div class="h-12 w-12 bg-zinc-100 text-zinc-950 font-extrabold rounded-xl flex items-center justify-center">
-                          {{ getInitials(lead.name) }}
-                        </div>
-                        <div>
-                          <h2 class="text-xl font-bold text-zinc-900" id="slide-over-title">{{ lead.name }}</h2>
-                          <p class="text-xs text-zinc-400 font-semibold">{{ lead.id }} &bull; {{ lead.companyName }}</p>
-                        </div>
-                      </div>
+          <div class="hscroll">
+            <table class="ptable min-w-[1080px]">
+              <thead><tr>
+                <th class="w-8"><input type="checkbox" [checked]="paginatedLeads().length > 0 && selectedLeadIds().size === paginatedLeads().length" (change)="toggleSelectAllLeads($event)" [attr.aria-label]="'nx.p.selectAll' | translate" /></th>
+                <th>{{ 'nx.p.col.lead' | translate }}</th><th>{{ 'nx.p.col.company' | translate }}</th><th>{{ 'nx.p.col.qual' | translate }}</th><th>{{ 'nx.col.score' | translate }}</th>
+                <th>{{ 'nx.p.col.origin' | translate }}</th><th>{{ 'nx.p.col.owner' | translate }}</th><th>{{ 'nx.col.status' | translate }}</th><th class="t-num">{{ 'nx.p.col.actions' | translate }}</th>
+              </tr></thead>
+              <tbody>
+                @for (lead of paginatedLeads(); track lead.id) {
+                  <tr>
+                    <td><input type="checkbox" [checked]="isLeadSelected(lead.id)" (change)="toggleLeadSelect(lead.id, $event)" [attr.aria-label]="lead.name" /></td>
+                    <td>
                       <div class="flex items-center gap-3">
-                        <div class="flex items-center gap-1.5 badge rounded-lg px-2 py-1">
-                          <span class="text-meta uppercase font-bold text-zinc-400">Status:</span>
-                          <select [ngModel]="lead.status" (ngModelChange)="onStatusChange(lead.id, $event)" class="text-xs font-semibold text-zinc-700 bg-transparent border-none focus:outline-none cursor-pointer">
-                            <option value="New">New</option>
-                            <option value="Contacted">Contacted</option>
-                            <option value="Attempted Contact">Attempted Contact</option>
-                            <option value="Meeting Scheduled">Meeting Scheduled</option>
-                            <option value="Qualified">Qualified</option>
-                            <option value="Proposal Requested">Proposal Requested</option>
-                            <option value="Converted">Converted</option>
-                            <option value="Lost">Lost</option>
-                            <option value="Disqualified">Disqualified</option>
-                          </select>
+                        <app-avatar [name]="lead.name" [size]="34" />
+                        <div class="min-w-0">
+                          <button type="button" class="flex items-center gap-1.5 border-0 bg-transparent p-0 text-start font-medium" (click)="selectLead(lead)">
+                            @if (lead.brandColor) { <span class="size-2 flex-none rounded-full" [style.background]="lead.brandColor" [title]="lead.brandName || ''"></span> }
+                            <span class="truncate">{{ lead.name }}</span>
+                          </button>
+                          <div class="num text-[11px] text-faint">#{{ lead.id.slice(0, 8) }}</div>
                         </div>
-                        <button (click)="openLeadDetail(lead)" class="px-2.5 py-1.5 rounded-lg btn-secondary text-xs font-semibold text-zinc-700 hover:text-zinc-900 transition-colors flex items-center gap-1">
-                          <mat-icon class="text-[14px]! w-3.5 h-3.5">open_in_new</mat-icon>
-                          Open page
-                        </button>
-                        <button (click)="closeDetails()" title="Close" class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 transition-colors">
-                          <mat-icon class="text-[20px] w-[20px] h-[20px] flex items-center justify-center">close</mat-icon>
-                        </button>
                       </div>
-                    </div>
-
-                    <!-- Tabs Nav -->
-                    <div class="px-6 border-b border-white/20 flex gap-6">
-                      <button (click)="activeDetailTab.set('info')" [class]="activeDetailTab() === 'info' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700'" class="py-3 border-b-2 text-sm font-semibold transition-all">Info</button>
-                      <button (click)="activeDetailTab.set('activities')" [class]="activeDetailTab() === 'activities' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700'" class="py-3 border-b-2 text-sm font-semibold transition-all">Activities & Notes</button>
-                      <button (click)="activeDetailTab.set('attachments')" [class]="activeDetailTab() === 'attachments' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700'" class="py-3 border-b-2 text-sm font-semibold transition-all">Attachments</button>
-                      <button (click)="activeDetailTab.set('history')" [class]="activeDetailTab() === 'history' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700'" class="py-3 border-b-2 text-sm font-semibold transition-all">Status History</button>
-                    </div>
-
-                    <!-- Scrollable content -->
-                    <div class="flex-1 overflow-y-auto p-6 space-y-6">
-                      @if (activeDetailTab() === 'info') {
-                        <div class="space-y-6">
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-950 uppercase tracking-wider">Basic Information</h3>
-                            <div class="grid grid-cols-2 gap-4 text-sm">
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Lead Name</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.name }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Company</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.companyName }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Assigned Salesperson</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.assignedSalesperson || 'Unassigned' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Sales Team</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.salesTeam || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Email</div><a href="mailto:{{ lead.contacts?.[0]?.email }}" class="font-semibold text-zinc-900 hover:underline mt-0.5 block">{{ lead.contacts?.[0]?.email || '—' }}</a></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Phone</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.contacts?.[0]?.phone || '—' }}</div></div>
-                              @if (lead.contacts?.[0]?.website; as web) {
-                                <div><div class="text-meta uppercase font-semibold text-zinc-400">Website</div><a href="http://{{web}}" target="_blank" class="font-semibold text-zinc-900 hover:underline mt-0.5 block">{{ web }}</a></div>
-                              }
-                              @if (lead.contacts?.[0]?.linkedin; as li) {
-                                <div><div class="text-meta uppercase font-semibold text-zinc-400">LinkedIn</div><a href="http://{{li}}" target="_blank" class="font-semibold text-zinc-900 hover:underline mt-0.5 block">{{ li }}</a></div>
-                              }
-                            </div>
-                          </div>
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-950 uppercase tracking-wider">Company Information</h3>
-                            <div class="grid grid-cols-2 gap-4 text-sm">
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Industry</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.company?.industry || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Company Size</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.company?.size || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Annual Revenue</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.company?.annualRevenue || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Offices Count</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.company?.officesCount || '—' }}</div></div>
-                              <div class="col-span-2"><div class="text-meta uppercase font-semibold text-zinc-400">Address</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.company?.address || '—' }}, {{ lead.company?.city || '—' }}, {{ lead.company?.country || '—' }}</div></div>
-                            </div>
-                          </div>
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-950 uppercase tracking-wider">Origin & Marketing Campaign</h3>
-                            <div class="grid grid-cols-2 gap-4 text-sm">
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Origin</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.origin || lead.campaigns?.[0]?.source || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Campaign</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.campaigns?.[0]?.campaign || '—' }}</div></div>
-                              @if (lead.campaigns?.[0]?.referralPartner) { <div><div class="text-meta uppercase font-semibold text-zinc-400">Referral Partner</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.campaigns?.[0]?.referralPartner }}</div></div> }
-                              @if (lead.campaigns?.[0]?.tradeShow) { <div><div class="text-meta uppercase font-semibold text-zinc-400">Trade Show</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.campaigns?.[0]?.tradeShow }}</div></div> }
-                            </div>
-                          </div>
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-950 uppercase tracking-wider">Key Stakeholders (B2B)</h3>
-                            <div class="grid grid-cols-2 gap-4 text-sm">
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Decision Maker</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.decisionMaker || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Influencer</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.influencer || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Finance Contact</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.financeContact || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Technical Contact</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.technicalContact || '—' }}</div></div>
-                            </div>
-                          </div>
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Audit Trail</h3>
-                            <div class="grid grid-cols-2 gap-4 text-meta text-zinc-500">
-                              <div><div>Created By</div><div class="mt-0.5"><app-created-by-badge [createdBy]="lead.createdBy" [createdAt]="lead.createdDate" /></div></div>
-                              <div><div>Modified Date</div><div class="font-semibold text-zinc-700 mt-0.5">{{ lead.modifiedDate }} by <app-user-avatar [userId]="lead.modifiedBy" [size]="20" /> {{ getUserName(lead.modifiedBy) }}</div></div>
-                            </div>
-                          </div>
-                        </div>
-                      }
-
-                      @if (activeDetailTab() === 'activities') {
-                        <div class="space-y-6">
-                          <div class="bg-white border border-zinc-200 rounded-xl p-4 space-y-3 text-sm">
-                            <h3 class="text-xs font-bold text-zinc-950 uppercase tracking-wider">Lead Qualification & Sales Potential</h3>
-                            <div class="grid grid-cols-2 gap-4">
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Interested Product</div><div class="font-semibold text-zinc-800 mt-0.5">{{ lead.productInterests?.[0]?.product || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Solution</div><div class="font-semibold text-zinc-700 mt-0.5">{{ lead.productInterests?.[0]?.solution || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Origin</div><div class="font-bold text-zinc-950 mt-0.5">{{ lead.origin || lead.campaigns?.[0]?.source || '—' }}</div></div>
-                              <div><div class="text-meta uppercase font-semibold text-zinc-400">Deal Probability</div><div class="font-semibold text-zinc-700 mt-0.5">{{ lead.probability || '0' }}%</div></div>
-                            </div>
-                          </div>
-                          <div class="space-y-2">
-                            <label for="notes_comments" class="block text-xs font-bold text-zinc-400 uppercase tracking-wider">Notes & Comments</label>
-                            <div class="bg-white border border-zinc-200 rounded-xl p-4 text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
-                              {{ lead.notes || 'No notes added for this lead yet.' }}
-                            </div>
-                          </div>
-                          <div class="card rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-700 uppercase">Log New Activity</h3>
-                            <div class="grid grid-cols-2 gap-3">
-                              <div><label for="type" class="block text-meta uppercase font-semibold text-zinc-400 mb-1">Type</label>
-                                <select id="type" [(ngModel)]="newActivity.type" class="w-full input-field rounded-lg p-2 text-xs outline-none bg-transparent">
-                                  <option value="Call">Call</option><option value="Email">Email</option><option value="Meeting">Meeting</option><option value="Note">Note</option><option value="Task">Task</option>
-                                </select></div>
-                              <div><label for="date" class="block text-meta uppercase font-semibold text-zinc-400 mb-1">Date</label>
-                                <input id="date" [(ngModel)]="newActivity.date" type="date" class="w-full input-field rounded-lg p-1.5 text-xs outline-none"></div>
-                            </div>
-                            <div><label for="summary" class="block text-meta uppercase font-semibold text-zinc-400 mb-1">Summary</label>
-                              <input id="summary" [(ngModel)]="newActivity.summary" type="text" placeholder="e.g. Discussed pricing options" class="w-full input-field rounded-lg p-2 text-xs outline-none"></div>
-                            <div><label for="details_optional" class="block text-meta uppercase font-semibold text-zinc-400 mb-1">Details (Optional)</label>
-                              <textarea id="details_optional" [(ngModel)]="newActivity.detail" rows="2" placeholder="More detailed recap..." class="w-full input-field rounded-lg p-2 text-xs outline-none"></textarea></div>
-                            <div class="flex justify-end pt-2">
-                              <button (click)="submitActivity(lead.id)" class="bg-zinc-800/80 hover:bg-zinc-800 text-white px-3 py-1.5 rounded-lg text-xs font-semibold backdrop-blur-sm">Log Activity</button>
-                            </div>
-                          </div>
-                          <div class="space-y-4">
-                            <h3 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Interactions Timeline</h3>
-                            <div class="space-y-4">
-                              @for (act of lead.activities; track act.id) {
-                                <div class="flex gap-4 items-start border-l-2 border-white/30 pl-4 relative">
-                                  <div class="absolute -left-1.5 top-1 h-3.5 w-3.5 rounded-full border-2 border-white flex items-center justify-center" [class]="getActivityIconClass(act.type)"></div>
-                                  <div class="flex-1 space-y-1">
-                                    <div class="flex justify-between items-center">
-                                      <span class="text-xs font-semibold text-zinc-800">{{ act.summary }}</span>
-                                      <span class="text-meta text-zinc-400 font-medium">{{ act.date }}</span>
-                                    </div>
-                                    @if (act.detail) { <p class="text-xs text-zinc-500 leading-relaxed">{{ act.detail }}</p> }
-                                    <div class="text-meta font-semibold text-zinc-400 flex items-center gap-1">
-                                      <span class="px-1.5 py-0.5 rounded badge">{{ act.type }}</span>
-                                      @if (act.assignedTo) { <span>Assigned: {{ act.assignedTo }}</span> }
-                                    </div>
-                                  </div>
-                                </div>
-                              } @empty { <p class="text-xs text-zinc-400 text-center py-4">No logged interactions yet.</p> }
-                            </div>
-                          </div>
-                        </div>
-                      }
-
-                      @if (activeDetailTab() === 'attachments') {
-                        <div class="space-y-6">
-                          <div class="card rounded-xl p-4 space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-700 uppercase">Upload Document</h3>
-                            <div class="flex gap-3 items-center">
-                              <input type="file" (change)="onFileSelected($event, lead.id)" class="flex-1 text-xs">
-                              @if (uploading()) { <span class="text-meta text-zinc-400">Uploading&hellip;</span> }
-                            </div>
-                          </div>
-                          <div class="space-y-3">
-                            <h3 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Uploaded Files</h3>
-                            <div class="divide-y divide-white/20 bg-white border border-zinc-200 rounded-xl overflow-hidden">
-                              @for (file of lead.attachments; track file.id) {
-                                <div class="px-4 py-3 flex justify-between items-center text-xs">
-                                  <div class="flex items-center gap-2.5">
-                                    <mat-icon class="text-zinc-400 text-[20px]! w-5 h-5">insert_drive_file</mat-icon>
-                                    <div>
-                                      <div class="font-semibold text-zinc-800">
-                                        @if (file.fileId) {
-                                          <a [href]="getDownloadUrl(file.fileId)" target="_blank" class="hover:underline">{{ file.fileName }}</a>
-                                        } @else { {{ file.fileName }} }
-                                      </div>
-                                      <div class="text-meta text-zinc-400">Uploaded: {{ file.uploadedAt }} &bull; {{ file.fileSize || 'N/A' }}</div>
-                                    </div>
-                                  </div>
-                                  <button title="Delete attachment" (click)="deleteAttachment(lead.id, file)" class="text-zinc-400 hover:text-zinc-900 transition-colors"><mat-icon class="text-[16px]! w-4 h-4">delete_outline</mat-icon></button>
-                                </div>
-                              } @empty { <p class="text-xs text-zinc-400 text-center py-6">No attachments uploaded yet.</p> }
-                            </div>
-                          </div>
-                        </div>
-                      }
-
-                      @if (activeDetailTab() === 'history') {
-                        <div class="space-y-4">
-                          <h3 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Status Transition Log</h3>
-                          <div class="space-y-4">
-                            @for (hist of lead.statusHistory; track $index) {
-                              <div class="flex gap-4 items-start pl-4 border-l-2 border-white/30 relative">
-                                <div class="absolute -left-1.5 top-1 h-3.5 w-3.5 rounded-full border-2 border-white bg-zinc-100"></div>
-                                <div class="flex-1 text-xs">
-                                  <div class="flex justify-between font-semibold text-zinc-800">
-                                    <span>Status updated to: {{ hist.status }}</span>
-                                    <span class="text-meta text-zinc-400 font-medium">{{ hist.timestamp }}</span>
-                                  </div>
-                                  <div class="text-meta text-zinc-400 font-medium mt-0.5">Changed by: {{ hist.user }}</div>
-                                </div>
-                              </div>
-                            } @empty { <p class="text-xs text-zinc-400 text-center py-4">No status changes logged.</p> }
-                          </div>
-                        </div>
-                      }
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          }
-
-          <!-- Add Lead Modal -->
-          @if (addLeadModalOpen()) {
-            <div class="fixed inset-0 z-50 bg-zinc-900/30 backdrop-blur-sm flex items-center justify-center p-4">
-              <div class="bg-white shadow-xl rounded-2xl max-w-lg w-full p-6 space-y-4 overflow-y-auto max-h-[90vh]">
-                <div class="flex justify-between items-center pb-3 border-b border-white/20">
-                  <h3 class="text-lg font-bold text-zinc-900">Add New Lead Record</h3>
-                  <button (click)="addLeadModalOpen.set(false)" class="w-8 h-8 rounded-lg btn-secondary flex items-center justify-center text-zinc-400 hover:text-zinc-600">
-                    <mat-icon class="w-5 h-5 text-[20px]! leading-none!">close</mat-icon>
-                  </button>
-                </div>
-                <div class="space-y-4 text-xs font-sans">
-                  <div class="space-y-2.5">
-                    <h4 class="font-bold text-zinc-950 uppercase tracking-wider text-meta">1. Basic Information</h4>
-                    <div class="grid grid-cols-2 gap-3">
-                      <div><label for="lead_name" class="block font-semibold text-zinc-500 mb-1">Lead Name*</label><input [(ngModel)]="newLead.name" type="text" placeholder="e.g. John Doe" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="company_name" class="block font-semibold text-zinc-500 mb-1">Company Name*</label><input id="lead_name" [(ngModel)]="newLead.companyName" type="text" placeholder="e.g. Acmo Group" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="email" class="block font-semibold text-zinc-500 mb-1">Email</label><input id="company_name" [(ngModel)]="newLead.email" type="email" placeholder="e.g. email@acmo.com" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="phone" class="block font-semibold text-zinc-500 mb-1">Phone</label><input id="email" [(ngModel)]="newLead.phone" type="text" placeholder="e.g. +212-6..." class="w-full input-field rounded-lg p-2 outline-none"></div>
-                    </div>
-                  </div>
-                  <div class="space-y-2.5">
-                    <h4 class="font-bold text-zinc-950 uppercase tracking-wider text-meta">2. Company Information</h4>
-                    <div class="grid grid-cols-2 gap-3">
-                      <div><label for="industry" class="block font-semibold text-zinc-500 mb-1">Industry</label><input [(ngModel)]="newLead.industry" type="text" placeholder="e.g. Healthcare" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="company_size" class="block font-semibold text-zinc-500 mb-1">Company Size</label><input id="industry" [(ngModel)]="newLead.companySize" type="text" placeholder="e.g. 200 employees" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="city" class="block font-semibold text-zinc-500 mb-1">City</label><input id="company_size" [(ngModel)]="newLead.city" type="text" placeholder="Casablanca" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="country" class="block font-semibold text-zinc-500 mb-1">Country</label><input id="city" [(ngModel)]="newLead.country" type="text" placeholder="Morocco" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                    </div>
-                  </div>
-                  <div class="space-y-2.5">
-                    <h4 class="font-bold text-zinc-950 uppercase tracking-wider text-meta">3. Qualification & Source</h4>
-                    <div class="grid grid-cols-3 gap-3">
-                      <div><label for="status" class="block font-semibold text-zinc-500 mb-1">Status</label>
-                        <select id="status" [(ngModel)]="newLead.status" class="w-full input-field rounded-lg p-2 outline-none bg-transparent">
-                          <option value="New">New</option><option value="Contacted">Contacted</option><option value="Attempted Contact">Attempted Contact</option>
-                          <option value="Meeting Scheduled">Meeting Scheduled</option><option value="Qualified">Qualified</option><option value="Proposal Requested">Proposal Requested</option>
-                          <option value="Converted">Converted</option><option value="Lost">Lost</option><option value="Disqualified">Disqualified</option>
-                        </select></div>
-                      <div><label for="priority" class="block font-semibold text-zinc-500 mb-1">Priority</label>
-                        <select id="priority" [(ngModel)]="newLead.priority" class="w-full input-field rounded-lg p-2 outline-none bg-transparent">
-                          <option value="Low">Low</option><option value="Medium">Medium</option><option value="High">High</option>
-                        </select></div>
-                      <div><label for="temperature" class="block font-semibold text-zinc-500 mb-1">Temperature</label>
-                        <select id="temperature" [(ngModel)]="newLead.temperature" class="w-full input-field rounded-lg p-2 outline-none bg-transparent">
-                          <option value="Cold">Cold</option><option value="Warm">Warm</option><option value="Hot">Hot</option>
-                        </select></div>
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                      <div><label for="origin" class="block font-semibold text-zinc-500 mb-1">Origin</label>
-                        <select id="origin" [(ngModel)]="newLead.origin" class="w-full input-field rounded-lg p-2 outline-none bg-transparent">
-                          <option value="Landing Page">Landing Page</option>
-                          <option value="Marketing Campaign">Marketing Campaign</option>
-                          <option value="Email">Email</option>
-                          <option value="WhatsApp">WhatsApp</option>
-                          <option value="Facebook">Facebook</option>
-                          <option value="Other">Other</option>
+                    </td>
+                    <td><div>{{ lead.companyName }}</div><div class="text-[11px] text-secondary">{{ lead.company?.city || ('nx.p.noCity' | translate) }}, {{ lead.company?.country || ('nx.p.noCountry' | translate) }}</div></td>
+                    <td>
+                      @if (canWrite()) {
+                        <select class="chip cursor-pointer appearance-none border-0" [class]="qualTone(lead.qualification)" [ngModel]="lead.qualification" (ngModelChange)="onQualificationChange(lead.id, $event)" [attr.aria-label]="'nx.p.col.qual' | translate">
+                          @for (q of leadQualificationOptions; track q) { <option [value]="q">{{ en('qual', q) | translate }}</option> }
                         </select>
+                      } @else { <span class="chip" [class]="qualTone(lead.qualification)">{{ en('qual', lead.qualification) | translate }}</span> }
+                      <div class="mt-1 flex gap-1">
+                        <span class="chip" [class]="lead.priority === 'High' ? 'chip-neg' : lead.priority === 'Medium' ? 'chip-axis' : 'chip-neutral'">{{ en('priority', lead.priority) | translate }}</span>
+                        <span class="chip" [class]="lead.temperature === 'Hot' ? 'chip-neg' : lead.temperature === 'Warm' ? 'chip-axis' : 'chip-neutral'">{{ en('temp', lead.temperature) | translate }}</span>
                       </div>
-                      <div><label for="product_interest" class="block font-semibold text-zinc-500 mb-1">Product Interest</label><input [(ngModel)]="newLead.interestedProduct" type="text" placeholder="e.g. Cloud Hosting" class="w-full input-field rounded-lg p-2 outline-none"></div>
-                      <div><label for="assigned_salesperson" class="block font-semibold text-zinc-500 mb-1">Assigned Salesperson</label>
-                        <select id="assigned_salesperson" [(ngModel)]="newLead.assignedSalesperson" class="w-full input-field rounded-lg p-2 outline-none bg-transparent">
-                          <option value="">-- Unassigned --</option>
-                          @for (user of state.users(); track user.name) {
-                            <option [value]="user.name">{{ user.name }} ({{ user.role }})</option>
+                    </td>
+                    <td>
+                      @if (canWrite() && scoreEditFor() === lead.id) {
+                        <div class="flex items-center gap-2">
+                          <input type="range" min="0" max="100" step="1" class="w-24" [ngModel]="scoreDraft()" (ngModelChange)="scoreDraft.set($event)" (change)="commitScore(lead.id)" [attr.aria-label]="('nx.col.score' | translate) + ' ' + lead.name" />
+                          <span class="num w-7 text-[12px] font-semibold">{{ scoreDraft() }}</span>
+                        </div>
+                      } @else {
+                        <button type="button" class="flex items-center gap-2 border-0 bg-transparent p-0" [disabled]="!canWrite()" (click)="openScoreEditor(lead, $event)" [title]="canWrite() ? ('nx.p.editScore' | translate) : ''">
+                          <span class="block h-1.5 w-20 overflow-hidden rounded-full bg-tile"><span class="block h-full rounded-full" [class]="lead.score >= 80 ? 'bg-primary' : lead.score >= 50 ? 'bg-conf-mid' : 'bg-bar-dark'" [style.width.%]="lead.score"></span></span>
+                          <span class="num text-[12px] font-semibold">{{ lead.score }}</span>
+                        </button>
+                      }
+                    </td>
+                    <td><span class="chip chip-white">{{ lead.origin || lead.campaigns?.[0]?.source || '—' }}</span><div class="mt-1 text-[11px] text-secondary">{{ lead.campaigns?.[0]?.campaign || '—' }}</div></td>
+                    <td>
+                      @if (canWrite()) {
+                        <button type="button" class="flex items-center gap-1.5 border-0 bg-transparent p-0 text-[13px]" (click)="openOwnerMenu(lead, $event)" [title]="'nx.p.assignOwner' | translate">
+                          @if (lead.assignedToUserId) { <app-avatar [name]="state.leadOwnerName(lead)" [size]="22" /> } @else { <app-icon name="person" [size]="18" class="text-faint" /> }
+                          <span>{{ state.leadOwnerName(lead) || ('nx.p.unassigned' | translate) }}</span><app-icon name="expand_more" [size]="16" class="text-faint" />
+                        </button>
+                      } @else { <span class="text-secondary">{{ state.leadOwnerName(lead) || ('nx.p.unassigned' | translate) }}</span> }
+                    </td>
+                    <td>
+                      @if (canWrite()) {
+                        <select class="chip cursor-pointer appearance-none border-0" [class]="statusTone(lead.status)" [ngModel]="lead.status" (ngModelChange)="onStatusChange(lead.id, $event)" [attr.aria-label]="'nx.col.status' | translate">
+                          @for (s of leadStatusOptions; track s) { <option [value]="s">{{ en('status', s) | translate }}</option> }
+                        </select>
+                      } @else { <span class="chip" [class]="statusTone(lead.status)">{{ en('status', lead.status) | translate }}</span> }
+                    </td>
+                    <td class="t-num">
+                      <div class="relative inline-flex items-center gap-1">
+                        @if (lead.status !== 'Converted' && canWrite()) {
+                          <button type="button" class="btn btn-white btn-sm" (click)="$event.stopPropagation(); toggleConvertMenu(lead.id, $event)" [attr.aria-expanded]="activeConvertMenuId() === lead.id">{{ 'nx.p.convert' | translate }}</button>
+                          @if (activeConvertMenuId() === lead.id) {
+                            <div class="popover absolute end-10 top-9 z-30 w-[220px] p-1.5 text-start" role="menu">
+                              <button type="button" role="menuitem" class="arow w-full items-center border-0 bg-transparent py-2 text-start" (click)="$event.stopPropagation(); convertLeadToProspect(lead); activeConvertMenuId.set(null)"><app-icon name="swap_horiz" [size]="18" /><span class="text-[13px] font-medium">{{ 'nx.p.toProspect' | translate }}</span></button>
+                              <button type="button" role="menuitem" class="arow w-full items-center border-0 bg-transparent py-2 text-start" (click)="$event.stopPropagation(); markLeadAsLost(lead); activeConvertMenuId.set(null)"><app-icon name="cancel" [size]="18" /><span class="text-[13px] font-medium">{{ 'nx.p.markLost' | translate }}</span></button>
+                            </div>
                           }
-                        </select></div>
-                    </div>
-                  </div>
-                  <div><label for="notes" class="block font-semibold text-zinc-500 mb-1">Notes</label>
-                    <textarea id="notes" [(ngModel)]="newLead.notes" rows="3" placeholder="Evaluate legacy systems, downtime concerns, etc." class="w-full input-field rounded-lg p-2 outline-none"></textarea></div>
-                </div>
-                <div class="flex justify-end gap-2 pt-3 border-t border-white/20 text-xs">
-                  <button (click)="addLeadModalOpen.set(false)" class="px-4 py-2 btn-secondary rounded-lg text-zinc-600 font-semibold">Cancel</button>
-                  <button (click)="saveLead()" class="px-4 py-2 bg-zinc-900 hover:bg-zinc-950 text-white font-semibold rounded-lg shadow-lg shadow-zinc-300">Save Lead Record</button>
-                </div>
-              </div>
-            </div>
-          }
-        } @else {
-          <!-- View toggle (cards / table) for non-Lead tabs -->
-          <div class="flex items-center justify-between px-1 pb-3">
-            <span class="text-xs text-zinc-400 font-semibold uppercase tracking-wider">{{ filteredPartners().length }} {{ activeTab() }}s</span>
-            <div class="flex items-center gap-1 bg-zinc-100 rounded-lg p-1">
-              <button (click)="partnerView.set('cards')" [class]="partnerView() === 'cards' ? 'bg-white shadow-xs text-zinc-900' : 'text-zinc-400 hover:text-zinc-600'" class="p-1.5 rounded-md transition-colors" title="Card view">
-                <mat-icon class="text-[18px] w-[18px] h-[18px] flex items-center justify-center">grid_view</mat-icon>
-              </button>
-              <button (click)="partnerView.set('table')" [class]="partnerView() === 'table' ? 'bg-white shadow-xs text-zinc-900' : 'text-zinc-400 hover:text-zinc-600'" class="p-1.5 rounded-md transition-colors" title="Table view">
-                <mat-icon class="text-[18px] w-[18px] h-[18px] flex items-center justify-center">table_rows</mat-icon>
-              </button>
+                        } @else { <span class="chip chip-pos">{{ en('status', 'Converted') | translate }}</span> }
+                        <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="selectLead(lead)" [attr.aria-label]="'nx.p.viewLead' | translate" [title]="'nx.p.viewLead' | translate"><app-icon name="visibility" [size]="16" /></button>
+                      </div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="9"><app-empty icon="group" [title]="'nx.p.noLeads' | translate" [text]="'nx.p.noLeadsHint' | translate" /></td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <app-paginator [total]="filteredLeads().length" [size]="pageSize()" (sizeChange)="pageSize.set($event); currentPage.set(1)" [sizes]="[10, 20, 50]" [page]="currentPage() - 1" (pageChange)="goToPage($event + 1)" />
+        </section>
+
+        @if (ownerMenuFor(); as menuLeadId) {
+          <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
+          <div class="fixed inset-0 z-40" (click)="closeOwnerMenu()" (window:scroll)="closeOwnerMenu()" (window:resize)="closeOwnerMenu()">
+            <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
+            <div class="popover fixed max-h-[320px] w-64 overflow-y-auto p-1.5" [style.left.px]="ownerMenuPos().x" [style.top.px]="ownerMenuPos().y" role="menu" (click)="$event.stopPropagation()">
+              <button type="button" role="menuitem" class="arow w-full items-center border-0 bg-transparent py-2 text-start" (click)="chooseOwner(menuLeadId, null)"><app-icon name="person_off" [size]="18" /><span class="text-[13px]">{{ 'nx.p.unassigned' | translate }}</span></button>
+              @for (u of state.assignableMembers(); track u.id) {
+                <button type="button" role="menuitem" class="arow w-full items-center border-0 bg-transparent py-2 text-start" (click)="chooseOwner(menuLeadId, u.id)">
+                  <app-avatar [name]="u.displayName" [size]="24" />
+                  <span class="min-w-0 flex-1"><span class="block truncate text-[13px] font-medium">{{ u.displayName }}</span><span class="block truncate text-[11px] text-secondary">{{ memberTeamName(u) }}</span></span>
+                  @if (state.isMarketingMember(u)) { <span class="chip chip-axis">{{ 'nx.p.marketing' | translate }}</span> }
+                </button>
+              } @empty { <p class="px-3 py-2 text-[12px] text-secondary">{{ 'nx.p.noMembers' | translate }}</p> }
             </div>
           </div>
+        }
+      } @else {
+        <!-- Customers, prospects, suppliers -->
+        <section class="card px-3 pb-4 pt-4">
+          <div class="flex flex-wrap items-center gap-2 px-2 pb-3">
+            <app-segmented class="w-[200px]" [options]="views()" [value]="partnerView()" (valueChange)="setView($event)" />
+            <select class="field w-auto" [attr.aria-label]="'nx.p.f.owner' | translate" [ngModel]="assigneeFilter()" (ngModelChange)="setAssigneeFilter($event)">
+              <option value="">{{ 'nx.p.f.owner' | translate }}</option>
+              <option value="NONE">{{ 'nx.p.unassigned' | translate }}</option>
+              @for (u of state.users(); track u.id) { <option [value]="u.id">{{ u.displayName }}</option> }
+            </select>
+            <span class="ms-auto text-[12px] text-secondary num">{{ filteredPartners().length }} {{ en('type', activeTab()) + (filteredPartners().length === 1 ? '' : '.many') | translate }}</span>
+          </div>
+
+          @if (selectedPartnerIds().size > 0) {
+            <div class="card-dark mx-2 mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]">
+              <span class="num font-semibold">{{ 'nx.p.selected' | translate: { n: selectedPartnerIds().size } }}</span>
+              <select class="field h-9 w-auto" [attr.aria-label]="'nx.p.bulk.owner' | translate" (change)="bulkAssignPartnerOwner($event)">
+                <option value="">{{ 'nx.p.bulk.owner' | translate }}</option>
+                @for (u of state.users(); track u.id) { <option [value]="u.displayName">{{ u.displayName }}</option> }
+              </select>
+              <select class="field h-9 w-auto" [attr.aria-label]="'nx.p.bulk.stage' | translate" (change)="bulkChangePartnerStage($event)">
+                <option value="">{{ 'nx.p.bulk.stage' | translate }}</option>
+                @for (s of partnerStatusOptions; track s) { <option [value]="s">{{ en('pstatus', s) | translate }}</option> }
+              </select>
+              <button type="button" class="btn btn-white btn-sm" (click)="bulkExportPartners()"><app-icon name="download" [size]="16" /> {{ 'nx.p.bulk.export' | translate }}</button>
+              <button type="button" class="btn btn-sm bg-dark-2 text-white" (click)="clearPartnerSelection()">{{ 'nx.p.bulk.clear' | translate }}</button>
+            </div>
+          }
 
           @if (partnerView() === 'table') {
-            <!-- Table view for non-Lead tabs -->
-            <div class="overflow-x-auto">
-              <table class="min-w-full">
-                <thead>
-                  <tr class="border-b border-white/20">
-                    <th scope="col" class="px-3 py-3 text-left w-8">
-                      <input type="checkbox" [checked]="paginatedPartners().length > 0 && selectedPartnerIds().size === paginatedPartners().length" (change)="toggleSelectAllPartners($event)" class="w-4 h-4 rounded border-zinc-300 cursor-pointer" />
-                    </th>
-                    <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">{{ activeTab() }}</th>
-                    <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Contact</th>
-                    <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Owner</th>
-                    <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Status</th>
-                    <th scope="col" class="px-3 py-3 text-left text-meta font-bold text-zinc-400 uppercase tracking-wider">Created</th>
-                    <th scope="col" class="px-3 py-3 text-right text-meta font-bold text-zinc-400 uppercase tracking-wider">Actions</th>
-                  </tr>
-                </thead>
+            <div class="hscroll">
+              <table class="ptable min-w-[860px]">
+                <thead><tr>
+                  <th class="w-8"><input type="checkbox" [checked]="paginatedPartners().length > 0 && selectedPartnerIds().size === paginatedPartners().length" (change)="toggleSelectAllPartners($event)" [attr.aria-label]="'nx.p.selectAll' | translate" /></th>
+                  <th>{{ en('type', activeTab()) | translate }}</th><th>{{ 'nx.p.col.contact' | translate }}</th><th>{{ 'nx.p.col.owner' | translate }}</th><th>{{ 'nx.col.status' | translate }}</th><th>{{ 'nx.col.created' | translate }}</th><th class="t-num">{{ 'nx.p.col.actions' | translate }}</th>
+                </tr></thead>
                 <tbody>
                   @for (partner of paginatedPartners(); track partner.id) {
-                    <tr class="border-b border-white/10 hover:bg-white/30 transition-colors">
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <input type="checkbox" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" class="w-4 h-4 rounded border-zinc-300 cursor-pointer" />
-                      </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <div class="flex items-center gap-2">
-                          <div class="h-8 w-8 bg-zinc-100 text-zinc-950 font-bold rounded-lg text-meta flex items-center justify-center shrink-0">
-                            {{ partner.name.substring(0, 2).toUpperCase() }}
-                          </div>
+                    <tr>
+                      <td><input type="checkbox" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" [attr.aria-label]="partner.name" /></td>
+                      <td>
+                        <div class="flex items-center gap-3">
+                          <app-avatar [name]="partner.name" [size]="34" />
                           <div class="min-w-0">
-                            @if (partner.type === 'Vendor') {
-                              <div class="text-xs font-semibold text-zinc-900 truncate max-w-[160px]">{{ partner.name }}</div>
-                            } @else {
-                              <button (click)="openPartnerPrimary(partner)" class="table-name-link text-xs font-semibold text-zinc-900 truncate max-w-[160px] block text-left" [title]="partner.type === 'Customer' ? 'View customer card' : 'Convert to customer'">{{ partner.name }}</button>
-                            }
-                            <div class="text-meta text-zinc-400 truncate max-w-[160px]">{{ partner.city || 'No city' }}</div>
+                            @if (partner.type !== 'Vendor' || state.hasAuthority('LEDGER_READ')) {
+                              <button type="button" class="block max-w-full truncate border-0 bg-transparent p-0 text-start font-medium" (click)="openPartnerPrimary(partner)">{{ partner.name }}</button>
+                            } @else { <span class="block truncate font-medium">{{ partner.name }}</span> }
+                            <div class="text-[11px] text-secondary">{{ partner.city || ('nx.p.noCity' | translate) }}</div>
                           </div>
                         </div>
                       </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <div class="text-xs text-zinc-700 truncate max-w-[180px]">{{ partner.email || '—' }}</div>
-                        <div class="text-meta text-zinc-400 font-mono">{{ partner.phone || '' }}</div>
-                      </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <div class="text-xs text-zinc-600 truncate max-w-[130px]">{{ partner.assignedTo ? getUserName(partner.assignedTo) : 'Unassigned' }}</div>
-                      </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <span [class]="getPartnerStatusClass(partner.status)" class="px-2 py-0.5 text-meta font-bold uppercase tracking-wider rounded-full border whitespace-nowrap">
-                          {{ partner.status || '—' }}
-                        </span>
-                      </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap">
-                        <app-created-by-badge [createdBy]="partner.createdBy" [createdAt]="partner.createdAt" />
-                      </td>
-                      <td class="px-3 py-2.5 whitespace-nowrap text-right">
-                        <div class="flex items-center justify-end gap-1.5">
-                          @if (partner.type === 'Customer') {
-                            <button (click)="openCustomerCard(partner.id)" title="View Customer Card" class="w-8 h-8 shrink-0 rounded-lg bg-white flex items-center justify-center text-[#378ADD] hover:text-[#2E5AAC] hover:bg-zinc-50 transition-all">
-                              <mat-icon class="text-[18px] w-[18px] h-[18px] flex items-center justify-center">visibility</mat-icon>
-                            </button>
-                          }
-                          @if (partner.type === 'Prospect' && canWrite()) {
-                            <button (click)="openConvertModal(partner)" title="Convert to Customer" class="w-8 h-8 shrink-0 rounded-lg bg-white flex items-center justify-center text-zinc-700 hover:text-zinc-900 hover:bg-zinc-50 transition-all">
-                              <mat-icon class="text-[18px] w-[18px] h-[18px] flex items-center justify-center">published_with_changes</mat-icon>
-                            </button>
-                          }
-                          @if (state.currentUserPermissions().canDeleteRecords) {
-                            <button (click)="deletePartner(partner)" title="Delete" class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center bg-zinc-50 hover:bg-red-50 hover:text-red-600 border border-zinc-200 hover:border-red-200 text-zinc-500 transition-all">
-                              <mat-icon class="text-[16px] w-4 h-4">delete</mat-icon>
-                            </button>
-                          }
+                      <td><div>{{ partner.email || '—' }}</div><div class="num text-[11px] text-secondary">{{ partner.phone }}</div></td>
+                      <td class="t-muted">{{ partner.assignedTo ? getUserName(partner.assignedTo) : ('nx.p.unassigned' | translate) }}</td>
+                      <td>@if (partner.status) { <span class="chip" [class]="pstatusTone(partner.status)">{{ en('pstatus', partner.status) | translate }}</span> } @else { — }</td>
+                      <td class="t-muted text-[12px]">{{ created(partner) }}</td>
+                      <td class="t-num">
+                        <div class="inline-flex gap-1">
+                          @if (partner.type === 'Customer') { <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="openCustomerCard(partner.id)" [attr.aria-label]="'nx.p.viewCard' | translate" [title]="'nx.p.viewCard' | translate"><app-icon name="visibility" [size]="16" /></button> }
+                          @if (partner.type === 'Prospect' && canWrite()) { <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="openConvertModal(partner)" [attr.aria-label]="'nx.p.toCustomer' | translate" [title]="'nx.p.toCustomer' | translate"><app-icon name="published_with_changes" [size]="16" /></button> }
+                          @if (state.currentUserPermissions().canDeleteRecords) { <button type="button" class="btn btn-white btn-icon btn-sm w-8 text-danger" (click)="deletePartner(partner)" [attr.aria-label]="'nx.common.delete' | translate" [title]="'nx.common.delete' | translate"><app-icon name="delete" [size]="16" /></button> }
                         </div>
                       </td>
                     </tr>
                   } @empty {
-                    <tr>
-                      <td colspan="7" class="px-6 py-12 text-center text-zinc-500">
-                        No {{activeTab()}}s found in the directory.
-                      </td>
-                    </tr>
+                    <tr><td colspan="7"><app-empty icon="group" [title]="'nx.p.none' | translate" [text]="'nx.p.noneHint' | translate" /></td></tr>
                   }
                 </tbody>
               </table>
             </div>
           } @else {
-          <!-- Card grid for non-Lead tabs -->
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            @for (partner of paginatedPartners(); track partner.id) {
-              <div class="card rounded-2xl p-6 relative flex flex-col justify-between">
-                <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events,@angular-eslint/template/interactive-supports-focus -->
-                <label for="label_20" class="absolute top-3 left-3 z-10" (click)="$event.stopPropagation()">
-                  <input id="label_20" type="checkbox" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" class="w-4 h-4 rounded border-zinc-300 cursor-pointer" />
-                </label>
-                <div>
-                  <div class="flex items-start justify-between mb-4">
-                    <div class="h-12 w-12 rounded-full bg-zinc-100 flex items-center justify-center text-lg font-bold text-zinc-600">
-                      {{partner.name.substring(0,2).toUpperCase()}}
-                    </div>
-                    <span class="px-2.5 py-1 text-meta font-bold uppercase tracking-wider rounded-full badge"
-                      [class]="partner.type === 'Lead' ? 'text-zinc-950' : (partner.type === 'Customer' ? 'text-zinc-950' : (partner.type === 'Prospect' ? 'text-zinc-950' : 'text-zinc-950'))">
-                      {{partner.type}}
-                    </span>
-                  </div>
-                  <h3 class="text-lg font-bold text-zinc-900 truncate mb-1">{{partner.name}}</h3>
-                  <span class="inline-flex items-center text-xs badge text-zinc-600 px-2 py-0.5 rounded mb-4">
-                    <mat-icon class="text-[12px] w-3 h-3 mr-1">location_on</mat-icon> {{partner.city || 'Casablanca'}}
-                  </span>
-                  
-                  @if(partner.type === 'Lead') {
-                    <div class="flex gap-2 flex-wrap mb-4">
-                      @if (partner.score) {
-                        <span class="px-2 py-0.5 text-meta font-bold rounded uppercase tracking-wider badge" [class]="partner.score > 70 ? 'text-zinc-950' : 'text-zinc-950'">
-                          Score: {{partner.score}}
-                        </span>
-                      }
-                      @if (partner.source) {
-                        <span class="px-2 py-0.5 text-meta font-bold uppercase tracking-wider badge text-zinc-900">
-                          {{partner.source}}
-                        </span>
-                      }
-                      @if (partner.assignedTo) {
-                        <span class="px-2 py-0.5 text-meta font-bold uppercase tracking-wider badge text-zinc-600 flex items-center gap-1">
-                          <mat-icon class="text-[12px] w-3 h-3">person</mat-icon> {{partner.assignedTo}}
-                        </span>
-                      }
-                    </div>
-                  }
-                  
-                  <div class="space-y-2 mt-2">
-                    <div class="flex items-center text-sm text-zinc-500">
-                      <mat-icon class="mr-2 text-[16px] w-4 h-4">email</mat-icon>
-                      {{partner.email || 'N/A'}}
-                    </div>
-                    <div class="flex items-center text-sm text-zinc-500">
-                      <mat-icon class="mr-2 text-[16px] w-4 h-4">phone</mat-icon>
-                      <span class="font-mono">{{partner.phone || 'N/A'}}</span>
+            <div class="grid gap-1 px-2 min-[720px]:grid-cols-2 min-[1280px]:grid-cols-3">
+              @for (partner of paginatedPartners(); track partner.id) {
+                <article class="tile-white flex flex-col gap-3 p-5">
+                  <div class="flex items-start gap-3">
+                    <input type="checkbox" class="mt-2.5" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" [attr.aria-label]="partner.name" />
+                    <app-avatar [name]="partner.name" [size]="40" [square]="true" tone="dark" />
+                    <div class="min-w-0 flex-1">
+                      <h3 class="truncate text-[15px] font-medium">{{ partner.name }}</h3>
+                      <p class="mt-1 flex flex-wrap gap-1"><span class="chip" [class]="partner.type === 'Customer' ? 'chip-pos' : partner.type === 'Prospect' ? 'chip-axis' : 'chip-neutral'">{{ en('type', partner.type || activeTab()) | translate }}</span><span class="chip chip-neutral">{{ partner.city || 'Casablanca' }}</span></p>
                     </div>
                   </div>
-
-                  @if(partner.comments) {
-                    <div class="mt-4 pt-4 border-t border-white/30 text-xs text-zinc-500">
-                      <strong class="text-zinc-700">Notes:</strong> {{partner.comments}}
-                    </div>
-                  }
-
-                  <div class="mt-4 pt-4 border-t border-white/30">
-                    <app-created-by-badge [createdBy]="partner.createdBy" [createdAt]="partner.createdAt" />
-                  </div>
-
-                  @let partnerInvoices = getPartnerInvoices(partner.id);
-                  @if (partnerInvoices.length > 0) {
-                    <div class="mt-4 pt-4 border-t border-white/30 space-y-1.5">
-                      <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Invoices / الفواتير</span>
-                      <div class="space-y-1">
-                        @for (inv of partnerInvoices; track inv.id) {
-                          <div class="flex justify-between items-center text-xs">
-                            <span class="text-zinc-600 font-mono">Invoice #{{inv.id}}</span>
-                            <span class="font-semibold" [class]="inv.status === 'Paid' ? 'text-zinc-900' : (inv.status === 'Overdue' ? 'text-zinc-900' : 'text-zinc-900')">
-                              {{formatCurrency(inv.amount)}} ({{inv.status}})
-                            </span>
-                          </div>
+                  <dl class="grid gap-1 text-[12px]">
+                    <div class="flex justify-between gap-3"><dt class="text-secondary">{{ 'nx.col.email' | translate }}</dt><dd class="truncate">{{ partner.email || ('nx.p.na' | translate) }}</dd></div>
+                    <div class="flex justify-between gap-3"><dt class="text-secondary">{{ 'nx.p.phone' | translate }}</dt><dd class="num">{{ partner.phone || ('nx.p.na' | translate) }}</dd></div>
+                    <div class="flex justify-between gap-3"><dt class="text-secondary">{{ 'nx.col.created' | translate }}</dt><dd class="truncate">{{ created(partner) }}</dd></div>
+                  </dl>
+                  @if (partner.comments) { <p class="text-[12px] text-secondary">{{ 'nx.p.notes' | translate }}: {{ partner.comments }}</p> }
+                  @if (getPartnerInvoices(partner.id); as invoices) {
+                    @if (invoices.length) {
+                      <div class="tile px-3 py-2">
+                        <p class="pb-1 text-[11px] font-medium text-secondary">{{ 'nx.pill.invoices' | translate }}</p>
+                        @for (inv of invoices; track inv.id) {
+                          <p class="flex items-center justify-between gap-2 py-0.5 text-[12px]"><span class="num text-secondary">#{{ inv.id.slice(0, 8) }}</span><span class="num font-semibold">{{ formatCurrency(inv.amount) }}</span>
+                            <span [class]="inv.status === 'Paid' ? 'text-conf-high' : inv.status === 'Overdue' ? 'text-danger' : 'text-secondary'">({{ inv.status }})</span></p>
                         }
                       </div>
-                    </div>
+                    }
                   }
-                </div>
-
-                <div class="mt-6 pt-4 border-t border-white/30 flex gap-2">
-                  @if(partner.type === 'Lead' && canWrite()) {
-                    <button (click)="state.updatePartner(partner.id, { status: 'prospect' })" class="w-full btn-secondary rounded-xl px-3 py-2 text-sm font-semibold text-zinc-900 transition-all flex items-center justify-center">
-                      <mat-icon class="mr-2 text-[16px] w-4 h-4">arrow_forward</mat-icon>
-                      Convert to Prospect
-                    </button>
-                  }
-                  @if(partner.type === 'Prospect' && canWrite()) {
-                    <button (click)="openConvertModal(partner)" class="w-full btn-secondary rounded-xl px-3 py-2 text-sm font-semibold text-zinc-900 transition-all flex items-center justify-center">
-                      <mat-icon class="mr-2 text-[16px] w-4 h-4">published_with_changes</mat-icon>
-                      Convert to Customer
-                    </button>
-                  }
-                  @if(partner.type === 'Customer') {
-                    <button (click)="openCustomerCard(partner.id)" class="w-full rounded-xl px-3 py-2 text-sm font-semibold transition-all flex items-center justify-center bg-[#378ADD]/10 text-[#378ADD] hover:bg-[#378ADD]/20 border border-[#378ADD]/30">
-                      <mat-icon class="mr-2 text-[16px] w-4 h-4">visibility</mat-icon>
-                      View Customer Card
-                    </button>
-                  }
-                  @if (state.currentUserPermissions().canDeleteRecords) {
-                    <button (click)="deletePartner(partner)" title="Delete" class="shrink-0 rounded-xl px-3 py-2 text-sm font-semibold transition-all flex items-center justify-center bg-zinc-50 hover:bg-red-50 hover:text-red-600 border border-zinc-200 hover:border-red-200 text-zinc-500">
-                      <mat-icon class="text-[16px] w-4 h-4">delete</mat-icon>
-                    </button>
-                  }
-                </div>
-              </div>
-            } @empty {
-              <div class="col-span-full text-center py-12 text-zinc-500">
-                No {{activeTab()}}s found in the directory.
-              </div>
-            }
-          </div>
+                  <div class="mt-auto flex items-center gap-1">
+                    @if (partner.type === 'Customer') { <button type="button" class="btn btn-surface btn-sm flex-1" (click)="openCustomerCard(partner.id)">{{ 'nx.p.viewCard' | translate }}</button> }
+                    @if (partner.type === 'Prospect' && canWrite()) { <button type="button" class="btn btn-surface btn-sm flex-1" (click)="openConvertModal(partner)">{{ 'nx.p.toCustomer' | translate }}</button> }
+                    @if (partner.type === 'Vendor' && state.hasAuthority('LEDGER_READ')) { <button type="button" class="btn btn-surface btn-sm flex-1" (click)="openPartnerPrimary(partner)">{{ 'nx.p.statement' | translate }}</button> }
+                    @if (state.currentUserPermissions().canDeleteRecords) { <button type="button" class="btn btn-surface btn-icon btn-sm ms-auto w-8 text-danger" (click)="deletePartner(partner)" [attr.aria-label]="'nx.common.delete' | translate"><app-icon name="delete" [size]="16" /></button> }
+                  </div>
+                </article>
+              } @empty {
+                <div class="col-span-full"><app-empty icon="group" [title]="'nx.p.none' | translate" [text]="'nx.p.noneHint' | translate" /></div>
+              }
+            </div>
           }
-
           @if (filteredPartners().length > 0) {
-            <app-paginator
-              [currentPage]="partnersPage()"
-              [totalPages]="partnersTotalPages()"
-              [pageSize]="partnersPageSize()"
-              (pageChange)="partnersPage.set($event)"
-              (pageSizeChange)="partnersPageSize.set($event)" />
+            <app-paginator [total]="filteredPartners().length" [size]="partnersPageSize()" (sizeChange)="partnersPageSize.set($event)" [sizes]="[20, 50, 100]" [page]="partnersPage() - 1" (pageChange)="partnersPage.set($event + 1)" />
           }
+        </section>
+      }
+    </app-page>
 
-          @if (selectedPartnerIds().size > 0) {
-            <div class="bulk-action-bar">
-              <span class="text-body font-semibold">{{ selectedPartnerIds().size }} selected</span>
-              <div class="w-px h-4 bg-white/20"></div>
-              <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkAssignPartnerOwner($event)">
-                <option value="">Assign owner…</option>
-                @for (u of state.users(); track u.id) { <option [value]="u.name">{{u.name}}</option> }
-              </select>
-              <select class="text-body bg-white/10 text-white rounded-md px-2 py-1.5 border-none outline-none cursor-pointer" (change)="bulkChangePartnerStage($event)">
-                <option value="">Change stage…</option>
-                @for (s of partnerStatusOptions; track s) { <option [value]="s">{{s}}</option> }
-              </select>
-              <button class="text-body font-semibold px-3 py-1.5 rounded-md hover:bg-white/10 transition-colors" (click)="bulkExportPartners()">Export CSV</button>
-              <button class="text-meta ml-2 opacity-70 hover:opacity-100 transition-opacity" (click)="clearPartnerSelection()">Clear</button>
-            </div>
+    <!-- Lead panel -->
+    <app-drawer [open]="!!selectedLead()" [title]="selectedLead()?.name || ''" [closeLabel]="'nx.common.close' | translate" (closed)="closeDetails()">
+      @if (selectedLead(); as lead) {
+        <ng-container head><div class="flex flex-wrap items-center gap-3">
+          <app-avatar [name]="lead.name" [size]="44" [square]="true" tone="dark" />
+          <div class="min-w-0 flex-1"><h2 class="card-title truncate">{{ lead.name }}</h2><p class="card-desc truncate"><span class="num">#{{ lead.id.slice(0, 8) }}</span> • {{ lead.companyName }}</p></div>
+          <select class="chip h-8 cursor-pointer appearance-none border-0 px-3" [class]="statusTone(lead.status)" [ngModel]="lead.status" (ngModelChange)="onStatusChange(lead.id, $event)" [attr.aria-label]="'nx.col.status' | translate">
+            @for (s of leadStatusOptions; track s) { <option [value]="s">{{ en('status', s) | translate }}</option> }
+          </select>
+          <button type="button" class="btn btn-white btn-sm" (click)="router.navigate(['/partners/lead', lead.id])">{{ 'nx.p.openPage' | translate }}</button>
+        </div></ng-container>
+      }
+      @if (selectedLead(); as lead) {
+        <app-segmented [options]="detailTabs()" [value]="activeDetailTab()" (valueChange)="setDetailTab($event)" />
+
+        @switch (activeDetailTab()) {
+          @case ('info') {
+            @for (block of leadFacts(lead); track block.title) {
+              <section class="card-white mt-2 rounded-[14px] px-5 py-4">
+                <h3 class="text-[13px] font-semibold">{{ block.title | translate }}</h3>
+                <dl class="mt-2 grid gap-x-6 gap-y-2 min-[560px]:grid-cols-2">
+                  @for (f of block.rows; track f.label) {
+                    <div><dt class="text-[11px] text-secondary">{{ f.label | translate }}</dt>
+                      <dd class="text-[13px]">@if (f.href && f.value) { <a class="underline" [href]="f.href" target="_blank" rel="noopener">{{ f.value }}</a> } @else { <span class="inline-flex items-center gap-1.5">@if (f.dot) { <span class="size-2 rounded-full" [style.background]="f.dot"></span> }{{ f.value || '—' }}</span> }</dd></div>
+                  }
+                </dl>
+              </section>
+            }
           }
-
-          <!-- Create Partner Modal -->
-          @if (showCreateModal()) {
-            <div class="fixed inset-0 z-50 bg-zinc-900/30 backdrop-blur-sm flex items-center justify-center p-4">
-              <div class="bg-white shadow-xl rounded-2xl max-w-md w-full p-6 space-y-6">
-                <div class="flex justify-between items-center pb-2 border-b border-white/20">
-                  <h3 class="text-lg font-bold text-zinc-900">Add New {{newPartner.type}}</h3>
-                  <button (click)="showCreateModal.set(false)" class="w-8 h-8 rounded-lg btn-secondary flex items-center justify-center text-zinc-400 hover:text-zinc-600">
-                    <mat-icon class="text-[20px]! w-5 h-5">close</mat-icon>
-                  </button>
-                </div>
-                
-                <form (ngSubmit)="savePartner()" class="space-y-4">
-                  <div>
-                    <label for="partner_type" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Partner Type</label>
-                    <select id="partner_type" [(ngModel)]="newPartner.type" name="type" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-                      <option value="Lead">Lead</option>
-                      <option value="Prospect">Prospect</option>
-                      <option value="Customer">Customer</option>
-                      <option value="Vendor">Vendor</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label for="company_contact_name" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Company / Contact Name</label>
-                    <input id="company_contact_name" [(ngModel)]="newPartner.name" name="name" type="text" placeholder="e.g. Casablanca Technologies" required class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-                  </div>
-
-                  <div>
-                    <label for="email" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Email</label>
-                    <input id="email" [(ngModel)]="newPartner.email" name="email" type="email" placeholder="e.g. contact@domain.ma" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-                  </div>
-
-                  <div>
-                    <label for="phone" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Phone</label>
-                    <input id="phone" [(ngModel)]="newPartner.phone" name="phone" type="text" placeholder="e.g. +212-522-XXXXXX" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-                  </div>
-
-                  <div>
-                    <label for="city" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">City</label>
-                    <select id="city" [(ngModel)]="newPartner.city" name="city" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-                      <option value="Casablanca">Casablanca</option>
-                      <option value="Rabat">Rabat</option>
-                      <option value="Marrakech">Marrakech</option>
-                      <option value="Tangier">Tangier</option>
-                      <option value="Fès">Fès</option>
-                    </select>
-                  </div>
-
-                  @if (newPartner.type === 'Customer') {
-                    <div>
-                      <label for="ice_15_digits" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">ICE (15 digits) *</label>
-                      <input id="ice_15_digits" [(ngModel)]="newPartner.ICE" name="ICE" type="text" maxlength="15" placeholder="e.g. 123456789012345" required class="w-full input-field rounded-xl p-2.5 text-sm outline-none font-mono">
-                    </div>
-                    <div>
-                      <label for="identifiant_fiscal_i" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Identifiant Fiscal (IF) *</label>
-                      <input id="identifiant_fiscal_i" [(ngModel)]="newPartner.IF" name="IF" type="text" placeholder="e.g. 12345678" required class="w-full input-field rounded-xl p-2.5 text-sm outline-none font-mono">
-                    </div>
-                    <div>
-                      <label for="registre_de_commerce" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Registre de Commerce (RC) *</label>
-                      <input id="registre_de_commerce" [(ngModel)]="newPartner.RC" name="RC" type="text" placeholder="e.g. 123456" required class="w-full input-field rounded-xl p-2.5 text-sm outline-none font-mono">
-                    </div>
-                  }
-
-                  @if (newPartner.type === 'Lead') {
-                    <div>
-                      <label for="lead_score_0_100" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Lead Score (0-100)</label>
-                      <input id="lead_score_0_100" [(ngModel)]="newPartner.score" name="score" type="number" min="0" max="100" placeholder="e.g. 85" class="w-full input-field rounded-xl p-2.5 text-sm outline-none">
-                    </div>
-                    <div>
-                      <label for="lead_source" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Lead Source</label>
-                      <select id="lead_source" [(ngModel)]="newPartner.source" name="source" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-                        <option value="Website form">Website form</option>
-                        <option value="Trade show">Trade show</option>
-                        <option value="LinkedIn">LinkedIn</option>
-                        <option value="Marketing campaign">Marketing campaign</option>
-                        <option value="Referral">Referral</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label for="assigned_salesperson" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Assigned Salesperson</label>
-                      <select id="assigned_salesperson" [(ngModel)]="newPartner.assignedTo" name="assignedTo" class="w-full input-field rounded-xl p-2.5 text-sm outline-none bg-transparent">
-                        <option value="">-- Unassigned --</option>
-                        @for (user of state.users(); track user.name) {
-                          <option [value]="user.name">{{user.name}} ({{user.team}})</option>
-                        }
-                      </select>
-                    </div>
-                  }
-
-                  <div>
-                    <label for="comments_notes" class="block text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Comments / Notes</label>
-                    <textarea id="comments_notes" [(ngModel)]="newPartner.comments" name="comments" rows="3" placeholder="Additional details..." class="w-full input-field rounded-xl p-2.5 text-sm outline-none"></textarea>
-                  </div>
-
-                  <div class="flex justify-end gap-2 pt-4 border-t border-white/20">
-                    <button type="button" (click)="showCreateModal.set(false)" class="px-4 py-2 btn-secondary rounded-xl text-zinc-600 text-sm font-semibold">Cancel</button>
-                    <button type="submit" class="px-4 py-2 bg-zinc-900 hover:bg-zinc-950 text-white text-sm font-semibold rounded-xl shadow-lg shadow-zinc-300">Save Partner</button>
-                  </div>
-                </form>
+          @case ('activities') {
+            <section class="card-white mt-2 rounded-[14px] px-5 py-4">
+              <h3 class="text-[13px] font-semibold">{{ 'nx.p.d.potential' | translate }}</h3>
+              <dl class="mt-2 grid gap-x-6 gap-y-2 min-[560px]:grid-cols-2">
+                <div><dt class="text-[11px] text-secondary">{{ 'nx.p.d.product' | translate }}</dt><dd class="text-[13px]">{{ lead.productInterests?.[0]?.product || '—' }}</dd></div>
+                <div><dt class="text-[11px] text-secondary">{{ 'nx.p.d.solution' | translate }}</dt><dd class="text-[13px]">{{ lead.productInterests?.[0]?.solution || '—' }}</dd></div>
+                <div><dt class="text-[11px] text-secondary">{{ 'nx.p.col.origin' | translate }}</dt><dd class="text-[13px]">{{ lead.origin || '—' }}</dd></div>
+                <div><dt class="text-[11px] text-secondary">{{ 'nx.p.d.probability' | translate }}</dt><dd class="num text-[13px]">{{ lead.probability || 0 }} %</dd></div>
+              </dl>
+              <h3 class="mt-4 text-[13px] font-semibold">{{ 'nx.p.d.notes' | translate }}</h3>
+              <p class="mt-1 text-[13px] text-secondary">{{ lead.notes || ('nx.p.d.noNotes' | translate) }}</p>
+            </section>
+            <form class="card-white mt-2 grid gap-3 rounded-[14px] px-5 py-4" (ngSubmit)="submitActivity(lead.id)">
+              <h3 class="text-[13px] font-semibold">{{ 'nx.p.d.logTitle' | translate }}</h3>
+              <div class="grid grid-cols-2 gap-3">
+                <label><span class="field-label">{{ 'nx.col.type' | translate }}</span>
+                  <select class="field bg-surface" name="atype" [(ngModel)]="newActivity.type">@for (t of ['Call', 'Email', 'Meeting', 'Note', 'Task']; track t) { <option [value]="t">{{ en('act', t) | translate }}</option> }</select></label>
+                <label><span class="field-label">{{ 'nx.p.d.date' | translate }}</span><input class="field num bg-surface" type="date" name="adate" [(ngModel)]="newActivity.date" /></label>
               </div>
-            </div>
+              <label><span class="field-label">{{ 'nx.p.d.summary' | translate }}</span><input class="field bg-surface" name="asummary" [(ngModel)]="newActivity.summary" required /></label>
+              <label><span class="field-label">{{ 'nx.p.d.details' | translate }}</span><textarea class="field h-auto bg-surface py-2.5" rows="2" name="adetail" [(ngModel)]="newActivity.detail"></textarea></label>
+              <div class="flex justify-end"><button type="submit" class="btn btn-black">{{ 'nx.p.d.log' | translate }}</button></div>
+            </form>
+            <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+              <h3 class="px-2 pb-1 text-[13px] font-semibold">{{ 'nx.p.d.timeline' | translate }}</h3>
+              @for (a of lead.activities || []; track a.id) {
+                <div class="arow"><span class="arow-icon"><app-icon [name]="a.type === 'Call' ? 'call' : a.type === 'Email' ? 'mail' : a.type === 'Meeting' ? 'groups' : a.type === 'Task' ? 'task_alt' : 'sticky_note_2'" [size]="18" /></span>
+                  <div class="min-w-0 flex-1"><p class="arow-title">{{ a.summary }}</p>@if (a.detail) { <p class="arow-sub">{{ a.detail }}</p> }<p class="arow-sub">{{ 'nx.p.d.assigned' | translate }}: {{ a.assignedTo || '—' }}</p></div>
+                  <div class="text-end"><span class="chip chip-neutral">{{ en('act', a.type) | translate }}</span><p class="arow-age mt-1 num">{{ a.date }}</p></div></div>
+              } @empty { <p class="px-2 py-3 text-[12px] text-secondary">{{ 'nx.p.d.noActivity' | translate }}</p> }
+            </section>
+          }
+          @case ('attachments') {
+            <section class="card-white mt-2 rounded-[14px] px-5 py-4">
+              <label class="btn btn-black cursor-pointer"><app-icon name="upload" [size]="18" /> {{ (uploading() ? 'nx.p.d.uploading' : 'nx.p.d.upload') | translate }}
+                <input type="file" class="sr-only" (change)="onFileSelected($event, lead.id)" [disabled]="uploading()" /></label>
+              <h3 class="mt-4 text-[13px] font-semibold">{{ 'nx.p.d.files' | translate }}</h3>
+              @for (file of lead.attachments || []; track file.id) {
+                <div class="arow items-center px-0">
+                  <span class="arow-icon"><app-icon name="description" [size]="18" /></span>
+                  <div class="min-w-0 flex-1">
+                    @if (file.fileId) { <a href="#" class="arow-title block truncate underline" (click)="downloadAttachment($event, file)">{{ file.fileName }}</a> } @else { <p class="arow-title truncate">{{ file.fileName }}</p> }
+                    <p class="arow-sub num">{{ file.uploadedAt }} • {{ file.fileSize || ('nx.p.na' | translate) }}</p>
+                  </div>
+                  <button type="button" class="btn btn-surface btn-icon btn-sm w-8 text-danger" (click)="deleteAttachment(lead.id, file)" [attr.aria-label]="'nx.common.delete' | translate"><app-icon name="delete" [size]="16" /></button>
+                </div>
+              } @empty { <p class="py-3 text-[12px] text-secondary">{{ 'nx.p.d.noFiles' | translate }}</p> }
+            </section>
+          }
+          @case ('history') {
+            <section class="card-white mt-2 rounded-[14px] px-3 py-3">
+              <h3 class="px-2 pb-1 text-[13px] font-semibold">{{ 'nx.p.d.historyTitle' | translate }}</h3>
+              @for (h of lead.statusHistory || []; track $index) {
+                <div class="arow"><span class="arow-icon"><app-icon name="history" [size]="18" /></span>
+                  <div class="min-w-0 flex-1"><p class="arow-title">{{ 'nx.p.d.statusTo' | translate }} {{ en('status', h.status) | translate }}</p><p class="arow-sub">{{ 'nx.p.d.changedBy' | translate }}: {{ h.user }}</p></div>
+                  <span class="arow-age num">{{ h.timestamp }}</span></div>
+              } @empty { <p class="px-2 py-3 text-[12px] text-secondary">{{ 'nx.p.d.noHistory' | translate }}</p> }
+            </section>
           }
         }
       }
+    </app-drawer>
 
-    </div>
-  `
+    <!-- Add lead -->
+    <app-dialog [open]="addLeadModalOpen()" [title]="'nx.p.l.title' | translate" [width]="720" [closeLabel]="'nx.common.close' | translate" (closed)="addLeadModalOpen.set(false)">
+      <form class="card grid max-h-[70dvh] gap-4 overflow-y-auto p-4" (ngSubmit)="saveLead()">
+        <fieldset class="grid gap-3 min-[560px]:grid-cols-2"><legend class="field-label col-span-full font-semibold text-black">1. {{ 'nx.p.l.basic' | translate }}</legend>
+          <label><span class="field-label">{{ 'nx.p.l.name' | translate }} *</span><input class="field" name="lname" [(ngModel)]="newLead.name" required /></label>
+          <label><span class="field-label">{{ 'nx.p.l.company' | translate }} *</span><input class="field" name="lcompany" [(ngModel)]="newLead.companyName" required /></label>
+          <label><span class="field-label">{{ 'nx.col.email' | translate }}</span><input class="field" type="email" name="lemail" [(ngModel)]="newLead.email" /></label>
+          <label><span class="field-label">{{ 'nx.p.phone' | translate }}</span><input class="field" name="lphone" [(ngModel)]="newLead.phone" /></label>
+        </fieldset>
+        <fieldset class="grid gap-3 min-[560px]:grid-cols-2"><legend class="field-label col-span-full font-semibold text-black">2. {{ 'nx.p.l.companyInfo' | translate }}</legend>
+          <label><span class="field-label">{{ 'nx.p.l.industry' | translate }}</span><input class="field" name="lindustry" [(ngModel)]="newLead.industry" /></label>
+          <label><span class="field-label">{{ 'nx.p.l.size' | translate }}</span><input class="field" name="lsize" [(ngModel)]="newLead.companySize" /></label>
+          <label><span class="field-label">{{ 'nx.col.city' | translate }}</span><input class="field" name="lcity" [(ngModel)]="newLead.city" /></label>
+          <label><span class="field-label">{{ 'nx.p.l.country' | translate }}</span><input class="field" name="lcountry" [(ngModel)]="newLead.country" /></label>
+        </fieldset>
+        <fieldset class="grid gap-3 min-[560px]:grid-cols-2"><legend class="field-label col-span-full font-semibold text-black">3. {{ 'nx.p.l.qualification' | translate }}</legend>
+          <label><span class="field-label">{{ 'nx.col.status' | translate }}</span><select class="field" name="lstatus" [(ngModel)]="newLead.status">@for (s of leadStatusOptions; track s) { <option [value]="s">{{ en('status', s) | translate }}</option> }</select></label>
+          <label><span class="field-label">{{ 'nx.p.l.priority' | translate }}</span><select class="field" name="lpriority" [(ngModel)]="newLead.priority">@for (s of ['Low', 'Medium', 'High']; track s) { <option [value]="s">{{ en('priority', s) | translate }}</option> }</select></label>
+          <label><span class="field-label">{{ 'nx.p.l.temperature' | translate }}</span><select class="field" name="ltemp" [(ngModel)]="newLead.temperature">@for (s of ['Cold', 'Warm', 'Hot']; track s) { <option [value]="s">{{ en('temp', s) | translate }}</option> }</select></label>
+          <label><span class="field-label">{{ 'nx.p.col.origin' | translate }}</span><select class="field" name="lorigin" [(ngModel)]="newLead.origin">@for (s of ['Landing Page', 'Marketing Campaign', 'Email', 'WhatsApp', 'Facebook', 'Other']; track s) { <option [value]="s">{{ en('origin', s) | translate }}</option> }</select></label>
+          <label class="col-span-full"><span class="field-label">{{ 'nx.p.l.salesperson' | translate }}</span><select class="field" name="lowner" [(ngModel)]="newLead.assignedSalesperson"><option value="">{{ 'nx.p.unassigned' | translate }}</option>@for (u of state.users(); track u.id) { <option [value]="u.displayName">{{ u.displayName }} ({{ u.roleId }})</option> }</select></label>
+        </fieldset>
+        <fieldset class="grid gap-3 min-[560px]:grid-cols-3"><legend class="field-label col-span-full font-semibold text-black">4. {{ 'nx.p.l.brandBlock' | translate }}</legend>
+          <label><span class="field-label">{{ 'nx.p.l.brand' | translate }}</span><select class="field" name="lbrand" [(ngModel)]="newLead.brandId">@for (b of state.brands(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }</select></label>
+          <label><span class="field-label">{{ 'nx.p.l.businessType' | translate }}</span><select class="field" name="lbt" [(ngModel)]="newLead.businessTypeId"><option value="">{{ 'nx.p.notSet' | translate }}</option>@for (b of state.businessTypes(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }</select></label>
+          <label><span class="field-label">{{ 'nx.p.d.product' | translate }}</span><select class="field" name="lproduct" [(ngModel)]="newLead.interestedProduct"><option value="">{{ 'nx.p.notSet' | translate }}</option>@for (b of state.brands(); track b.id) { <option [value]="b.name">{{ b.name }}</option> }</select></label>
+        </fieldset>
+        <label><span class="field-label">{{ 'nx.p.notes' | translate }}</span><textarea class="field h-auto py-2.5" rows="3" name="lnotes" [(ngModel)]="newLead.notes"></textarea></label>
+        <div class="flex justify-end gap-1"><button type="button" class="btn btn-white" (click)="addLeadModalOpen.set(false)">{{ 'nx.common.cancel' | translate }}</button><button type="submit" class="btn btn-black">{{ 'nx.p.l.save' | translate }}</button></div>
+      </form>
+    </app-dialog>
+
+    <!-- Add partner / convert prospect -->
+    <app-dialog [open]="showCreateModal()" [title]="en('add', newPartner.type) | translate" [width]="560" [closeLabel]="'nx.common.close' | translate" (closed)="showCreateModal.set(false)">
+      <form class="card grid max-h-[70dvh] gap-3 overflow-y-auto p-4" (ngSubmit)="savePartner()">
+        <label for="ptype"><span class="field-label">{{ 'nx.p.m.type' | translate }}</span>
+          @if (supplierScope()) { <select class="field" id="ptype" name="ptype" disabled><option>{{ en('type', 'Vendor') | translate }}</option></select> }
+          @else { <select class="field" id="ptype" name="ptype" [(ngModel)]="newPartner.type">@for (t of ['Lead', 'Prospect', 'Customer']; track t) { <option [value]="t">{{ en('type', t) | translate }}</option> }</select> }
+        </label>
+        <label><span class="field-label">{{ 'nx.p.m.name' | translate }} *</span><input class="field" name="pname" [(ngModel)]="newPartner.name" required /></label>
+        <div class="grid grid-cols-2 gap-3">
+          <label><span class="field-label">{{ 'nx.col.email' | translate }}</span><input class="field" type="email" name="pemail" [(ngModel)]="newPartner.email" /></label>
+          <label><span class="field-label">{{ 'nx.p.phone' | translate }}</span><input class="field" name="pphone" [(ngModel)]="newPartner.phone" /></label>
+        </div>
+        <label><span class="field-label">{{ 'nx.col.city' | translate }}</span><select class="field" name="pcity" [(ngModel)]="newPartner.city">@for (c of ['Casablanca', 'Rabat', 'Marrakech', 'Tangier', 'Fès']; track c) { <option [value]="c">{{ c }}</option> }</select></label>
+        @if (newPartner.type === 'Customer') {
+          <div class="grid gap-3 min-[560px]:grid-cols-3">
+            <label><span class="field-label">{{ 'nx.p.m.ice' | translate }} *</span><input class="field num" name="pice" maxlength="15" [(ngModel)]="newPartner.ICE" /></label>
+            <label><span class="field-label">{{ 'nx.p.m.if' | translate }} *</span><input class="field num" name="pif" [(ngModel)]="newPartner.IF" /></label>
+            <label><span class="field-label">{{ 'nx.p.m.rc' | translate }} *</span><input class="field num" name="prc" [(ngModel)]="newPartner.RC" /></label>
+          </div>
+        }
+        @if (newPartner.type === 'Lead') {
+          <div class="grid gap-3 min-[560px]:grid-cols-3">
+            <label><span class="field-label">{{ 'nx.p.m.score' | translate }}</span><input class="field num" type="number" min="0" max="100" name="pscore" [(ngModel)]="newPartner.score" /></label>
+            <label><span class="field-label">{{ 'nx.p.m.source' | translate }}</span><select class="field" name="psource" [(ngModel)]="newPartner.source">@for (s of ['Website form', 'Trade show', 'LinkedIn', 'Marketing campaign', 'Referral']; track s) { <option [value]="s">{{ en('source', s) | translate }}</option> }</select></label>
+            <label><span class="field-label">{{ 'nx.p.l.salesperson' | translate }}</span><select class="field" name="powner" [(ngModel)]="newPartner.assignedTo"><option value="">{{ 'nx.p.unassigned' | translate }}</option>@for (u of state.users(); track u.id) { <option [value]="u.displayName">{{ u.displayName }}</option> }</select></label>
+          </div>
+        } @else {
+          <app-ledger-partner-groups [side]="newPartner.type === 'Vendor' ? 'SUPPLIER' : 'CUSTOMER'" [(customerGroupId)]="newPartner.customerGroupId" [(supplierGroupId)]="newPartner.supplierGroupId" [(businessGroupId)]="newPartner.businessGroupId" />
+        }
+        <label><span class="field-label">{{ 'nx.p.m.comments' | translate }}</span><textarea class="field h-auto py-2.5" rows="3" name="pcomments" [(ngModel)]="newPartner.comments"></textarea></label>
+        <div class="flex justify-end gap-1"><button type="button" class="btn btn-white" (click)="showCreateModal.set(false)">{{ 'nx.common.cancel' | translate }}</button><button type="submit" class="btn btn-black">{{ 'nx.p.m.save' | translate }}</button></div>
+      </form>
+    </app-dialog>
+
+    @if (importOpen()) { <app-import-leads (closed)="importOpen.set(false)" /> }
+  `,
 })
 export class PartnersComponent {
+  private notify = inject(ToastService);
+  private confirmDialog = inject(ConfirmService);
   state = inject(CrmStateService);
   partnersService = inject(PartnersService);
   api = inject(ApiService);
   router = inject(Router);
+  private route = inject(ActivatedRoute);
   uploading = signal(false);
   activeTab = signal<'Lead' | 'Customer' | 'Prospect' | 'Vendor'>('Lead');
+  /**
+   * Two scopes share this page: the CRM one (Leads, Customers, Prospects, titled "Partners") and the
+   * supplier one (?tab=Vendor, from Account Payables → Suppliers), which lists vendors only.
+   */
+  supplierScope = computed(() => this.activeTab() === 'Vendor');
   showCreateModal = signal(false);
 
   canCreate(): boolean {
@@ -1068,9 +521,9 @@ export class PartnersComponent {
     return this.state.hasAuthority('PARTNERS_WRITE');
   }
 
-  deletePartner(partner: { id: string; name: string }) {
+  async deletePartner(partner: { id: string; name: string }) {
     if (!this.state.hasAuthority('PARTNERS_DELETE')) return;
-    if (confirm(`Delete "${partner.name}"? This cannot be undone.`)) {
+    if (await this.confirmDialog.ask({ title: this.i18n.t('nx.p.del.title'), message: this.i18n.t('nx.p.del.message', { name: partner.name }), confirmLabel: this.i18n.t('nx.p.del.confirm'), danger: true })) {
       this.state.deletePartner(partner.id);
     }
   }
@@ -1079,6 +532,25 @@ export class PartnersComponent {
   searchQuery = signal('');
   statusFilter = signal('');
   priorityFilter = signal('');
+  brandFilter = signal('');
+  businessTypeFilter = signal('');
+  interestedProductFilter = signal('');
+
+  /** Narrow leads / customers / prospects / vendors to one owner ('NONE' = unassigned, '' = everyone). Remembered across sessions. */
+  private static readonly ASSIGNEE_FILTER_KEY = 'bento_partner_assignee_filter';
+  assigneeFilter = signal<string>(
+    typeof localStorage !== 'undefined' ? localStorage.getItem(PartnersComponent.ASSIGNEE_FILTER_KEY) || '' : ''
+  );
+
+  setAssigneeFilter(value: string) {
+    this.assigneeFilter.set(value);
+    this.currentPage.set(1);
+    this.partnersPage.set(1);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PartnersComponent.ASSIGNEE_FILTER_KEY, value);
+    }
+  }
+
   selectedLead = signal<Lead | null>(null);
   activeDetailTab = signal<'info' | 'activities' | 'attachments' | 'history'>('info');
   activeConvertMenuId = signal<string | null>(null);
@@ -1122,6 +594,8 @@ export class PartnersComponent {
     temperature: 'Warm' as Lead['temperature'],
     origin: 'Landing Page' as Lead['origin'],
     interestedProduct: '',
+    brandId: '',
+    businessTypeId: '',
     assignedSalesperson: '',
     notes: ''
   };
@@ -1133,12 +607,30 @@ export class PartnersComponent {
       const tab = this.state.navigateTab();
       if (tab) {
         this.activeTab.set(tab as 'Lead' | 'Customer' | 'Prospect' | 'Vendor');
-        this.state.breadcrumbLabel.set(tab === 'Lead' ? 'Leads' : tab === 'Customer' ? 'Customers' : tab === 'Prospect' ? 'Prospects' : 'Vendors');
         this.state.navigateTab.set(null);
       }
     });
-    const label = this.activeTab() === 'Lead' ? 'Leads' : this.activeTab() === 'Customer' ? 'Customers' : this.activeTab() === 'Prospect' ? 'Prospects' : 'Vendors';
-    this.state.breadcrumbLabel.set(label);
+    // The sidebar opens Customers and Suppliers through ?tab=; the page's own tabs write it back.
+    const TABS = ['Lead', 'Customer', 'Prospect', 'Vendor'] as const;
+    let urlTab: string | null = null;
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(params => {
+      const q = params.get('tab');
+      const t = (TABS as readonly string[]).includes(q ?? '') ? q as typeof TABS[number] : 'Lead';
+      urlTab = t;
+      if (t !== this.activeTab()) {
+        this.activeTab.set(t);
+        this.partnersPage.set(1);
+      }
+    });
+    effect(() => {
+      const t = this.activeTab();
+      if (urlTab !== null && t !== urlTab) {
+        urlTab = t;
+        this.router.navigate([], { relativeTo: this.route, queryParams: { tab: t === 'Lead' ? null : t }, queryParamsHandling: 'merge', replaceUrl: true });
+      }
+    });
+    // The breadcrumb names the scope, not the tab: "Partners" (CRM) or "Suppliers".
+    effect(() => this.state.breadcrumbLabel.set(this.supplierScope() ? 'Suppliers' : 'Partners'));
     effect(() => {
       if (this.currentPage() > this.totalPages()) {
         this.currentPage.set(this.totalPages());
@@ -1191,6 +683,19 @@ export class PartnersComponent {
     }
     if (this.priorityFilter()) {
       list = list.filter(l => l.priority === this.priorityFilter());
+    }
+    if (this.brandFilter()) {
+      list = list.filter(l => l.brandId === this.brandFilter());
+    }
+    if (this.businessTypeFilter()) {
+      list = list.filter(l => l.businessTypeId === this.businessTypeFilter());
+    }
+    if (this.interestedProductFilter()) {
+      list = list.filter(l => (l.productInterests || []).some(pi => pi.product === this.interestedProductFilter()));
+    }
+    const assignee = this.assigneeFilter();
+    if (assignee) {
+      list = list.filter(l => assignee === 'NONE' ? !l.assignedToUserId : l.assignedToUserId === assignee);
     }
     if (this.searchQuery().trim()) {
       const q = this.searchQuery().toLowerCase();
@@ -1274,7 +779,7 @@ export class PartnersComponent {
     const csvRows = [header.join(',')];
     for (const l of rows) {
       const cells = [l.name, l.companyName, l.status, String(l.score), l.assignedSalesperson || ''];
-      csvRows.push(cells.map(c => `"${String(c).replace(/"/g, '""')}"`).join(','));
+      csvRows.push(cells.map(csvCell).join(','));
     }
     const csv = csvRows.join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1295,7 +800,11 @@ export class PartnersComponent {
   openCreateModal() {
     if (!this.canCreate()) return;
     this.newPartner.id = undefined;
+    // The supplier scope only creates vendors; the CRM scope never offers Vendor.
     this.newPartner.type = this.activeTab();
+    this.newPartner.customerGroupId = null;
+    this.newPartner.supplierGroupId = null;
+    this.newPartner.businessGroupId = null;
     this.showCreateModal.set(true);
   }
 
@@ -1314,7 +823,10 @@ export class PartnersComponent {
       RC: '',
       score: undefined,
       source: 'Website form',
-      assignedTo: ''
+      assignedTo: '',
+      customerGroupId: 'customerGroupId' in partner ? partner.customerGroupId ?? null : null,
+      supplierGroupId: 'supplierGroupId' in partner ? partner.supplierGroupId ?? null : null,
+      businessGroupId: 'businessGroupId' in partner ? partner.businessGroupId ?? null : null
     };
     this.showCreateModal.set(true);
   }
@@ -1323,21 +835,13 @@ export class PartnersComponent {
     this.router.navigate(['/partners', partnerId, 'customer-card']);
   }
 
-  /** Table-view name click: same primary destination as the card's main button. Vendors have no detail view. */
+  /** Table-view name click: same primary destination as the card's main button. A vendor opens its ledger statement. */
   openPartnerPrimary(partner: Partner | Lead) {
     if (partner.type === 'Customer') this.openCustomerCard(partner.id);
     else if (partner.type === 'Prospect') this.openConvertModal(partner);
+    else if (partner.type === 'Vendor' && this.state.hasAuthority('LEDGER_READ')) this.router.navigate(['/payables/balances', partner.id]);
   }
 
-  getPartnerStatusClass(status?: string): string {
-    switch (status) {
-      case 'active': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      case 'prospect': return 'bg-sky-50 text-sky-700 border-sky-200';
-      case 'inactive': return 'bg-zinc-100 text-zinc-600 border-zinc-200';
-      case 'archived': return 'bg-zinc-100 text-zinc-400 border-zinc-200';
-      default: return 'bg-zinc-100 text-zinc-600 border-zinc-200';
-    }
-  }
 
   newPartner = {
     id: '' as string | undefined,
@@ -1352,7 +856,10 @@ export class PartnersComponent {
     RC: '',
     score: undefined as number | undefined,
     source: 'Website form' as 'Website form' | 'Trade show' | 'LinkedIn' | 'Marketing campaign' | 'Referral',
-    assignedTo: ''
+    assignedTo: '',
+    customerGroupId: null as string | null | undefined,
+    supplierGroupId: null as string | null | undefined,
+    businessGroupId: null as string | null | undefined
   };
 
   filteredPartners = () => {
@@ -1362,7 +869,11 @@ export class PartnersComponent {
     // Note: Using state.partners() for type-based filtering since PartnersService
     // Partner model doesn't include type field. For full PartnersService integration,
     // the service should be extended to support partner type/role classification.
-    return this.state.partners().filter(p => p.type === this.activeTab());
+    const assignee = this.assigneeFilter();
+    return this.state.partners().filter(p =>
+      p.type === this.activeTab() &&
+      (!assignee || (assignee === 'NONE' ? !p.assignedTo : p.assignedTo === assignee))
+    );
   };
 
   partnersPage = signal(1);
@@ -1438,7 +949,7 @@ export class PartnersComponent {
     const csvRows = [header.join(',')];
     for (const p of rows) {
       const cells = [p.name, p.type, p.status || '', p.email || '', p.phone || ''];
-      csvRows.push(cells.map(c => `"${String(c).replace(/"/g, '""')}"`).join(','));
+      csvRows.push(cells.map(csvCell).join(','));
     }
     const csv = csvRows.join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1456,13 +967,18 @@ export class PartnersComponent {
     const allowed = this.newPartner.id ? this.canWrite() : this.canCreate();
     if (allowed && this.newPartner.name.trim()) {
       if (this.newPartner.type === 'Customer') {
-        if (!this.newPartner.ICE || this.newPartner.ICE.length !== 15) { alert('ICE must be exactly 15 digits.'); return; }
-        if (!this.newPartner.IF || !this.newPartner.IF.trim()) { alert('IF is required.'); return; }
-        if (!this.newPartner.RC || !this.newPartner.RC.trim()) { alert('RC is required.'); return; }
+        if (!this.newPartner.ICE || this.newPartner.ICE.length !== 15) { this.notify.show(this.i18n.t('nx.p.m.iceInvalid'), { type: 'warning' }); return; }
+        if (!this.newPartner.IF || !this.newPartner.IF.trim()) { this.notify.show(this.i18n.t('nx.p.m.ifRequired'), { type: 'warning' }); return; }
+        if (!this.newPartner.RC || !this.newPartner.RC.trim()) { this.notify.show(this.i18n.t('nx.p.m.rcRequired'), { type: 'warning' }); return; }
       }
 
+      const groups = this.newPartner.type === 'Lead' ? {} : {
+        customerGroupId: this.newPartner.customerGroupId ?? null,
+        supplierGroupId: this.newPartner.supplierGroupId ?? null,
+        businessGroupId: this.newPartner.businessGroupId ?? null,
+      };
       if (this.newPartner.id) {
-        this.state.updatePartner(this.newPartner.id, { status: 'active' });
+        this.state.updatePartner(this.newPartner.id, { status: 'active', ...groups });
       } else {
         const fiscal = this.newPartner.type === 'Customer'
           ? { ice: this.newPartner.ICE, ifField: this.newPartner.IF, rc: this.newPartner.RC }
@@ -1474,7 +990,8 @@ export class PartnersComponent {
           phone: this.newPartner.phone,
           city: this.newPartner.city,
           comments: this.newPartner.comments,
-          status: 'active'
+          status: 'active',
+          ...groups
         } as Omit<Partner, 'id' | 'createdAt' | 'createdBy'>, fiscal);
       }
 
@@ -1493,7 +1010,10 @@ export class PartnersComponent {
         RC: '',
         score: undefined,
         source: 'Website form',
-        assignedTo: ''
+        assignedTo: '',
+        customerGroupId: null,
+        supplierGroupId: null,
+        businessGroupId: null
       };
     }
   }
@@ -1607,8 +1127,13 @@ export class PartnersComponent {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  getDownloadUrl(fileId: string): string {
-    return this.api.getFileDownloadUrl(fileId);
+  downloadAttachment(event: Event, file: LeadAttachment): void {
+    event.preventDefault();
+    if (!file.fileId) return;
+    this.api.downloadStoredFile(file.fileId).subscribe({
+      next: (blob) => this.api.downloadBlob(blob, file.fileName),
+      error: () => { /* handle error */ }
+    });
   }
 
   deleteAttachment(leadId: string, file: LeadAttachment) {
@@ -1639,6 +1164,8 @@ export class PartnersComponent {
       temperature: 'Warm',
       origin: 'Landing Page',
       interestedProduct: '',
+      brandId: this.state.brands().find(b => b.isDefault)?.id || this.state.brands()[0]?.id || '',
+      businessTypeId: '',
       assignedSalesperson: this.state.users()[0]?.name || '',
       notes: ''
     };
@@ -1648,7 +1175,7 @@ export class PartnersComponent {
   saveLead() {
     if (!this.canCreate()) return;
     if (!this.newLead.name.trim() || !this.newLead.companyName.trim()) {
-      alert('Lead Name and Company Name are required.');
+      this.notify.show(this.i18n.t('nx.p.l.required'), { type: 'warning' });
       return;
     }
     const randomScore = Math.floor(Math.random() * 40) + 50;
@@ -1672,6 +1199,8 @@ export class PartnersComponent {
       probability: this.newLead.status === 'Qualified' ? 70 : 30,
       expectedCloseDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       notes: this.newLead.notes,
+      brandId: this.newLead.brandId || undefined,
+      businessTypeId: this.newLead.businessTypeId || undefined,
       company: {
         industry: this.newLead.industry,
         size: this.newLead.companySize,
@@ -1694,12 +1223,9 @@ export class PartnersComponent {
           campaign: 'General Lead Capture'
         }
       ],
-      productInterests: [
-        {
-          product: this.newLead.interestedProduct,
-          solution: 'Cloud Solution Integration'
-        }
-      ]
+      productInterests: this.newLead.interestedProduct
+        ? [{ product: this.newLead.interestedProduct, solution: 'Cloud Solution Integration' }]
+        : []
     });
     this.addLeadModalOpen.set(false);
   }
@@ -1710,13 +1236,6 @@ export class PartnersComponent {
     return name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase();
   }
 
-  getQualificationClass(qualification: string): string {
-    switch (qualification) {
-      case 'Qualified': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      case 'Unqualified': return 'bg-red-50 text-red-600 border-red-200';
-      default: return 'bg-amber-50 text-amber-700 border-amber-200';
-    }
-  }
 
   // Inline table editors (qualification / score / owner)
   onQualificationChange(leadId: string, value: Lead['qualification']) {
@@ -1772,52 +1291,102 @@ export class PartnersComponent {
     return this.state.users().find(u => u.id === userId)?.displayName || userId;
   }
 
-  getStatusClass(status: string): string {
-    switch (status) {
-      case 'New': return 'bg-slate-100 text-slate-700';
-      case 'Contacted': return 'bg-sky-50 text-sky-700';
-      case 'Attempted Contact': return 'bg-sky-50 text-sky-700';
-      case 'Meeting Scheduled': return 'bg-indigo-50 text-indigo-700';
-      case 'Qualified': return 'bg-violet-50 text-violet-700';
-      case 'Proposal Requested': return 'bg-purple-50 text-purple-700';
-      case 'Converted': return 'bg-emerald-50 text-emerald-700';
-      case 'Lost': return 'bg-red-50 text-red-700';
-      case 'Disqualified': return 'bg-red-50 text-red-600';
-      default: return 'bg-zinc-100 text-zinc-800';
-    }
+  // ── New front end: presentation helpers and voice actions (not in bento-crm) ──
+  /** A record came back from the trash (PLAN.md row X-01): read the directory again. */
+  protected trashRestored(): void {
+    this.state.partnersLoaded.set(false);
+    this.state.loadPartners();
+    this.partnersService.load(undefined, true);
   }
 
-  getPriorityBadge(priority: string): string {
-    switch(priority) {
-      case 'High': return 'bg-red-50 text-red-700 border border-red-200';
-      case 'Medium': return 'bg-amber-50 text-amber-700 border border-amber-200';
-      case 'Low': return 'bg-zinc-50 text-zinc-600 border border-zinc-100';
-      default: return 'bg-zinc-50 text-zinc-600';
-    }
+  private i18n = inject(TranslationService);
+  importOpen = signal(false);
+  private t = (key: string, params?: Record<string, string | number>): string => { this.i18n.currentLang(); return this.i18n.t(key, params); };
+
+  /** Translation key of an enum value: en('status', 'Attempted Contact') → nx.e.status.AttemptedContact */
+  en(group: string, value: string): string { return `nx.e.${group}.${String(value).replace(/[^A-Za-z0-9]/g, '')}`; }
+
+  private thisMonth(iso?: string): boolean {
+    if (!iso) return false;
+    const d = new Date(iso), now = new Date();
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
   }
 
-  getTempBadge(temp: string): string {
-    switch(temp) {
-      case 'Hot': return 'bg-red-50 text-red-700 border border-red-200';
-      case 'Warm': return 'bg-amber-50 text-amber-700 border border-amber-200';
-      case 'Cold': return 'bg-sky-50 text-sky-700 border border-sky-200';
-      default: return 'bg-zinc-50 text-zinc-600';
+  hero = computed(() => {
+    const tab = this.activeTab();
+    if (tab === 'Lead') {
+      const leads = this.state.leadsData();
+      return { label: this.t('nx.pill.leads'), figure: String(leads.length), trailing: ' ' + this.t('nx.p.newThisMonth', { n: leads.filter(l => this.thisMonth(l.createdDate)).length }), action: this.t('nx.p.addLead') };
     }
+    const list = tab === 'Customer' ? this.customers() : tab === 'Prospect' ? this.prospects() : this.vendors();
+    const label = tab === 'Customer' ? 'nx.pill.customers' : tab === 'Prospect' ? 'nx.e.type.Prospect.many' : 'nx.pill.suppliers';
+    return { label: this.t(label), figure: String(list.length), trailing: tab === 'Vendor' ? '' : ' ' + this.t('nx.p.newThisMonth', { n: list.filter(p => this.thisMonth(p.createdAt)).length }), action: this.t(this.en('add', tab)) };
+  });
+
+  leadTabs = computed<SegOption[]>(() => [
+    { value: 'Lead', label: `${this.t('nx.pill.leads')} · ${this.state.leadsData().length}` },
+    { value: 'Prospect', label: `${this.t('nx.e.type.Prospect.many')} · ${this.prospects().length}` },
+  ]);
+  pickTab(value: string): void { this.activeTab.set(value as 'Lead' | 'Prospect'); this.partnersPage.set(1); }
+
+  views = computed<SegOption[]>(() => [{ value: 'cards', label: this.t('nx.p.cards') }, { value: 'table', label: this.t('nx.p.table') }]);
+  setView(value: string): void { this.partnerView.set(value as 'cards' | 'table'); }
+
+  detailTabs = computed<SegOption[]>(() => [
+    { value: 'info', label: this.t('nx.p.d.info') }, { value: 'activities', label: this.t('nx.p.d.activities') },
+    { value: 'attachments', label: this.t('nx.p.d.attachments') }, { value: 'history', label: this.t('nx.p.d.history') },
+  ]);
+  setDetailTab(value: string): void { this.activeDetailTab.set(value as 'info' | 'activities' | 'attachments' | 'history'); }
+
+  statusTone(status: string): string {
+    if (status === 'Converted') return 'chip-pos';
+    if (status === 'Lost' || status === 'Disqualified') return 'chip-neg';
+    if (status === 'New') return 'chip-neutral';
+    return status === 'Contacted' || status === 'Attempted Contact' ? 'chip-axis' : 'chip-white';
+  }
+  qualTone(q: string): string { return q === 'Qualified' ? 'chip-pos' : q === 'Unqualified' ? 'chip-neg' : 'chip-neutral'; }
+  pstatusTone(s: string): string { return s === 'active' ? 'chip-pos' : s === 'prospect' ? 'chip-axis' : 'chip-neutral'; }
+
+  /** "Created by, on": what the old created-by badge showed. */
+  created(p: { createdBy?: string; createdAt?: string }): string {
+    const who = p.createdBy ? this.getUserName(p.createdBy) : '';
+    const when = p.createdAt ? new Date(p.createdAt).toLocaleDateString(this.i18n.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    return [who, when].filter(Boolean).join(' · ') || '—';
   }
 
-  getScoreColor(score: number): string {
-    if (score >= 80) return 'bg-zinc-900';
-    if (score >= 50) return 'bg-zinc-700';
-    return 'bg-zinc-700';
+  leadFacts(lead: Lead): LeadFactBlock[] {
+    return buildLeadFacts(lead, this.t('nx.p.unassigned'), this.created({ createdBy: lead.createdBy, createdAt: lead.createdDate }), [lead.modifiedBy, lead.modifiedDate].filter(Boolean).join(' · '));
   }
 
-  getActivityIconClass(type: string): string {
-    switch(type) {
-      case 'Call': return 'bg-zinc-700 border-zinc-300';
-      case 'Email': return 'bg-zinc-700 border-zinc-300';
-      case 'Meeting': return 'bg-zinc-700 border-zinc-300';
-      case 'Task': return 'bg-zinc-700 border-zinc-300';
-      default: return 'bg-zinc-500 border-zinc-200';
-    }
+  // Voice commands of this page (voice/commands/partners.commands.ts) act through these.
+  private byName<T extends { name: string }>(list: T[], spoken: unknown): T {
+    const wanted = normalize(String(spoken));
+    const hit = list.find(x => normalize(x.name) === wanted) ?? list.find(x => normalize(x.name).includes(wanted))
+      // Extra words around the name ("…and call it ABC consulting"): the record whose whole name was said.
+      ?? list.filter(x => normalize(x.name).length > 2 && (' ' + wanted + ' ').includes(' ' + normalize(x.name) + ' ')).sort((a, b) => b.name.length - a.name.length)[0];
+    if (!hit) throw new VoiceError('nx.voice.notFound', { name: String(spoken) });
+    return hit;
   }
+  private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
+    'partners.search': q => { this.searchQuery.set(String(q)); this.currentPage.set(1); },
+    'partners.filter.status': s => { this.statusFilter.set(String(s)); this.currentPage.set(1); },
+    'partners.filter.clear': () => { this.searchQuery.set(''); this.statusFilter.set(''); this.priorityFilter.set(''); this.brandFilter.set(''); this.businessTypeFilter.set(''); this.interestedProductFilter.set(''); this.setAssigneeFilter(''); this.currentPage.set(1); },
+    'partners.view': v => this.setView(String(v)),
+    'partners.import': () => this.importOpen.set(true),
+    'partners.export': () => (this.activeTab() === 'Lead' ? this.bulkExportLeads() : this.bulkExportPartners()),
+    'partners.lead.form': () => this.openAddLeadModal(),
+    'partners.lead.new': (name, company) => { this.openAddLeadModal(); this.newLead.name = String(name); this.newLead.companyName = String(company); this.saveLead(); },
+    'partners.lead.page': name => { void this.router.navigate(['/partners/lead', this.byName(this.state.leadsData(), name).id]); },
+    'partners.lead.open': name => this.selectLead(this.byName(this.state.leadsData(), name)),
+    'partners.lead.status': (name, status) => this.onStatusChange(this.byName(this.state.leadsData(), name).id, String(status) as Lead['status']),
+    'partners.lead.convert': name => this.convertLeadToProspect(this.byName(this.state.leadsData(), name)),
+    'partners.lead.assign': (name, owner) => {
+      const user = this.state.assignableMembers().find(u => normalize(u.displayName).includes(normalize(String(owner))));
+      if (!user) throw new VoiceError('nx.voice.notFound', { name: String(owner) });
+      this.chooseOwner(this.byName(this.state.leadsData(), name).id, user.id);
+    },
+    'partners.form': () => this.openCreateModal(),
+    'partners.open': name => this.openPartnerPrimary(this.byName(this.state.partners(), name)),
+    'partners.delete': name => this.deletePartner(this.byName(this.state.partners(), name)),
+  }));
 }
