@@ -2918,6 +2918,15 @@ def main():
         assert all(check[k] == v for k, v in old.items()) and len(check) == len(old) + len(T)
         open(path, 'w', encoding='utf-8', newline='').write(out.replace(chr(10), chr(13) + chr(10)) if crlf else out)
         print(lang, len(old), '+', len(T))
+    # The files are served with a one-year immutable cache, so the app asks for them with this
+    # fingerprint of all three: a browser fetches new text as soon as any of it changes.
+    import hashlib
+    digest = hashlib.sha256()
+    for lang in ('en', 'fr', 'ar'):
+        digest.update(open(os.path.join(ROOT, 'public', 'i18n', lang + '.json'), 'rb').read())
+    open(os.path.join(ROOT, 'src', 'app', 'core', 'i18n', 'i18n-version.ts'), 'w', encoding='utf-8', newline='').write(
+        '// Written by the i18n-nx script: a fingerprint of public/i18n/*.json, so cached copies are never reused after a change.' + chr(10)
+        + f"export const I18N_VERSION = '{digest.hexdigest()[:12]}';" + chr(10))
     # every key the code uses must exist
     used = set()
     for root, _, files in os.walk(os.path.join(ROOT, 'src', 'app')):
