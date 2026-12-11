@@ -57,7 +57,7 @@ export const PILL_NAMES: Record<string, Names> = {
   'settings.stock': ['stock settings|warehouse settings', 'paramètres de stock'],
   'settings.invoiceTemplate': ['invoice template', 'modèle de facture'],
   'settings.apiTokens': ['api tokens', "jetons d'api|jetons api"],
-  'settings.claudeAssistant': ['claude assistant|claude settings|assistant settings', "assistant claude|paramètres de claude|paramètres de l'assistant"],
+  'settings.claudeAssistant': ['ai assistant|assistant settings|claude assistant', "assistant ia|paramètres de l'assistant|assistant claude"],
   'settings.brands': ['brand settings', 'paramètres des marques'],
   'settings.categories': ['categories', 'catégories'],
 };

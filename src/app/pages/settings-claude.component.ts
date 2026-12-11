@@ -1,4 +1,9 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { API_CONFIG } from '../core/config/api-config';
+import { CrmStateService } from '../services/crm-state.service';
+import { VoiceError } from '../voice/voice.service';
 import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
@@ -13,9 +18,9 @@ import { Microphone, listMics, openMic, preferredMic, setPreferredMic } from '..
 import { TalkKeyService, mouseCode, reservedKey, talkKeyName } from '../voice/talk-key';
 
 /**
- * Settings → Claude assistant: switches free-form voice requests to Claude on or off for this
- * browser, pairs it with the Bento Claude helper on this PC, and checks the connection.
- * The pairing code is pasted, never dictated, and stays in this browser.
+ * Settings → AI assistant: whether the voice assistant answers me; for admins, who may use it,
+ * the organization's monthly budget, and this month's spend. Also the push-to-talk key and the
+ * microphone, which the voice bar uses with or without the assistant.
  */
 @Component({
   selector: 'app-settings-claude',
@@ -25,40 +30,58 @@ import { TalkKeyService, mouseCode, reservedKey, talkKeyName } from '../voice/ta
       <p class="mb-2 text-[13px] text-secondary">{{ 'nx.claude.settings.subtitle' | translate }}</p>
 
       <div class="grid max-w-[860px] gap-2">
-        <section class="card grid gap-5 px-5 py-4">
-          <div class="flex items-start gap-3">
-            <app-toggle class="mt-0.5" [checked]="claude.enabled()" (checkedChange)="claude.setEnabled($event)" [label]="'nx.claude.settings.enable' | translate" />
-            <span>
-              <span class="block text-[13px] font-medium">{{ 'nx.claude.settings.enable' | translate }}</span>
-              <span class="text-[12px] text-secondary">{{ 'nx.claude.settings.enableHint' | translate }}</span>
-            </span>
-          </div>
-
-          <div class="grid gap-3 min-[640px]:grid-cols-[1fr_140px]">
-            <label class="block">
-              <span class="field-label">{{ 'nx.claude.settings.code' | translate }}</span>
-              <input class="field font-mono" type="password" autocomplete="off" spellcheck="false" dir="ltr"
-                [placeholder]="claude.paired() ? ('nx.claude.settings.codeSaved' | translate) : ('nx.claude.settings.codePlaceholder' | translate)"
-                [ngModel]="code()" (ngModelChange)="code.set($event)" />
-            </label>
-            <label class="block">
-              <span class="field-label">{{ 'nx.claude.settings.port' | translate }}</span>
-              <input class="field" type="number" min="1025" max="65535" dir="ltr" [ngModel]="port()" (ngModelChange)="port.set(+$event)" />
-            </label>
-          </div>
-
+        <section class="card grid gap-4 px-5 py-4">
           <div class="tile-white flex items-center gap-3 px-4 py-3" aria-live="polite">
             <app-icon [name]="statusIcon()" [size]="18" [class]="claude.health() === 'ready' ? 'text-conf-high' : 'text-secondary'" />
             <span class="min-w-0 flex-1 text-[13px]">{{ ('nx.claude.health.' + claude.health()) | translate }}</span>
+            <button type="button" class="btn btn-surface btn-sm" (click)="test()">{{ 'nx.claude.settings.test' | translate }}</button>
           </div>
 
-          <div class="flex flex-wrap justify-end gap-1">
-            @if (claude.paired()) {
-              <button type="button" class="btn btn-surface" (click)="forget()">{{ 'nx.claude.settings.forget' | translate }}</button>
+          @if (isAdmin()) {
+            @if (admin(); as a) {
+              <h2 class="card-title">{{ 'nx.claude.admin.title' | translate }}</h2>
+              @if (!a.configured) { <p class="tile-white px-4 py-3 text-[12px] text-secondary">{{ 'nx.claude.admin.notConfigured' | translate }}</p> }
+              <div class="flex items-start gap-3">
+                <app-toggle class="mt-0.5" [checked]="enabled()" (checkedChange)="enabled.set($event)" [label]="'nx.claude.admin.enable' | translate" />
+                <span>
+                  <span class="block text-[13px] font-medium">{{ 'nx.claude.admin.enable' | translate }}</span>
+                  <span class="text-[12px] text-secondary">{{ 'nx.claude.admin.enableHint' | translate: { model: a.model } }}</span>
+                </span>
+              </div>
+
+              <div>
+                <span class="field-label">{{ 'nx.claude.admin.users' | translate }}</span>
+                <ul class="grid gap-1 min-[640px]:grid-cols-2">
+                  @for (u of users(); track u.id) {
+                    <li>
+                      <label class="tile-white flex cursor-pointer items-center gap-3 px-3 py-2">
+                        <input type="checkbox" class="accent-black size-4" [checked]="chosen().has(u.id)" (change)="toggleUser(u.id)" />
+                        <span class="min-w-0 flex-1 truncate text-[13px]">{{ u.displayName }}</span>
+                        @if (spentBy(u.id); as cost) { <span class="num text-[12px] text-secondary">{{ cost }}</span> }
+                      </label>
+                    </li>
+                  }
+                </ul>
+              </div>
+
+              <div class="grid gap-3 min-[640px]:grid-cols-2">
+                <label class="block">
+                  <span class="field-label">{{ 'nx.claude.admin.budget' | translate }}</span>
+                  <input class="field" type="number" min="0" max="10000" step="1" dir="ltr" [ngModel]="budget()" (ngModelChange)="budget.set(+$event)" />
+                </label>
+                <div class="tile-white grid content-center gap-1 px-4 py-2">
+                  <span class="text-[12px] text-secondary">{{ 'nx.claude.admin.spent' | translate }}</span>
+                  <span class="num text-[15px] font-medium">{{ money(a.spentThisMonthUsd) }} / {{ money(budget()) }}</span>
+                  <span class="h-1.5 overflow-hidden rounded-full bg-black/10"><span class="block h-full rounded-full bg-primary" [style.width.%]="spentShare()"></span></span>
+                </div>
+              </div>
+
+              <div class="flex justify-end">
+                <button type="button" class="btn btn-black" [disabled]="saving()" (click)="saveAdmin()">{{ 'nx.claude.settings.save' | translate }}</button>
+              </div>
             }
-            <button type="button" class="btn btn-surface" [disabled]="!claude.enabled()" (click)="test()">{{ 'nx.claude.settings.test' | translate }}</button>
-            <button type="button" class="btn btn-black" [disabled]="!code().trim() && port() === claude.port()" (click)="save()">{{ 'nx.claude.settings.save' | translate }}</button>
-          </div>
+          }
+          <p class="text-[12px] text-secondary">{{ 'nx.claude.settings.privacy' | translate }}</p>
         </section>
 
         <section class="card grid gap-3 px-5 py-4">
@@ -106,25 +129,6 @@ import { TalkKeyService, mouseCode, reservedKey, talkKeyName } from '../voice/ta
         </section>
 
 
-        <section class="card px-5 py-4">
-          <h2 class="card-title mb-3">{{ 'nx.claude.settings.setup' | translate }}</h2>
-          <ol class="grid gap-2 ps-5 text-[13px]">
-            @for (step of steps; track step.key) {
-              <li class="list-decimal">
-                <span class="block">{{ ('nx.claude.settings.step.' + step.key) | translate: { key: talk.name() } }}</span>
-                @if (step.command) {
-                  <div class="mt-1 flex items-start gap-1">
-                    <code class="tile min-w-0 flex-1 break-all px-3 py-2 font-mono text-[12px]" dir="ltr">{{ step.command }}</code>
-                    <button type="button" class="btn btn-surface btn-icon btn-sm w-8 shrink-0" (click)="copy(step.command)" [attr.aria-label]="'tokens.copy' | translate">
-                      <app-icon [name]="copied() === step.command ? 'check' : 'content_copy'" [size]="16" />
-                    </button>
-                  </div>
-                }
-              </li>
-            }
-          </ol>
-          <p class="mt-3 text-[12px] text-secondary">{{ 'nx.claude.settings.privacy' | translate }}</p>
-        </section>
       </div>
     </app-page>
   `,
@@ -134,25 +138,74 @@ export class SettingsClaudeComponent implements OnInit {
   private i18n = inject(TranslationService);
   private toast = inject(ToastService);
 
-  protected code = signal('');
-  protected port = signal(this.claude.port());
-  protected copied = signal<string | null>(null);
+  private http = inject(HttpClient);
+  private state = inject(CrmStateService);
 
-  protected readonly steps: { key: string; command?: string }[] = [
-    { key: 'install', command: 'npm install -g @anthropic-ai/claude-code' },
-    { key: 'login', command: 'claude auth login' },
-    { key: 'token', command: 'setx BENTO_API_TOKEN "<token>"' },
-    { key: 'helper', command: 'node "%USERPROFILE%\\Desktop\\bento-claude-bridge\\src\\main.js" install-startup' },
-    { key: 'pair', command: 'node "%USERPROFILE%\\Desktop\\bento-claude-bridge\\src\\main.js" pair' },
-    { key: 'use' },
-  ];
+  // ── Admin: who may use the assistant, and the monthly budget ──
+  protected isAdmin = computed(() => this.state.hasAuthority('ADMIN_ACCESS'));
+  protected admin = signal<AdminSettings | null>(null);
+  protected enabled = signal(false);
+  protected budget = signal(30);
+  protected chosen = signal<Set<string>>(new Set());
+  protected saving = signal(false);
+  protected users = computed(() => this.state.activeUsers());
+  protected spentShare = computed(() => {
+    const a = this.admin();
+    const b = this.budget();
+    return !a || b <= 0 ? 100 : Math.min(100, (Number(a.spentThisMonthUsd) / b) * 100);
+  });
+
+  private settingsUrl(): string { return `${API_CONFIG.baseUrl}/assistant/voice/settings`; }
+
+  private async loadAdmin(): Promise<void> {
+    if (!this.isAdmin()) return;
+    try {
+      this.apply(await firstValueFrom(this.http.get<AdminSettings>(this.settingsUrl())));
+    } catch { /* the page still shows the status line */ }
+  }
+
+  private apply(a: AdminSettings): void {
+    this.admin.set(a);
+    this.enabled.set(a.enabled);
+    this.budget.set(Number(a.monthlyBudgetUsd));
+    this.chosen.set(new Set(a.userIds));
+  }
+
+  protected toggleUser(id: string): void {
+    this.chosen.update(set => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  protected spentBy(id: string): string | null {
+    const u = this.admin()?.usageByUser?.[id];
+    return u && Number(u.costUsd) > 0 ? this.money(u.costUsd) : null;
+  }
+
+  protected money(v: number | string): string { return `$${Number(v).toFixed(2)}`; }
+
+  protected async saveAdmin(): Promise<void> {
+    this.saving.set(true);
+    try {
+      this.apply(await firstValueFrom(this.http.put<AdminSettings>(this.settingsUrl(),
+        { enabled: this.enabled(), monthlyBudgetUsd: this.budget(), userIds: [...this.chosen()] })));
+      this.toast.show(this.i18n.t('nx.claude.settings.saved'));
+      void this.claude.check();
+    } catch {
+      this.toast.show(this.i18n.t('nx.claude.admin.saveFailed'));
+    } finally {
+      this.saving.set(false);
+    }
+  }
 
   protected statusFigure = computed(() => this.claude.health() === 'ready' ? '✓' : '–');
   protected statusIcon = computed(() => {
     switch (this.claude.health()) {
       case 'ready': return 'check_circle';
       case 'checking': return 'progress_activity';
-      case 'off': return 'toggle_off';
+      case 'off': case 'notAllowed': return 'toggle_off';
       default: return 'error';
     }
   });
@@ -208,6 +261,7 @@ export class SettingsClaudeComponent implements OnInit {
 
   ngOnInit(): void {
     void this.claude.check();
+    void this.loadAdmin();
     void this.refreshMics();
     navigator.mediaDevices?.addEventListener?.('devicechange', this.onDeviceChange);
   }
@@ -263,35 +317,29 @@ export class SettingsClaudeComponent implements OnInit {
     }, 6000);
   }
 
-  protected save(): void {
-    if (this.port() !== this.claude.port()) this.claude.setPort(this.port());
-    if (this.code().trim()) {
-      this.claude.setCode(this.code());
-      this.code.set('');
-      if (!this.claude.enabled()) this.claude.setEnabled(true);
-    }
-    this.toast.show(this.i18n.t('nx.claude.settings.saved'));
-  }
-
   protected async test(): Promise<void> {
     const h = await this.claude.check();
     this.toast.show(this.i18n.t('nx.claude.health.' + h));
   }
 
-  protected forget(): void {
-    this.claude.forget();
-    this.code.set('');
-  }
-
-  protected copy(text: string): void {
-    navigator.clipboard.writeText(text).then(() => {
-      this.copied.set(text);
-      setTimeout(() => { if (this.copied() === text) this.copied.set(null); }, 2000);
-    }).catch(() => undefined);
-  }
-
   private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
-    'settings.claude.enable': async on => { this.claude.setEnabled(on === true); },
+    // "Turn on the assistant": an admin switches it on for the organization.
+    'settings.claude.enable': async on => {
+      if (!this.isAdmin()) throw new VoiceError('nx.claude.err.adminOnly');
+      if (!this.admin()) await this.loadAdmin();
+      this.enabled.set(on === true);
+      await this.saveAdmin();
+    },
     'settings.claude.test': async () => { await this.test(); },
   }));
+}
+
+interface AdminSettings {
+  configured: boolean;
+  model: string;
+  enabled: boolean;
+  monthlyBudgetUsd: number;
+  userIds: string[];
+  spentThisMonthUsd: number;
+  usageByUser: Record<string, { costUsd: number }>;
 }

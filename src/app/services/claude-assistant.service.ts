@@ -1,45 +1,46 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+import { API_CONFIG } from '../core/config/api-config';
+import { CrmStateService } from './crm-state.service';
 import { TranslationService } from './translation.service';
 
 /**
- * The Claude assistant: free-form requests from the voice bar go to the Bento Claude helper on
- * this PC (bento-claude-bridge), which has Claude Code act on Bento through its connector.
+ * The voice assistant: free-form requests from the voice bar go to Bento's server, where an AI
+ * model (DeepSeek by default) answers with the Bento tools as the signed-in user.
  *
- * A change always takes two steps: Claude reads and proposes, the person confirms, then Claude
- * writes. The helper enforces it (no write tool before the confirm); this service only shows it.
- * Personal: the helper runs on the owner's PC with their own Claude plan, paired by a code.
+ * A change always takes two steps: the model reads and proposes, the person confirms, then it
+ * writes. The server enforces it (no write tool before the confirm); this service only shows it.
+ * Who may use it, and the monthly budget, are set by an admin in Settings › AI assistant.
  */
 
-export type ClaudeHealth = 'off' | 'checking' | 'ready' | 'offline' | 'unpaired' | 'noToken' | 'noClaude';
+/** Whether the assistant answers this user, and why not when it does not (the server's verdict). */
+export type ClaudeHealth = 'checking' | 'ready' | 'off' | 'notAllowed' | 'budget' | 'notSetUp' | 'offline';
 export type ClaudePhase = 'idle' | 'thinking' | 'proposal' | 'applying' | 'answered' | 'error';
 
 export interface ClaudeProposal { summary: string; tools: string[] }
 
-/** A page of Bento Claude may open, named as one would ask for it. */
+/** A page of Bento the assistant may open, named as one would ask for it. */
 export interface ClaudePage { id: string; name: string }
 
-interface Settings { enabled: boolean; code: string; port: number }
-
-const KEY = 'bento_next_claude_assistant';
-const DEFAULT_PORT = 47821;
 const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
+const ACCESS: Record<string, ClaudeHealth> = {
+  READY: 'ready', OFF: 'off', NOT_ALLOWED: 'notAllowed', BUDGET_REACHED: 'budget', NOT_SET_UP: 'notSetUp',
+};
 
 @Injectable({ providedIn: 'root' })
 export class ClaudeAssistantService {
   private router = inject(Router);
+  private http = inject(HttpClient);
   private i18n = inject(TranslationService);
+  private state = inject(CrmStateService);
 
-  private readonly settings = signal<Settings>(this.read());
-  readonly enabled = computed(() => this.settings().enabled);
-  readonly paired = computed(() => this.settings().code.length >= 24);
-  readonly port = computed(() => this.settings().port);
-
-  readonly health = signal<ClaudeHealth>('off');
+  readonly health = signal<ClaudeHealth>('checking');
   readonly phase = signal<ClaudePhase>('idle');
   /** What was asked, as sent. */
   readonly asked = signal('');
-  /** Labels of the Bento tools Claude used, in order, as the helper reported them. */
+  /** Labels of the Bento tools the assistant used, in order, as the server reported them. */
   readonly progress = signal<string[]>([]);
   readonly reply = signal('');
   readonly proposal = signal<ClaudeProposal | null>(null);
@@ -47,8 +48,8 @@ export class ClaudeAssistantService {
   /** Bento tools that changed data in the last confirmed step. */
   readonly changed = signal<string[]>([]);
 
-  /** Free-form requests go to Claude: switched on and paired. */
-  readonly usable = computed(() => this.enabled() && this.paired());
+  /** Free-form requests go to the assistant: the server says it answers this user. */
+  readonly usable = computed(() => this.health() === 'ready');
   readonly busy = computed(() => this.phase() === 'thinking' || this.phase() === 'applying');
   readonly awaitingConfirm = computed(() => this.phase() === 'proposal' && this.proposal() !== null);
 
@@ -57,56 +58,42 @@ export class ClaudeAssistantService {
   private opener: (id: string) => Promise<void> = async () => undefined;
   private commands: () => string[] = () => [];
   private runner: (sentence: string) => Promise<boolean> = async () => false;
+  private controller: AbortController | null = null;
 
-  /** The voice bar offers its commands, so Claude can have them run on screen as if they had been said.
-   *  Sent with every request (it stays on this computer); the helper gives them to Claude once per conversation. */
+  constructor() {
+    // Asked again at every sign-in (another person, another organization).
+    effect(() => { if (this.state.isAuthenticated() && this.state.currentUserId()) void this.check(); else this.health.set('off'); });
+  }
+
+  /** The voice bar offers its commands, so the assistant can have them run on screen as if they had been said.
+   *  Sent with every request; the server gives them to the model once per conversation. */
   connectCommands(list: () => string[], run: (sentence: string) => Promise<boolean>): void {
     this.commands = list;
     this.runner = run;
   }
 
-  /** The voice bar offers its navigation commands as the pages Claude may open, and opens them for it. */
+  /** The voice bar offers its navigation commands as the pages the assistant may open, and opens them for it. */
   connectPages(list: () => ClaudePage[], open: (id: string) => Promise<void>): void {
     this.pages = list;
     this.opener = open;
   }
-  private controller: AbortController | null = null;
 
-  private read(): Settings {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-      return {
-        enabled: s.enabled === true,
-        code: typeof s.code === 'string' ? s.code : '',
-        port: Number.isInteger(s.port) && s.port > 1024 && s.port < 65536 ? s.port : DEFAULT_PORT,
-      };
-    } catch {
-      return { enabled: false, code: '', port: DEFAULT_PORT };
-    }
+  private base(): string { return `${API_CONFIG.baseUrl}/assistant/voice`; }
+  private headers(): Record<string, string> {
+    let token = '';
+    try { token = localStorage.getItem('accessToken') ?? ''; } catch { /* private mode */ }
+    return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
   }
 
-  private write(next: Partial<Settings>): void {
-    this.settings.update(s => ({ ...s, ...next }));
-    try { localStorage.setItem(KEY, JSON.stringify(this.settings())); } catch { /* private mode */ }
-  }
-
-  setEnabled(on: boolean): void { this.write({ enabled: on }); if (!on) this.reset(); void this.check(); }
-  setCode(code: string): void { this.write({ code: code.trim() }); void this.check(); }
-  setPort(port: number): void { if (Number.isInteger(port) && port > 1024 && port < 65536) { this.write({ port }); void this.check(); } }
-  forget(): void { this.write({ code: '', enabled: false }); this.reset(); this.health.set('off'); }
-
-  private base(): string { return `http://127.0.0.1:${this.port()}`; }
-  private headers(): Record<string, string> { return { 'Content-Type': 'application/json', 'X-Bento-Bridge-Key': this.settings().code }; }
-
-  /** Asks the helper whether it runs, knows this pairing code, and can reach Claude and Bento. */
+  /**
+   * Asks the server whether the assistant answers this user. Goes through the app's HTTP client,
+   * so an expired sign-in is renewed first and the streaming requests that follow carry a fresh one.
+   */
   async check(): Promise<ClaudeHealth> {
-    if (!this.enabled()) { this.health.set('off'); return 'off'; }
-    this.health.set('checking');
     let result: ClaudeHealth;
     try {
-      const res = await fetch(`${this.base()}/health`, { headers: this.headers() });
-      const h = await res.json();
-      result = !h.paired ? 'unpaired' : !h.claudeFound ? 'noClaude' : !h.tokenSet ? 'noToken' : 'ready';
+      const s = await firstValueFrom(this.http.get<{ access: string }>(`${this.base()}/status`));
+      result = ACCESS[s.access] ?? 'off';
     } catch {
       result = 'offline';
     }
@@ -143,17 +130,20 @@ export class ClaudeAssistantService {
     if (!this.usable()) { this.fail('nx.claude.err.off'); return; }
     this.proposal.set(null);
     this.asked.set(said);
+    // Renews an expired sign-in before the streaming request, which the app's HTTP client does not carry.
+    if (await this.check() !== 'ready') { this.fail(this.reason()); return; }
     await this.stream('/ask', { text: said, lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands() }, 'thinking');
   }
 
-  /** Lets Claude carry out the change it proposed. */
+  /** Lets the assistant carry out the change it proposed. */
   async confirm(): Promise<void> {
     if (!this.awaitingConfirm() || !this.conversationId) return;
     this.proposal.set(null);
+    await this.check();
     await this.stream('/confirm', { conversationId: this.conversationId }, 'applying');
   }
 
-  /** Drops the proposal (nothing was written) or stops Claude mid-request. */
+  /** Drops the proposal (nothing was written) or stops the assistant mid-request. */
   async cancel(): Promise<void> {
     const id = this.conversationId;
     this.controller?.abort();
@@ -162,7 +152,7 @@ export class ClaudeAssistantService {
     this.reply.set('');
     this.progress.set([]);
     if (id) {
-      try { await fetch(`${this.base()}/cancel`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ conversationId: id }) }); } catch { /* helper gone */ }
+      try { await fetch(`${this.base()}/cancel`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ conversationId: id }) }); } catch { /* offline */ }
     }
   }
 
@@ -184,6 +174,17 @@ export class ClaudeAssistantService {
     return ctx;
   }
 
+  /** Why the assistant does not answer, as a message key. */
+  private reason(): string {
+    switch (this.health()) {
+      case 'notAllowed': return 'nx.claude.err.notAllowed';
+      case 'budget': return 'nx.claude.err.budget';
+      case 'notSetUp': return 'nx.claude.err.notSetUp';
+      case 'offline': return 'nx.claude.err.offline';
+      default: return 'nx.claude.err.off';
+    }
+  }
+
   private fail(key: string, params?: Record<string, string>): void {
     this.error.set({ key, params });
     this.phase.set('error');
@@ -202,13 +203,13 @@ export class ClaudeAssistantService {
       res = await fetch(`${this.base()}${path}`, { method: 'POST', headers: this.headers(), body: JSON.stringify(body), signal: controller.signal });
     } catch {
       if (controller.signal.aborted) return;
-      this.health.set('offline');
       return this.fail('nx.claude.err.offline');
     }
     if (!res.ok || !res.body) {
       let message = '';
-      try { message = (await res.json()).error ?? ''; } catch { /* not JSON */ }
-      if (res.status === 401) { this.health.set('unpaired'); return this.fail('nx.claude.err.unpaired'); }
+      try { const b = await res.json(); message = b.detail ?? b.message ?? b.error ?? ''; } catch { /* not JSON */ }
+      if (res.status === 402) { this.health.set('budget'); return this.fail('nx.claude.err.budget'); }
+      if (res.status === 403) { await this.check(); return this.fail(this.reason()); }
       if (res.status === 409 && path === '/ask') return this.fail('nx.claude.err.busy');
       return this.fail('nx.claude.err.helper', { message: message || String(res.status) });
     }
@@ -239,8 +240,9 @@ export class ClaudeAssistantService {
     let name = '';
     let data = '';
     for (const line of block.split('\n')) {
-      if (line.startsWith('event: ')) name = line.slice(7).trim();
-      else if (line.startsWith('data: ')) data += line.slice(6);
+      // "event:name" from the server, "event: name" from other senders: both are read.
+      if (line.startsWith('event:')) name = line.slice(6).trim();
+      else if (line.startsWith('data:')) data += line.slice(5).replace(/^ /, '');
     }
     let payload: any = {};
     try { payload = data ? JSON.parse(data) : {}; } catch { return false; }
@@ -255,9 +257,9 @@ export class ClaudeAssistantService {
         if (typeof payload.conversationId === 'string') this.conversationId = payload.conversationId;
         // Shown as plain text: Markdown emphasis would appear as asterisks.
         this.reply.set(typeof payload.text === 'string' ? payload.text.replace(/\*\*|__|`/g, '') : '');
-        // Claude asked to open one of the pages offered: nothing is written, so it opens at once.
+        // The assistant asked to open one of the pages offered: nothing is written, so it opens at once.
         if (typeof payload.open === 'string' && this.pages().some(pg => pg.id === payload.open)) void this.opener(payload.open);
-        // Claude worded the request as the bar's own commands: they run on screen once this reply is shown.
+        // The assistant worded the request as the bar's own commands: they run on screen once this reply is shown.
         const run = typeof payload.run === 'string' ? payload.run.slice(0, 600) : '';
         if (run) setTimeout(() => void this.runner(run), 0);
         const p = payload.proposal;
@@ -271,6 +273,8 @@ export class ClaudeAssistantService {
         return false;
       }
       case 'done': {
+        // The month's spend moved: the next request learns whether the budget still allows it.
+        void this.check();
         const changed = Array.isArray(payload.changed) ? payload.changed.filter((t: unknown) => typeof t === 'string') : [];
         this.changed.set(changed);
         if (changed.length) void this.refresh();
@@ -284,7 +288,7 @@ export class ClaudeAssistantService {
     }
   }
 
-  /** Reloads the page so it shows what Claude changed. */
+  /** Reloads the page so it shows what the assistant changed. */
   private async refresh(): Promise<void> {
     const url = this.router.url;
     await this.router.navigateByUrl('/', { skipLocationChange: true });
