@@ -1,7 +1,7 @@
 import { Slots, VoiceCommand, VoiceContext } from '../voice-parser';
 
 /**
- * Settings: WhatsApp, Billing (payment reminders), Payments, Inboxes, Stock, Invoice template, API tokens, Categories.
+ * Settings: WhatsApp, Billing (payment reminders), Payments, Inboxes, Stock, Invoice template, API tokens, Claude assistant, Categories.
  * Opening each page is a navigation command (navigation.commands.ts); these act inside the pages.
  * A secret is never dictated: an API token is named by the name it was given, and its value is only copied.
  */
@@ -370,6 +370,17 @@ const TOKEN_SCOPES: [id: string, scope: string, en: string, fr: string][] = [
   ['whatsappDraft', 'whatsapp:draft', 'whatsapp draft|draft', 'brouillon whatsapp|brouillon'],
   ['whatsappSend', 'whatsapp:send', 'whatsapp send|send', 'envoi whatsapp|envoi'],
   ['partnersRead', 'partners:read', 'partners read|partner read|customers read|partners', 'lecture des partenaires|lecture partenaires|partenaires'],
+  ['partnersWrite', 'partners:write', 'partners write|write partners|edit partners|vendors write', 'écriture des partenaires|écriture partenaires|modification des partenaires'],
+  ['invoicesRead', 'invoices:read', 'invoices read|read invoices|invoices', 'lecture des factures|lecture factures|factures'],
+  ['invoicesWrite', 'invoices:write', 'invoices write|write invoices|create invoices|bills write', 'écriture des factures|écriture factures|création de factures'],
+  ['filesRead', 'files:read', 'files read|read files|files', 'lecture des fichiers|lecture fichiers|fichiers'],
+  ['filesWrite', 'files:write', 'files upload|upload files|files write', 'téléversement de fichiers|écriture des fichiers|écriture fichiers'],
+  ['tasksRead', 'tasks:read', 'tasks read|read tasks|tasks', 'lecture des tâches|lecture tâches|tâches'],
+  ['tasksWrite', 'tasks:write', 'tasks write|write tasks|create tasks', 'écriture des tâches|écriture tâches|création de tâches'],
+  ['payrollRead', 'payroll:read', 'payroll read|read payroll|payroll', 'lecture de la paie|lecture paie|paie'],
+  ['payrollWrite', 'payroll:write', 'payroll write|save payroll|run payroll', 'écriture de la paie|écriture paie|enregistrement de la paie'],
+  ['ledgerRead', 'ledger:read', 'ledger read|read ledger|ledger|reports', 'lecture du grand livre|grand livre|rapports comptables'],
+  ['cashplanRead', 'cashplan:read', 'cash plan read|cash plan|treasury', 'lecture de la trésorerie|plan de trésorerie|trésorerie'],
 ];
 const EN_SCOPE = '[scope|permission|right]';
 const FR_SCOPE = "[la permission|le droit|la portée|l'autorisation] (de|d')";
@@ -427,6 +438,26 @@ function tokenCommands(): VoiceCommand[] {
   ];
 }
 
+// ── Claude assistant (/settings/claude-assistant) ──
+// The pairing code is pasted on the page, never dictated.
+function claudeCommands(): VoiceCommand[] {
+  const c = on('/settings/claude-assistant');
+  return [
+    c('claude.on', { writes: true },
+      [`${EN_ON} (the) claude assistant`, `${EN_ON} claude`],
+      [`${FR_ON} [l'assistant claude|claude]`],
+      ctx => ctx.call('settings.claude.enable', true)),
+    c('claude.off', { writes: true },
+      [`${EN_OFF} (the) claude assistant`, `${EN_OFF} claude`],
+      [`${FR_OFF} [l'assistant claude|claude]`],
+      ctx => ctx.call('settings.claude.enable', false)),
+    c('claude.test', {},
+      ['[test|check] (the) [claude connection|claude assistant|connection to claude]', 'is claude connected'],
+      ["[teste|tester|vérifie|vérifier] [la connexion à claude|la connexion claude|l'assistant claude]"],
+      ctx => ctx.call('settings.claude.test')),
+  ];
+}
+
 // ── Categories of tickets and tasks (/settings/categories) ──
 const CATEGORIES = ['TICKETS_WRITE', 'TASKS_WRITE'];
 const FR_NEW_CATEGORY = '[crée|créer|créez|ajoute|ajouter|ajoutez|nouvelle] (une|une nouvelle)';
@@ -471,5 +502,5 @@ function categoryCommands(): VoiceCommand[] {
 
 /** The eight settings pages that have actions of their own. */
 export function settingsCommands(): VoiceCommand[] {
-  return [...whatsappCommands(), ...billingCommands(), ...paymentsCommands(), ...inboxCommands(), ...stockCommands(), ...templateCommands(), ...tokenCommands(), ...categoryCommands()];
+  return [...whatsappCommands(), ...billingCommands(), ...paymentsCommands(), ...inboxCommands(), ...stockCommands(), ...templateCommands(), ...tokenCommands(), ...claudeCommands(), ...categoryCommands()];
 }

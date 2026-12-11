@@ -15,7 +15,7 @@ export const PILL_NAMES: Record<string, Names> = {
   'overview.assistant': ['assistant', 'assistant'],
   'overview.alerts': ['alerts|notifications', 'alertes|notifications'],
   'crm.pipeline': ['deals|sales|pipeline|sales pipeline', 'affaires|ventes|pipeline|pipeline des ventes'],
-  'crm.leads': ['leads|leads and prospects', 'leads|pistes|leads et prospects'],
+  'crm.leads': ['crm|leads|leads and prospects', 'crm|leads|pistes|leads et prospects'],
   'crm.groups': ['groups|customer groups|partner groups', 'groupes|groupes de clients|groupes de partenaires'],
   'crm.marketing': ['campaigns|marketing', 'campagnes|marketing'],
   'crm.tickets': ['tickets|support tickets|support', 'tickets|tickets de support|support'],
@@ -57,6 +57,7 @@ export const PILL_NAMES: Record<string, Names> = {
   'settings.stock': ['stock settings|warehouse settings', 'paramètres de stock'],
   'settings.invoiceTemplate': ['invoice template', 'modèle de facture'],
   'settings.apiTokens': ['api tokens', "jetons d'api|jetons api"],
+  'settings.claudeAssistant': ['claude assistant|claude settings|assistant settings', "assistant claude|paramètres de claude|paramètres de l'assistant"],
   'settings.brands': ['brand settings', 'paramètres des marques'],
   'settings.categories': ['categories', 'catégories'],
 };

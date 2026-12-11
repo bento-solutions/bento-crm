@@ -64,44 +64,50 @@ import { VoiceError } from './voice/voice.service';
       <app-toasts />
     } @else if (state.isAuthenticated()) {
       <div class="mx-auto flex min-h-dvh max-w-[1720px] flex-col px-4 pb-[calc(16px+var(--voice-h,0px))] min-[1024px]:px-[22px] min-[1024px]:pb-[calc(22px+var(--voice-h,0px))]">
-        <header class="print:hidden relative flex flex-wrap items-center gap-x-2 gap-y-3 py-4 min-[1024px]:flex-nowrap min-[1024px]:py-[26px]">
-          <a routerLink="/" class="flex flex-none items-center min-[1024px]:w-[24.6%]" [attr.aria-label]="'nx.a11y.home' | translate" (click)="tabs.prefer('overview')">
+        <header class="print:hidden relative flex flex-wrap items-center gap-x-2 gap-y-3 pt-4 min-[1024px]:flex-nowrap min-[1024px]:items-end min-[1024px]:pt-[22px]">
+          <a routerLink="/" class="flex flex-none items-center min-[1024px]:mb-[2px]" [attr.aria-label]="'nx.a11y.home' | translate" (click)="tabs.prefer('overview')">
             <app-brand-mark [size]="38" />
           </a>
-          <div class="order-3 flex flex-none items-center gap-3 min-[1024px]:order-none">
-            <app-avatar-stack [names]="teamNames()" [max]="3" [size]="40" />
-            @if (state.hasAuthority('USERS_WRITE')) {
-              <button type="button" class="btn btn-white h-10 px-4" (click)="openInvite()"><app-icon name="add" [size]="18" /> {{ 'nx.top.addManager' | translate }}</button>
+          <!-- Module tabs, like a browser's: open with "+", close with "×", drag to reorder. -->
+          <nav class="hscroll order-4 -mx-4 flex w-[calc(100%+2rem)] flex-none items-end gap-1.5 px-[22px] min-[1024px]:order-none min-[1024px]:mx-0 min-[1024px]:ms-2 min-[1024px]:w-auto min-[1024px]:min-w-0 min-[1024px]:flex-1"
+            [attr.aria-label]="'nx.a11y.main' | translate" (dragover)="$event.preventDefault()">
+            @for (t of tabs.visibleMains(); track t.key; let i = $index) {
+              <div class="group flex flex-none items-center gap-0.5 whitespace-nowrap pe-1.5 text-[12px] transition-[background-color,opacity] duration-150"
+                [class]="tabs.activeMain()?.key === t.key ? 'folder-tab h-[44px] pb-[6px] ps-1 pe-2 text-[13px] font-semibold text-black' : 'mb-[8px] h-[32px] rounded-full bg-white/45 font-medium text-black/75 hover:bg-white/75'"
+                [class.opacity-50]="dragging() === t.key" [class.shadow-[inset_2px_0_0_var(--color-black)]]="dropAt() === i && dragging() !== t.key"
+                draggable="true" (dragstart)="startDrag(t.key, $event)" (dragover)="overTab(i, $event)" (drop)="dropTab(i, $event)" (dragend)="endDrag()">
+                <a class="flex h-full items-center ps-[15px] pe-1 text-inherit no-underline" draggable="false" [routerLink]="tabs.entry(t).route" [queryParams]="tabs.entry(t).query"
+                  [attr.aria-current]="tabs.activeMain()?.key === t.key ? 'page' : null" (click)="tabs.prefer(t.key)" (auxclick)="$event.button === 1 && closeTab(t.key, $event)">{{ t.label | translate }}</a>
+                @if (tabs.canHide(t.key)) {
+                  <button type="button" class="grid size-5 place-items-center rounded-full border-0 bg-transparent p-0 text-inherit opacity-50 hover:bg-black/10 hover:opacity-100" (click)="closeTab(t.key, $event)"
+                    [attr.aria-label]="('nx.top.closeTab' | translate) + ': ' + (t.label | translate)" [title]="'nx.top.closeTab' | translate">
+                    <app-icon name="close" [size]="14" />
+                  </button>
+                }
+              </div>
             }
-          </div>
-          <nav class="hscroll order-4 -mx-4 flex w-[calc(100%+2rem)] flex-none gap-1 px-4 min-[1024px]:order-none min-[1024px]:mx-0 min-[1024px]:ms-auto min-[1024px]:w-auto min-[1024px]:px-0" [attr.aria-label]="'nx.a11y.main' | translate">
-            @for (t of tabs.visibleMains(); track t.key) {
-              <a class="pill h-10 px-[19px] text-[13px]" [class.bg-white]="tabs.activeMain()?.key !== t.key" [routerLink]="tabs.entry(t).route" [queryParams]="tabs.entry(t).query"
-                [attr.aria-current]="tabs.activeMain()?.key === t.key ? 'page' : null" (click)="tabs.prefer(t.key)">{{ t.label | translate }}</a>
+            @if (tabs.closedMains().length) {
+              <button type="button" class="mb-[8px] ms-1 grid size-[32px] flex-none place-items-center rounded-full border border-dashed border-black/30 bg-white/30 p-0 text-black hover:bg-white/70" data-pop
+                (click)="toggleModules()" [attr.aria-expanded]="modulesOpen()" aria-haspopup="menu"
+                [attr.aria-label]="'nx.top.openTab' | translate" [title]="'nx.top.openTab' | translate">
+                <app-icon name="add" [size]="18" />
+              </button>
             }
-            <!-- Every parent module: tick to keep it in the top bar (five at most), or click its name to open it. -->
-            <button type="button" class="pill h-10 w-10 flex-none justify-center px-0" [class.bg-white]="!tabs.activeHidden()" [class.is-active]="tabs.activeHidden()" data-pop
-              (click)="toggleModules()" [attr.aria-expanded]="modulesOpen()" aria-haspopup="menu"
-              [attr.aria-label]="tabs.activeHidden() ? ('nx.top.modules' | translate) + ', ' + (tabs.activeMain()!.label | translate) : ('nx.top.modules' | translate)">
-              <app-icon name="more_horiz" [size]="20" />
-            </button>
           </nav>
           @if (modulesOpen()) {
-            <div class="popover absolute end-0 top-[calc(100%-8px)] z-50 w-[min(300px,calc(100vw-2rem))] p-3 min-[1024px]:end-[120px]" role="menu" data-pop [attr.aria-label]="'nx.top.modules' | translate">
-              <p class="px-2 pb-2 pt-1 text-[12px] text-secondary">{{ 'nx.top.modulesHint' | translate: { n: maxVisible } }}</p>
-              @for (t of mainTabs; track t.key) {
-                <div class="arow items-center gap-3 py-2">
-                  <input type="checkbox" class="accent-black size-4 flex-none" [checked]="tabs.isVisible(t.key)"
-                    [disabled]="tabs.isVisible(t.key) ? !tabs.canHide(t.key) : !tabs.canShow(t.key)"
-                    (change)="setModuleVisible(t.key, $any($event.target).checked, $event)"
-                    [attr.aria-label]="('nx.top.showInBar' | translate) + ': ' + (t.label | translate)" />
-                  <a role="menuitem" class="arow-title flex-1 text-inherit no-underline" [class.font-semibold]="tabs.activeMain()?.key === t.key"
-                    [routerLink]="tabs.entry(t).route" [queryParams]="tabs.entry(t).query" (click)="modulesOpen.set(false); tabs.prefer(t.key)">{{ t.label | translate }}</a>
-                </div>
+            <div class="popover absolute start-[60px] top-[calc(100%-8px)] z-50 w-[min(280px,calc(100vw-2rem))] p-2" role="menu" data-pop [attr.aria-label]="'nx.top.openTab' | translate">
+              @for (t of tabs.closedMains(); track t.key) {
+                <a role="menuitem" class="arow w-full items-center py-2 text-inherit no-underline"
+                  [routerLink]="tabs.entry(t).route" [queryParams]="tabs.entry(t).query" (click)="openTab(t.key)">
+                  <app-icon name="add" [size]="16" class="text-secondary" /><span class="arow-title flex-1">{{ t.label | translate }}</span>
+                </a>
               }
             </div>
           }
-          <div class="relative ms-auto flex flex-none items-center gap-1 min-[1024px]:ms-[30px]" data-pop>
+          <div class="order-3 flex flex-none items-center gap-3 min-[1024px]:order-none min-[1024px]:mb-[2px] min-[1024px]:ms-4">
+            <app-avatar-stack [names]="teamNames()" [max]="3" [size]="40" />
+          </div>
+          <div class="relative ms-auto flex flex-none items-center gap-1 min-[1024px]:mb-[2px] min-[1024px]:ms-[30px]" data-pop>
             <button type="button" class="btn btn-white btn-icon relative" (click)="toggleAlerts()" [attr.aria-expanded]="alertsOpen()"
               [attr.aria-label]="('nx.alerts.title' | translate) + (state.unreadNotificationsCount() ? ' (' + state.unreadNotificationsCount() + ')' : '')">
               <app-icon name="notifications" />
@@ -174,19 +180,10 @@ import { VoiceError } from './voice/voice.service';
             }
           </div>
         </header>
-        <main class="flex min-h-0 flex-1 flex-col"><router-outlet /></main>
+        <main class="flex min-h-0 flex-1 flex-col rounded-[24px] bg-page p-4 min-[1024px]:p-[24px]"><router-outlet /></main>
       </div>
 
       <app-search-palette [open]="searchOpen()" [seed]="searchSeed()" (closed)="searchOpen.set(false)" />
-      <app-dialog [open]="inviteOpen()" [title]="'nx.top.addManager' | translate" [subtitle]="'nx.invite.hint' | translate" [closeLabel]="'nx.common.close' | translate" (closed)="inviteOpen.set(false)">
-        <form class="card grid gap-3 p-4" (ngSubmit)="sendInvite()">
-          <label><span class="field-label">{{ 'nx.invite.email' | translate }}</span>
-            <input class="field" type="email" name="email" [(ngModel)]="inviteEmail" required autocomplete="off" /></label>
-          <label><span class="field-label">{{ 'nx.invite.name' | translate }}</span>
-            <input class="field" name="name" [(ngModel)]="inviteName" maxlength="80" /></label>
-          <div class="mt-1 flex justify-end"><button type="submit" class="btn btn-black" [disabled]="!validEmail()">{{ 'nx.invite.send' | translate }}</button></div>
-        </form>
-      </app-dialog>
       <!-- Loaded after first paint (or at once when asked for) to keep them out of the initial bundle. -->
       @defer (on idle; when supportRequested()) {
         <app-support-modal #supportModal />
@@ -224,6 +221,8 @@ export class App implements OnInit, OnDestroy {
   protected readonly mainTabs: MainTab[] = MAIN_TABS;
   protected readonly maxVisible = MAX_VISIBLE_MAIN;
   protected modulesOpen = signal(false);
+  /** Signed in, the window behind the top bar is the darker band the module tabs sit on. */
+  private readonly band = effect(() => document.documentElement.classList.toggle('shell-band', this.state.isAuthenticated()));
   protected readonly languages: SegOption[] = this.i18n.availableLanguages.map(l => ({ value: l.code, label: l.code.toUpperCase() }));
   protected route = this.tabs.path;
 
@@ -231,10 +230,7 @@ export class App implements OnInit, OnDestroy {
   protected menuOpen = signal(false);
   protected searchOpen = signal(false);
   protected searchSeed = signal('');
-  protected inviteOpen = signal(false);
   protected alertFilter = signal('all');
-  protected inviteEmail = '';
-  protected inviteName = '';
 
   /** The inbox stream feeds the unread count, so it runs whenever the user may read WhatsApp. */
   private inboxLifecycle = effect(() => {
@@ -246,7 +242,8 @@ export class App implements OnInit, OnDestroy {
   });
 
   /** What the voice bar may do in the frame around the pages. */
-  private voiceActions = inject(VoiceRegistry).provide({
+  private registry = inject(VoiceRegistry);
+  private voiceActions = this.registry.provide({
     'shell.search': query => this.openSearch(String(query ?? '')),
     'shell.alerts': () => { if (!this.alertsOpen()) this.toggleAlerts(); },
     'shell.invite': () => this.openInvite(),
@@ -271,9 +268,9 @@ export class App implements OnInit, OnDestroy {
     'shell.drawer': type => { this.closePopovers(); if (type === 'inbox') this.openInbox(); else if (type === 'notifications') this.openNotifications(); else this.closeDrawer(); },
     'shell.notifications.readAll': () => this.state.markAllNotificationsRead(),
     'shell.modules': () => { if (!this.modulesOpen()) this.toggleModules(); },
-    // A refused change (a sixth module, or the last one) opens the menu, where the limit shows.
-    'shell.modules.show': key => { if (!this.tabs.setVisible(key as MainKey, true) && !this.modulesOpen()) this.toggleModules(); },
-    'shell.modules.hide': key => { if (!this.tabs.setVisible(key as MainKey, false) && !this.modulesOpen()) this.toggleModules(); },
+    // Show = open the module's tab, hide = close it (the last tab stays open).
+    'shell.modules.show': key => { this.tabs.setVisible(key as MainKey, true); },
+    'shell.modules.hide': key => { const next = this.tabs.close(key as MainKey); if (next) void this.router.navigate([next.route], { queryParams: next.query ?? {} }).finally(() => this.tabs.closed()); },
   }, true);
 
   // ── Carried over from bento-crm's shell: support modal, notification drawer, assistant panel ──
@@ -318,10 +315,50 @@ export class App implements OnInit, OnDestroy {
   private closePopovers(): void { this.alertsOpen.set(false); this.menuOpen.set(false); this.modulesOpen.set(false); }
 
   protected toggleModules(): void { this.alertsOpen.set(false); this.menuOpen.set(false); this.modulesOpen.update(v => !v); }
-  /** A refused tick (sixth module, or the last one) springs back. */
-  protected setModuleVisible(key: MainKey, on: boolean, event: Event): void {
-    if (!this.tabs.setVisible(key, on)) (event.target as HTMLInputElement).checked = !on;
+
+  // ── Module tabs ──
+  protected dragging = signal<MainKey | null>(null);
+  protected dropAt = signal<number | null>(null);
+
+  /** "+": the module opens as a new tab at the end, and is shown. */
+  protected openTab(key: MainKey): void {
+    this.modulesOpen.set(false);
+    this.tabs.setVisible(key, true);
+    this.tabs.prefer(key);
   }
+
+  /** "×" (or a middle click): the tab closes; when it was on screen, its neighbour is shown. */
+  protected closeTab(key: MainKey, event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const next = this.tabs.close(key);
+    if (next) void this.router.navigate([next.route], { queryParams: next.query ?? {} }).finally(() => this.tabs.closed());
+  }
+
+  protected startDrag(key: MainKey, event: DragEvent): void {
+    this.dragging.set(key);
+    event.dataTransfer?.setData('text/plain', key);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  }
+  protected overTab(i: number, event: DragEvent): void {
+    if (!this.dragging()) return;
+    event.preventDefault();
+    // Dropping on the right half of a tab puts the dragged one after it.
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const after = (event.clientX - box.left) > box.width / 2 !== (document.dir === 'rtl');
+    this.dropAt.set(after ? i + 1 : i);
+  }
+  protected dropTab(i: number, event: DragEvent): void {
+    event.preventDefault();
+    const key = this.dragging();
+    const at = this.dropAt() ?? i;
+    if (key) {
+      const from = this.tabs.visibleKeys().indexOf(key);
+      this.tabs.move(key, at > from ? at - 1 : at);
+    }
+    this.endDrag();
+  }
+  protected endDrag(): void { this.dragging.set(null); this.dropAt.set(null); }
 
   /** The organisation's logo, as in bento-crm's sidebar; empty when none is set. */
   protected orgLogoUrl = computed(() => this.state.resolveLogoUrl(this.state.organization().logoUrl));
@@ -391,13 +428,10 @@ export class App implements OnInit, OnDestroy {
     if (this.state.currentUserId()) this.state.updateOwnProfile({ language: code });
   }
 
-  protected openInvite(): void { this.inviteEmail = ''; this.inviteName = ''; this.inviteOpen.set(true); }
-  protected validEmail(): boolean { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.inviteEmail.trim()); }
-  /** Same call as Settings › Users › Invite, with the role fixed to manager. */
-  protected sendInvite(): void {
-    if (!this.validEmail()) return;
-    this.state.inviteUser({ email: this.inviteEmail, roleId: 'manager', teamId: null, displayName: this.inviteName, language: this.i18n.currentLang() });
-    this.inviteOpen.set(false);
+  /** Inviting someone happens in Settings › Users, where the role and team are chosen. */
+  protected async openInvite(): Promise<void> {
+    await this.router.navigate(['/settings/users']);
+    await this.registry.call('users.invite.form');
   }
 
   protected async onLogout(): Promise<void> {

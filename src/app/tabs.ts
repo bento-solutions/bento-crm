@@ -27,10 +27,10 @@ export interface MainTab {
   pills: SubPill[];
 }
 
-/** At most this many parent modules sit in the top bar; the others are in the "more" menu. */
-export const MAX_VISIBLE_MAIN = 5;
-/** Shown until the user picks their own. */
-export const DEFAULT_VISIBLE_MAIN: MainKey[] = ['overview', 'crm', 'receivables', 'cash', 'gl'];
+/** Parent modules open as tabs in the top bar, like a browser's: any number, opened with "+", closed with "×". */
+export const MAX_VISIBLE_MAIN = 9;
+/** Open until the user arranges their own tabs. */
+export const DEFAULT_VISIBLE_MAIN: MainKey[] = ['overview', 'crm', 'receivables', 'payables', 'gl'];
 
 /**
  * Each parent holds exactly the entries of its module in bento-crm's sidebar (nav.ts), in the same order,
@@ -159,6 +159,7 @@ export const SETTINGS_PILLS: SubPill[] = [
   { key: 'stock', label: 'nx.set.stock', route: '/settings/stock' },
   { key: 'invoiceTemplate', label: 'nx.set.invoiceTemplate', route: '/settings/invoice-template' },
   { key: 'apiTokens', label: 'nx.set.apiTokens', route: '/settings/api-tokens', authority: 'API_TOKENS_MANAGE' },
+  { key: 'claudeAssistant', label: 'nx.set.claudeAssistant', route: '/settings/claude-assistant' },
   { key: 'brands', label: 'nx.set.brands', route: '/settings/brands', authority: 'PARTNERS_WRITE' },
   { key: 'categories', label: 'nx.set.categories', route: '/settings/categories', authority: ['TICKETS_WRITE', 'TASKS_WRITE'] },
 ];

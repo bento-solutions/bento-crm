@@ -2,7 +2,9 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { BaseApiService } from '../../core/services/base-api.service';
 
-export type ApiScope = 'whatsapp:read' | 'whatsapp:draft' | 'whatsapp:send' | 'partners:read';
+export type ApiScope = 'whatsapp:read' | 'whatsapp:draft' | 'whatsapp:send'
+  | 'partners:read' | 'partners:write' | 'invoices:read' | 'invoices:write' | 'files:read' | 'files:write'
+  | 'tasks:read' | 'tasks:write' | 'payroll:read' | 'payroll:write' | 'ledger:read' | 'cashplan:read';
 
 export interface ApiTokenView {
   id: string;

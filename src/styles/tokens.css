@@ -12,6 +12,7 @@
 
   /* Neutrals, measured */
   --color-page: #E2E2E4;          /* page background, screenshots 1 and 5 */
+  --color-band: #C3CAD3;          /* band behind the module tabs, after the folder-tab reference */
   --color-surface: #F6F5F8;       /* card surface */
   --color-tile: #EEEDF0;          /* tile inside a card (toggle tiles, segmented track) */
   --color-dark-2: #2A2F3B;        /* dark mini widget, screenshot 4 */

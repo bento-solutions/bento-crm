@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { openMic } from './microphone';
 
 /**
  * Multilingual Whisper, one model for English and French. "small" hears names and accents much better than
@@ -73,7 +74,7 @@ export class WhisperService {
     void this.load().catch(() => undefined);
     if (this.closeTimer) { clearTimeout(this.closeTimer); this.closeTimer = null; }
     // Opening the microphone takes a few tenths of a second: a stream kept from the last command starts at once.
-    if (!this.stream?.active) this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    if (!this.stream?.active) this.stream = await openMic();
     this.chunks = [];
     this.recorder = new MediaRecorder(this.stream);
     this.recorder.ondataavailable = e => { if (e.data.size) this.chunks.push(e.data); };
@@ -133,6 +134,14 @@ export class WhisperService {
     this.levels.set(Array(BARS).fill(0));
     if (this.closeTimer) clearTimeout(this.closeTimer);
     this.closeTimer = setTimeout(() => { this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; this.closeTimer = null; }, KEEP_OPEN_MS);
+  }
+
+  /** Another microphone was chosen: the one kept open from the last command is let go. */
+  dropMic(): void {
+    if (this.recorder) return;
+    if (this.closeTimer) { clearTimeout(this.closeTimer); this.closeTimer = null; }
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.stream = null;
   }
 
   /** language: "english", "french", or null to let Whisper detect it. */

@@ -38,6 +38,15 @@
   .btn-sm { height: 32px; padding-inline: 14px; font-size: 12px; }
   .btn-icon { width: 40px; padding: 0; }
 
+  /* Signed in, the window is the darker band and each page sits on a sheet of the page colour below it. */
+  html.shell-band { background: var(--color-band); }
+  /* The module tab on screen: a folder tab of the sheet's colour, joined to it by two inward curves. */
+  .folder-tab { position: relative; background: var(--color-page); border-radius: 18px 18px 0 0; }
+  .folder-tab::before, .folder-tab::after { content: ''; position: absolute; bottom: 0; width: 18px; height: 18px; pointer-events: none; }
+  .folder-tab::before { inset-inline-start: -18px; background: radial-gradient(circle at 0 0, transparent 17.5px, var(--color-page) 18px); }
+  .folder-tab::after { inset-inline-end: -18px; background: radial-gradient(circle at 100% 0, transparent 17.5px, var(--color-page) 18px); }
+  [dir="rtl"] .folder-tab::before { background: radial-gradient(circle at 100% 0, transparent 17.5px, var(--color-page) 18px); }
+  [dir="rtl"] .folder-tab::after { background: radial-gradient(circle at 0 0, transparent 17.5px, var(--color-page) 18px); }
   .pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding-inline: 16px; border-radius: var(--radius-ctl); background: var(--color-surface); color: var(--color-black); font-size: 12px; font-weight: 500; white-space: nowrap; border: 0; text-decoration: none; }
   .pill[aria-current="page"], .pill.is-active { background: var(--color-black); color: var(--color-white); }
 

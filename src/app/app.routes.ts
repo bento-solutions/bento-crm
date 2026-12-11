@@ -75,6 +75,7 @@ export const routes: Routes = [
       { path: 'inboxes', canActivate: [authorityGuard('INVOICES_READ', 'PAYMENTS_READ', 'ADMIN_ACCESS')], loadComponent: () => import('./pages/settings-inboxes.component').then(m => m.SettingsInboxesComponent) },
       { path: 'stock', loadComponent: () => import('./pages/settings-stock.component').then(m => m.SettingsStockComponent) },
       { path: 'invoice-template', loadComponent: () => import('./pages/settings-invoice-template.component').then(m => m.SettingsInvoiceTemplateComponent) },
+      { path: 'claude-assistant', loadComponent: () => import('./pages/settings-claude.component').then(m => m.SettingsClaudeComponent) },
       { path: 'api-tokens', canActivate: [authorityGuard('API_TOKENS_MANAGE')], loadComponent: () => import('./pages/settings-api-tokens.component').then(m => m.SettingsApiTokensComponent) },
       { path: 'brands', canActivate: [authorityGuard('PARTNERS_WRITE')], loadComponent: () => import('./pages/settings-brands.component').then(m => m.SettingsBrandsComponent) },
       { path: 'categories', canActivate: [authorityGuard('TICKETS_WRITE', 'TASKS_WRITE')], loadComponent: () => import('./pages/settings-categories.component').then(m => m.SettingsCategoriesComponent) }

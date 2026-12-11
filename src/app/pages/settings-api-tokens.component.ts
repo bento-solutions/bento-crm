@@ -13,17 +13,34 @@ import { VoiceRegistry } from '../voice/voice-registry.service';
 import { VoiceError } from '../voice/voice.service';
 import { normalize } from '../voice/voice-parser';
 
+type ScopeGroup = 'whatsapp' | 'crm' | 'finance' | 'payroll';
+
 interface ScopeOption {
   scope: ApiScope;
+  group: ScopeGroup;
   /** Any of these authorities on the user's role makes the scope grantable. */
   needs: string[];
 }
 
+const SCOPE_GROUPS: ScopeGroup[] = ['whatsapp', 'crm', 'finance', 'payroll'];
+
+/** The server keeps the same list (ApiScope) and refuses a scope the role cannot grant. No scope deletes. */
 const SCOPES: ScopeOption[] = [
-  { scope: 'whatsapp:read', needs: ['WHATSAPP_READ'] },
-  { scope: 'whatsapp:draft', needs: ['WHATSAPP_DRAFT'] },
-  { scope: 'whatsapp:send', needs: ['WHATSAPP_SEND'] },
-  { scope: 'partners:read', needs: ['PARTNERS_READ'] },
+  { scope: 'whatsapp:read', group: 'whatsapp', needs: ['WHATSAPP_READ'] },
+  { scope: 'whatsapp:draft', group: 'whatsapp', needs: ['WHATSAPP_DRAFT'] },
+  { scope: 'whatsapp:send', group: 'whatsapp', needs: ['WHATSAPP_SEND'] },
+  { scope: 'partners:read', group: 'crm', needs: ['PARTNERS_READ'] },
+  { scope: 'partners:write', group: 'crm', needs: ['PARTNERS_CREATE', 'PARTNERS_WRITE'] },
+  { scope: 'tasks:read', group: 'crm', needs: ['TASKS_READ'] },
+  { scope: 'tasks:write', group: 'crm', needs: ['TASKS_CREATE', 'TASKS_WRITE'] },
+  { scope: 'files:read', group: 'crm', needs: ['FILES_READ'] },
+  { scope: 'files:write', group: 'crm', needs: ['FILES_WRITE'] },
+  { scope: 'invoices:read', group: 'finance', needs: ['INVOICES_READ'] },
+  { scope: 'invoices:write', group: 'finance', needs: ['INVOICES_CREATE', 'INVOICES_WRITE'] },
+  { scope: 'ledger:read', group: 'finance', needs: ['LEDGER_READ'] },
+  { scope: 'cashplan:read', group: 'finance', needs: ['PAYMENTS_READ'] },
+  { scope: 'payroll:read', group: 'payroll', needs: ['LEDGER_READ'] },
+  { scope: 'payroll:write', group: 'payroll', needs: ['LEDGER_WRITE'] },
 ];
 
 /**
@@ -85,14 +102,17 @@ const SCOPES: ScopeOption[] = [
                 </label>
                 <fieldset class="m-0 grid gap-1 border-0 p-0">
                   <legend class="field-label p-0">{{ 'tokens.scopes' | translate }}</legend>
-                  @for (opt of grantable(); track opt.scope) {
-                    <label class="tile-white flex cursor-pointer items-start gap-3 px-4 py-3">
-                      <input type="checkbox" class="mt-1 accent-black" [checked]="scopes().has(opt.scope)" (change)="toggleScope(opt.scope)" />
-                      <span>
-                        <span class="block text-[13px] font-semibold"><code class="font-mono" dir="ltr">{{ opt.scope }}</code></span>
-                        <span class="text-[12px] text-secondary">{{ ('tokens.scope.' + opt.scope) | translate }}</span>
-                      </span>
-                    </label>
+                  @for (group of grantableGroups(); track group.id) {
+                    <p class="mt-2 text-[12px] font-semibold text-secondary first:mt-0">{{ ('tokens.group.' + group.id) | translate }}</p>
+                    @for (opt of group.options; track opt.scope) {
+                      <label class="tile-white flex cursor-pointer items-start gap-3 px-4 py-3">
+                        <input type="checkbox" class="mt-1 accent-black" [checked]="scopes().has(opt.scope)" (change)="toggleScope(opt.scope)" />
+                        <span>
+                          <span class="block text-[13px] font-semibold"><code class="font-mono" dir="ltr">{{ opt.scope }}</code></span>
+                          <span class="text-[12px] text-secondary">{{ ('tokens.scope.' + opt.scope) | translate }}</span>
+                        </span>
+                      </label>
+                    }
                   }
                 </fieldset>
                 @if (scopes().has('whatsapp:send')) {
@@ -178,6 +198,11 @@ export class SettingsApiTokensComponent implements OnInit {
 
   protected grantable = computed(() =>
     SCOPES.filter(s => s.needs.some(a => this.state.hasAuthority(a))));
+
+  /** The grantable scopes under their headings, empty headings left out. */
+  protected grantableGroups = computed(() => SCOPE_GROUPS
+    .map(id => ({ id, options: this.grantable().filter(o => o.group === id) }))
+    .filter(g => g.options.length > 0));
 
   ngOnInit(): void {
     this.reload();

@@ -1,12 +1,14 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { CrmStateService } from './services/crm-state.service';
 import { WhatsAppInboxStore } from './services/domains/whatsapp-inbox.service';
 import { DEFAULT_VISIBLE_MAIN, MAIN_TABS, MAX_VISIBLE_MAIN, MainKey, MainTab, SETTINGS_PILLS, SubPill, pillScore } from './tabs';
 
-/** Browser storage key of the parent modules shown in the top bar. */
-const VISIBLE_KEY = 'bento_topbar_modules';
+/** Browser storage key of the module tabs open in the top bar, in their order. */
+const VISIBLE_KEY = 'bento_topbar_tabs_v3';
+/** The modules ticked before tabs existed: they become the first open tabs. */
+const TICKED_KEY = 'bento_topbar_modules';
 
 /** Tracks which parent module and which sub-tab pill the current URL belongs to. */
 @Injectable({ providedIn: 'root' })
@@ -23,7 +25,15 @@ export class TabsService {
   constructor() {
     this.track(this.router.url);
     this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(e => this.track((e as NavigationEnd).urlAfterRedirects));
+    // A module reached another way (a voice command, search, a link) opens its tab, as a browser opens a new tab.
+    effect(() => {
+      const m = this.activeMain();
+      if (m && !untracked(() => this.visibleKeys()).includes(m.key) && !untracked(() => this.closing)) this.save([...untracked(() => this.visibleKeys()), m.key]);
+    });
   }
+
+  /** Set while a tab is closing and the page moves to its neighbour, so the closing tab does not reopen. */
+  private closing: MainKey | null = null;
 
   private track(url: string): void {
     const [path, query] = url.split('#')[0].split('?');
@@ -35,26 +45,60 @@ export class TabsService {
   /** A pill keeps its parent module, also for a page two modules share (Partner groups) or a settings page (Warehouses). */
   stayInModule(): void { const m = this.activeMain(); if (m) this.preferred.set(m.key); }
 
-  /** Parent modules the user keeps in the top bar (at most five), remembered in this browser. */
+  /** Module tabs open in the top bar, in the order the user arranged them, remembered in this browser. */
   readonly visibleKeys = signal<MainKey[]>(readVisible());
-  /** The visible parents, in the product's order. */
-  readonly visibleMains = computed(() => MAIN_TABS.filter(t => this.visibleKeys().includes(t.key)));
+  /** The open tabs, in their order. */
+  readonly visibleMains = computed(() => this.visibleKeys().map(k => MAIN_TABS.find(t => t.key === k)).filter((t): t is MainTab => !!t));
+  /** Modules not open as tabs, offered by "+". */
+  readonly closedMains = computed(() => MAIN_TABS.filter(t => !this.visibleKeys().includes(t.key)));
   /** The current page belongs to a parent that is not in the top bar: the "more" button shows it. */
   readonly activeHidden = computed(() => { const m = this.activeMain(); return !!m && !this.visibleKeys().includes(m.key); });
 
   isVisible(key: MainKey): boolean { return this.visibleKeys().includes(key); }
-  /** Another parent may be shown only while fewer than five are. */
+  /** Another parent may be shown while fewer than the limit are. */
   canShow(key: MainKey): boolean { return this.isVisible(key) || this.visibleKeys().length < MAX_VISIBLE_MAIN; }
   /** At least one parent stays in the top bar. */
   canHide(key: MainKey): boolean { return this.isVisible(key) && this.visibleKeys().length > 1; }
 
-  /** Shows or hides a parent module in the top bar; false when the limit refuses it. */
+  /** Opens a module's tab (at the end) or closes it; false when refused (the last tab stays open). */
   setVisible(key: MainKey, on: boolean): boolean {
     if (on ? !this.canShow(key) : !this.canHide(key)) return this.isVisible(key) === on;
-    const next = on ? [...this.visibleKeys(), key] : this.visibleKeys().filter(k => k !== key);
-    this.visibleKeys.set(next);
-    try { localStorage.setItem(VISIBLE_KEY, JSON.stringify(next)); } catch { /* private mode: kept for this visit */ }
+    this.save(on ? [...this.visibleKeys(), key] : this.visibleKeys().filter(k => k !== key));
     return true;
+  }
+
+  /**
+   * Closes a tab. Closing the tab on screen first opens its neighbour (the one to its right, else to its
+   * left), as a browser does; returns where to go then, or null when the tab was not on screen.
+   */
+  close(key: MainKey): { route: string; query: Record<string, string> | null } | null {
+    if (!this.canHide(key)) return null;
+    const keys = this.visibleKeys();
+    const i = keys.indexOf(key);
+    const onScreen = this.activeMain()?.key === key;
+    this.save(keys.filter(k => k !== key));
+    if (!onScreen) return null;
+    const next = MAIN_TABS.find(t => t.key === (keys[i + 1] ?? keys[i - 1]));
+    if (!next) return null;
+    this.closing = key;
+    this.preferred.set(next.key);
+    return this.entry(next);
+  }
+
+  /** The page has moved to the neighbour of a closed tab. */
+  closed(): void { this.closing = null; }
+
+  /** Moves a tab to another place among the open tabs. */
+  move(key: MainKey, to: number): void {
+    const keys = this.visibleKeys().filter(k => k !== key);
+    if (keys.length === this.visibleKeys().length) return;
+    keys.splice(Math.max(0, Math.min(to, keys.length)), 0, key);
+    this.save(keys);
+  }
+
+  private save(keys: MainKey[]): void {
+    this.visibleKeys.set(keys);
+    try { localStorage.setItem(VISIBLE_KEY, JSON.stringify(keys)); } catch { /* private mode: kept for this visit */ }
   }
 
   canSee(p: SubPill): boolean {
@@ -110,12 +154,18 @@ export class TabsService {
 }
 
 function readVisible(): MainKey[] {
+  const known = (saved: unknown, keepOrder: boolean): MainKey[] => {
+    if (!Array.isArray(saved)) return [];
+    const all = MAIN_TABS.map(t => t.key);
+    const list = keepOrder ? saved.filter((k): k is MainKey => all.includes(k)) : all.filter(k => saved.includes(k));
+    return [...new Set(list)];
+  };
   try {
-    const saved = JSON.parse(localStorage.getItem(VISIBLE_KEY) ?? 'null') as unknown;
-    if (Array.isArray(saved)) {
-      const keys = MAIN_TABS.map(t => t.key).filter(k => saved.includes(k)).slice(0, MAX_VISIBLE_MAIN);
-      if (keys.length) return keys;
-    }
+    const tabs = known(JSON.parse(localStorage.getItem(VISIBLE_KEY) ?? 'null'), true);
+    if (tabs.length) return tabs;
+    // First visit with tabs: the modules ticked before are the open tabs.
+    const ticked = known(JSON.parse(localStorage.getItem(TICKED_KEY) ?? 'null'), false);
+    if (ticked.length) return ticked;
   } catch { /* unreadable: use the default */ }
   return [...DEFAULT_VISIBLE_MAIN];
 }

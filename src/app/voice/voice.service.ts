@@ -1,13 +1,15 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { TranslationService } from '../services/translation.service';
+import { ClaudeAssistantService } from '../services/claude-assistant.service';
 import { VoiceActions } from './voice-actions.service';
 import { soundAlike } from './voice-sound';
 import { VoiceSemantics } from './voice-semantics.service';
 import { VoiceRegistry } from './voice-registry.service';
 import { VoiceLang, VoiceStep, VoiceSuggestion, normalize } from './voice-parser';
 import { WhisperService } from './whisper.service';
+import { claudeRequest } from './voice-claude';
 
-export type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'review' | 'running' | 'done' | 'nomatch' | 'error';
+export type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'review' | 'running' | 'done' | 'nomatch' | 'error' | 'claude';
 
 /** A failure a command wants to explain in the bar: a translation key and its parameters. */
 export class VoiceError extends Error {
@@ -25,6 +27,7 @@ export class VoiceService {
   private registry = inject(VoiceRegistry);
   private i18n = inject(TranslationService);
   private semantics = inject(VoiceSemantics);
+  readonly claude = inject(ClaudeAssistantService);
 
   readonly phase = signal<VoicePhase>('idle');
   readonly transcript = signal('');
@@ -48,6 +51,28 @@ export class VoiceService {
 
   constructor() {
     inject(VoiceActions);
+    // Claude opens pages through the bar's own navigation commands, so it reaches only pages this user may see.
+    const pages = () => this.registry.available().filter(c => c.target && c.id.startsWith('nav.') && !c.id.endsWith('.period'));
+    this.claude.connectPages(
+      () => { const g = this.registry.grammar(); return pages().map(c => ({ id: c.id, name: g.example(c, 'en') })); },
+      async id => { const c = pages().find(x => x.id === id); if (c) await c.run(this.registry.context(), {}); },
+    );
+    // Claude may also have the bar's commands run, never those that delete, send, email or record a payment.
+    const NOT_FOR_CLAUDE = /\b(delete|remove|send|sends|email|e-mail|mail|pay|paid|payment|payments|transfer|declare|file)\b/;
+    this.claude.connectCommands(
+      () => {
+        const g = this.registry.grammar();
+        return [...new Set(this.registry.available().map(c => g.example(c, 'en')).filter(e => !NOT_FOR_CLAUDE.test(e)))];
+      },
+      async sentence => {
+        // Only a sentence the bar understands word for word, made only of allowed commands, is run.
+        const parsed = this.registry.grammar().parse(sentence, 'en');
+        const g = this.registry.grammar();
+        if (parsed.unmatched !== null || !parsed.steps.length || parsed.steps.some(st => NOT_FOR_CLAUDE.test(g.example(st.command, 'en')))) return false;
+        await this.handle(sentence);
+        return true;
+      },
+    );
     this.registry.provide({
       'voice.help': () => this.help(),
       'voice.minimize': () => this.setMinimized(true),
@@ -63,7 +88,7 @@ export class VoiceService {
 
   /** Push-to-talk down. */
   async press(): Promise<void> {
-    if (this.held || this.phase() === 'listening' || this.phase() === 'transcribing' || this.phase() === 'running') return;
+    if (this.held || this.phase() === 'listening' || this.phase() === 'transcribing' || this.phase() === 'running' || this.claude.busy()) return;
     this.held = true;
     if (this.resetTimer) clearTimeout(this.resetTimer);
     if (this.minimized()) this.setMinimized(false);
@@ -76,7 +101,7 @@ export class VoiceService {
     try {
       await this.whisper.start();
       // Released before the microphone opened: nothing to transcribe.
-      if (!this.held) { this.whisper.release(); this.phase.set(before === 'review' ? 'review' : 'idle'); }
+      if (!this.held) { this.whisper.release(); this.phase.set(before === 'review' || before === 'claude' ? before : 'idle'); }
     } catch {
       this.held = false;
       this.whisper.release();
@@ -93,7 +118,7 @@ export class VoiceService {
     this.phase.set('transcribing');
     try {
       const audio = await this.whisper.stop();
-      if (!audio) { this.phase.set(pending ? 'review' : 'idle'); return; }
+      if (!audio) { this.phase.set(pending ? 'review' : this.claude.phase() !== 'idle' ? 'claude' : 'idle'); return; }
       const language = this.i18n.currentLang() === 'fr' ? 'french' : this.i18n.currentLang() === 'en' ? 'english' : null;
       await this.handle(await this.whisper.transcribe(audio, language), pending);
     } catch {
@@ -109,8 +134,22 @@ export class VoiceService {
     const said = normalize(text);
     if (pending && YES.has(said)) return this.confirm();
     if (pending && NO.has(said)) return this.cancel();
-    this.transcript.set(text);
+    // Claude's proposal is answered by voice as well as with its buttons.
+    if (this.claude.awaitingConfirm() && YES.has(said)) return this.confirmClaude();
+    // "Cancel" drops a proposal, stops Claude mid-request, or closes its answer.
+    if (this.claude.phase() !== 'idle' && NO.has(said)) return this.closeClaude();
     const grammar = this.registry.grammar();
+    const forClaude = claudeRequest(text);
+    if (forClaude !== null) {
+      // "Bento, open the customers": a command the bar knows runs as one; Claude cannot open pages.
+      const known = forClaude ? grammar.parse(forClaude, this.lang()) : null;
+      if (known && known.unmatched === null && known.steps.length) return this.handle(forClaude, pending);
+      if (!this.claude.usable()) { this.transcript.set(text); return this.fail('nx.claude.err.off'); }
+      return forClaude ? this.askClaude(forClaude) : this.fail('nx.claude.err.empty');
+    }
+    // A command takes the bar over from Claude's last answer.
+    if (this.claude.phase() === 'answered' || this.claude.phase() === 'error') { this.claude.dismiss(); this.panel.set(false); }
+    this.transcript.set(text);
     this.understood.set(null);
     let parsed = grammar.parse(text, this.lang());
     if (parsed.unmatched !== null || !parsed.steps.length) {
@@ -126,6 +165,9 @@ export class VoiceService {
       } else if (found?.steps.length) {
         parsed = { steps: found.steps, unmatched: null };
         this.understood.set(found.understood);
+      } else if (this.claude.usable()) {
+        // No command says this: Claude takes it as a free-form request.
+        return this.askClaude(text);
       } else {
         this.suggestions.set(found?.suggestions.length ? found.suggestions : grammar.suggest(parsed.unmatched ?? text, this.lang(), 3));
         this.note.set({ key: 'nx.voice.nomatch' });
@@ -141,7 +183,38 @@ export class VoiceService {
   }
 
   async confirm(): Promise<void> { if (this.steps().length) await this.run(); }
-  cancel(): void { this.steps.set([]); this.transcript.set(''); this.understood.set(null); this.panel.set(false); this.note.set(null); this.phase.set('idle'); }
+  cancel(): void {
+    if (this.phase() === 'claude' || this.claude.phase() !== 'idle') void this.claude.cancel();
+    this.steps.set([]); this.transcript.set(''); this.understood.set(null); this.panel.set(false); this.note.set(null); this.phase.set('idle');
+  }
+
+  /** Sends a free-form request to Claude; the bar then shows its progress, answer or proposal. */
+  async askClaude(text: string): Promise<void> {
+    this.transcript.set(text);
+    this.understood.set(null);
+    this.steps.set([]);
+    this.suggestions.set([]);
+    this.note.set(null);
+    this.phase.set('claude');
+    this.panel.set(true);
+    await this.claude.ask(text);
+  }
+
+  /** Lets Claude carry out what it proposed. */
+  async confirmClaude(): Promise<void> {
+    this.phase.set('claude');
+    this.panel.set(true);
+    await this.claude.confirm();
+  }
+
+  /** Closes Claude's answer in the bar. */
+  closeClaude(): void {
+    if (this.claude.awaitingConfirm() || this.claude.busy()) { this.cancel(); return; }
+    this.claude.dismiss();
+    this.panel.set(false);
+    this.transcript.set('');
+    this.phase.set('idle');
+  }
 
   private async run(): Promise<void> {
     this.panel.set(false);

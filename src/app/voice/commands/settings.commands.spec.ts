@@ -19,7 +19,7 @@ describe('settings voice commands', () => {
   it('keeps ids unique across the product', () => expect(new Set(commands.map(c => c.id)).size).toBe(commands.length));
 
   it('prefixes every id with its module', () =>
-    expect(settingsCommands().filter(c => c.module !== 'settings' || !/^settings\.(whatsapp|billing|payments|inboxes|stock|template|tokens|categories)\./.test(c.id)).map(c => c.id)).toEqual([]));
+    expect(settingsCommands().filter(c => c.module !== 'settings' || !/^settings\.(whatsapp|billing|payments|inboxes|stock|template|tokens|claude|categories)\./.test(c.id)).map(c => c.id)).toEqual([]));
 
   it('uses only authorities the pages check', () =>
     expect(settingsCommands().filter(c => authorities(c).some(a => !KNOWN.has(a))).map(c => c.id)).toEqual([]));
@@ -91,6 +91,9 @@ describe('settings voice commands', () => {
     expect(ids('create an api token')).toEqual(['settings.tokens.form']);
     expect(ids('create an api token called Claude desktop')).toEqual(['settings.tokens.create']);
     expect(ids('add the send permission to the token')).toEqual(['settings.tokens.scope.add.whatsappSend']);
+    expect(ids('add the invoices write permission to the token')).toEqual(['settings.tokens.scope.add.invoicesWrite']);
+    expect(ids('add the payroll permission to the token')).toEqual(['settings.tokens.scope.add.payrollRead']);
+    expect(ids('remove the cash plan permission from the token')).toEqual(['settings.tokens.scope.remove.cashplanRead']);
     expect(ids('set the token expiry to ninety days')).toEqual(['settings.tokens.expiry']);
     expect(ids('copy the token')).toEqual(['settings.tokens.copy']);
     expect(ids('revoke the token Claude desktop')).toEqual(['settings.tokens.revoke']);
@@ -101,6 +104,8 @@ describe('settings voice commands', () => {
     expect(ids('delete the category Orthoflow')).toEqual(['settings.categories.delete']);
 
     expect(ids('demande un code de jumelage whatsapp', 'fr')).toEqual(['settings.whatsapp.link']);
+    expect(ids("ajoute la permission d'écriture des factures au jeton", 'fr')).toEqual(['settings.tokens.scope.add.invoicesWrite']);
+    expect(ids('coche la permission de grand livre', 'fr')).toEqual(['settings.tokens.scope.add.ledgerRead']);
     expect(ids('enregistre les paramètres whatsapp', 'fr')).toEqual(['settings.whatsapp.save']);
     expect(ids('active les relances automatiques', 'fr')).toEqual(['settings.billing.enable']);
     expect(ids("ajoute une relance 3 jours avant l'échéance", 'fr')).toEqual(['settings.billing.day.add.before']);
