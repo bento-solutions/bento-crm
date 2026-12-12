@@ -20,7 +20,6 @@ import { AvatarStackComponent } from './kit/avatar-stack.component';
 import { IconComponent } from './kit/icon.component';
 import { SegmentedComponent, SegOption } from './kit/segmented.component';
 import { AlertRowsComponent } from './kit/alert-rows.component';
-import { DialogComponent } from './kit/dialog.component';
 import { ToastsComponent } from './kit/toasts.component';
 import { ConfirmDialogComponent } from './kit/confirm-dialog.component';
 import { SearchPaletteComponent } from './shell/search-palette.component';
@@ -36,7 +35,7 @@ import { VoiceError } from './voice/voice.service';
   selector: 'app-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterOutlet, RouterLink, FormsModule, TranslatePipe, LoginComponent, BrandMarkComponent, AvatarComponent, AvatarStackComponent, IconComponent,
-    SegmentedComponent, AlertRowsComponent, DialogComponent, ToastsComponent, ConfirmDialogComponent, SearchPaletteComponent, VoiceBarComponent,
+    SegmentedComponent, AlertRowsComponent, ToastsComponent, ConfirmDialogComponent, SearchPaletteComponent, VoiceBarComponent,
     SupportModalComponent, NotificationInboxDrawerComponent, AssistantPanelComponent],
   template: `
     <!-- Pay-by-Link and shared-file pages are for outsiders: always bare, even when a signed-in user opens one. -->

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { CrmStateService, Task, Ticket, TaskStatus } from '../../services/crm-state.service';
 import { TranslationService } from '../../services/translation.service';
@@ -10,6 +10,8 @@ import { VoiceRegistry } from '../../voice/voice-registry.service';
 import { VoiceError } from '../../voice/voice.service';
 import { normalize } from '../../voice/voice-parser';
 import { PartnerScheduleCalendarComponent } from './partner-schedule-calendar.component';
+import { CashForecast, CashForecastApi, FORECAST_GROUPS } from '../../services/domains/cash-plan.service';
+import { CashForecastChartComponent, GROUP_BG } from '../cash-plan/cash-forecast-chart.component';
 
 type Tone = 'slate' | 'blue' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose';
 export type TileKind = 'today' | 'pipeline' | 'late' | 'donut' | 'schedule' | 'queue' | 'kpi';
@@ -100,7 +102,8 @@ interface Slice {
  */
 const CATALOG: TileDef[] = [
   { id: 'today', kind: 'today', title: 'dashboard.focusToday', icon: 'bolt', w: 4, h: 4 },
-  { id: 'pipeline', kind: 'pipeline', title: 'dashboard.pipelineValue', icon: 'trending_up', w: 8, h: 4, hSm: 7 },
+  // Kept as "pipeline" so saved boards keep their layout: the tile now shows the working capital.
+  { id: 'pipeline', kind: 'pipeline', title: 'nx.fc.title', icon: 'account_balance_wallet', w: 8, h: 5, hSm: 9 },
   { id: 'tasks-queue', kind: 'queue', title: 'dashboard.pendingTasks', icon: 'checklist', w: 4, h: 4, hSm: 5 },
   { id: 'schedule', kind: 'schedule', title: 'dashboard.partnerSchedule', icon: 'calendar_month', w: 12, h: 4, hSm: 6 },
   { id: 'tickets-queue', kind: 'queue', title: 'dashboard.pendingTickets', icon: 'support_agent', w: 4, h: 4, hSm: 5 },
@@ -130,7 +133,7 @@ const CATALOG: TileDef[] = [
 @Component({
   selector: 'app-overview-board',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslatePipe, IconComponent, BentoGrid, BentoTile, CountUpDirective, PartnerScheduleCalendarComponent],
+  imports: [TranslatePipe, IconComponent, BentoGrid, BentoTile, CountUpDirective, PartnerScheduleCalendarComponent, CashForecastChartComponent],
   host: { class: 'block' },
   template: `
     <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -210,48 +213,41 @@ const CATALOG: TileDef[] = [
                 </div>
               }
 
-              <!-- ── Pipeline ── -->
+              <!-- ── Cash forecast: realistic and estimated income and expenses, next months ── -->
               @case ('pipeline') {
-                <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 min-[960px]:grid-cols-[minmax(0,1fr)_minmax(220px,300px)] min-[960px]:gap-6">
-                  <div class="flex min-h-0 min-w-0 flex-col">
-                    <div class="flex flex-wrap items-baseline gap-2">
-                      <span class="num text-[40px] font-medium leading-[1.1] tracking-[-0.03em]" [appCountUp]="pipelineValueNum()" [appCountUpFormat]="moneyFormat">0</span>
-                      @if (pipelineDelta(); as d) {
-                        <span class="num text-[12px]" [class]="deltaText(d)" [attr.title]="deltaTitle(d)">{{ pctLabel(d) }}</span>
-                      }
+                @if (!canSeeCash()) {
+                  <p class="text-[13px] text-secondary">{{ 'nx.board.capital.noAccess' | translate }}</p>
+                } @else if (forecast(); as f) {
+                  <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 min-[960px]:grid-cols-[minmax(0,1fr)_minmax(220px,280px)] min-[960px]:gap-6">
+                    <div class="flex min-w-0 flex-col">
+                      <div class="flex flex-wrap items-baseline gap-2">
+                        <span class="num text-[40px] font-medium leading-[1.1] tracking-[-0.03em]" [class.text-danger]="f.netWorkingCapital < 0"
+                          [appCountUp]="f.netWorkingCapital" [appCountUpFormat]="moneyFormat">0</span>
+                      </div>
+                      <p class="mt-0.5 text-[12px] text-secondary">{{ 'nx.fc.sub' | translate: { months: f.months } }}</p>
+                      <app-cash-forecast-chart class="mt-3" [months]="f.monthly" [cash]="f.cash" [height]="150" data-no-drag />
                     </div>
-                    <p class="num mt-0.5 text-[12px] text-secondary">{{ 'nx.msc.board.pipeline.across' | translate: { n: openDealCount() } }}</p>
-                    @if (pipelineSpark().line) {
-                      <svg class="mt-3 block min-h-[80px] w-full flex-1 rtl:-scale-x-100" viewBox="0 0 300 62" preserveAspectRatio="none" aria-hidden="true">
-                        <defs>
-                          <linearGradient id="grad-pipeline" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stop-color="var(--color-primary)" stop-opacity="0.5" />
-                            <stop offset="100%" stop-color="var(--color-primary)" stop-opacity="0" />
-                          </linearGradient>
-                        </defs>
-                        <line x1="0" x2="300" y1="20.5" y2="20.5" stroke="var(--color-line)" stroke-width="1" vector-effect="non-scaling-stroke" />
-                        <line x1="0" x2="300" y1="41.5" y2="41.5" stroke="var(--color-line)" stroke-width="1" vector-effect="non-scaling-stroke" />
-                        <path [attr.d]="pipelineSpark().area" fill="url(#grad-pipeline)" />
-                        <path [attr.d]="pipelineSpark().line" fill="none" stroke="var(--color-black)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-                      </svg>
-                    }
-                  </div>
-
-                  <div class="min-w-0 min-[960px]:border-s min-[960px]:border-line min-[960px]:ps-6">
-                    <p class="mb-2 text-[12px] font-medium text-secondary">{{ 'nx.msc.board.pipeline.top' | translate }}</p>
-                    <div class="flex flex-col gap-1">
-                      @for (deal of topDeals(); track deal.id; let i = $index) {
-                        <button type="button" class="tile-white flex w-full items-center gap-2.5 border-0 px-3 py-2 text-start" data-no-drag (click)="openDeal(deal.id)">
-                          <span class="num w-4 flex-none text-[12px] text-faint">{{ i + 1 }}</span>
-                          <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{{ deal.partner }}</span>
-                          <span class="num flex-none text-[13px]">{{ deal.amount }}</span>
-                        </button>
-                      } @empty {
-                        <p class="py-1.5 text-[12px] text-secondary">{{ 'nx.msc.board.pipeline.none' | translate }}</p>
+                    <div class="flex min-w-0 flex-col gap-1 min-[960px]:border-s min-[960px]:border-line min-[960px]:ps-6">
+                      @for (g of forecastGroups; track g) {
+                        <div class="tile-white flex items-center justify-between gap-2 px-3 py-2">
+                          <span class="flex min-w-0 items-center gap-2 text-[12px] text-secondary">
+                            <span class="size-2.5 flex-none rounded-[3px]" [class]="groupBg[g]"></span><span class="truncate">{{ ('nx.fc.group.' + g) | translate }}</span>
+                          </span>
+                          <span class="num text-[13px] font-medium">{{ moneyFormat(f.groups[g].total) }}</span>
+                        </div>
                       }
+                      <div class="tile-white flex items-center justify-between gap-2 px-3 py-2">
+                        <span class="text-[12px] text-secondary">{{ 'nx.board.capital.lowest' | translate }}</span>
+                        <span class="num text-[13px] font-medium" [class.text-danger]="f.lowestBalance < 0">{{ moneyFormat(f.lowestBalance) }}</span>
+                      </div>
+                      <button type="button" class="btn btn-surface mt-1 w-full" data-no-drag (click)="openCashPlan()">{{ 'nx.board.capital.open' | translate }}</button>
                     </div>
                   </div>
-                </div>
+                } @else if (capitalFailed()) {
+                  <p class="text-[13px] text-secondary">{{ 'nx.board.capital.failed' | translate }}</p>
+                } @else {
+                  <p class="text-[13px] text-secondary">{{ 'nx.board.capital.loading' | translate }}</p>
+                }
               }
 
               <!-- ── Late payers ── -->
@@ -412,6 +408,7 @@ export class OverviewBoardComponent {
   readonly heading = input('');
 
   constructor() {
+    this.loadCapital();
     // Every tile below reads directly off CrmStateService signals; without these
     // lazy-loads the dashboard shows stale/seed data whenever it's the first
     // page visited in a session (loadX() is idempotent, so this is safe to
@@ -538,27 +535,35 @@ export class OverviewBoardComponent {
   });
 
   // ────────────────────────────────────────────────────────
-  // Pipeline
+  // Working capital: what is expected in and out over the next months (the cash plan)
   // ────────────────────────────────────────────────────────
 
-  private openDeals = computed(() => this.state.deals().filter(d => !this.isClosed(d.stage)));
-
-  openDealCount = computed(() => this.openDeals().length);
-
-  pipelineValueNum = computed(() => this.openDeals().reduce((sum, d) => sum + d.amount, 0));
+  private forecastApi = inject(CashForecastApi);
+  readonly forecastMonths = 6;
+  protected readonly forecastGroups = FORECAST_GROUPS;
+  protected readonly groupBg = GROUP_BG;
+  forecast = signal<CashForecast | null>(null);
+  capitalFailed = signal(false);
+  canSeeCash = computed(() => this.state.hasAuthority('PAYMENTS_READ'));
 
   /** Stable references so the count-up directive doesn't see a "new" formatter every tick. */
   moneyFormat = (v: number) => this.money(v);
   intFormat = (v: number) => `${Math.round(v)}`;
 
-  private pipelineSeries = computed(() =>
-    this.monthlySeries(this.openDeals().map(d => ({ date: d.orderDate || d.createdAt, value: d.amount })))
-  );
+  private loadCapital(): void {
+    if (!this.canSeeCash()) return;
+    this.forecastApi.forecast(this.forecastMonths).subscribe({
+      next: f => this.forecast.set(f),
+      error: () => this.capitalFailed.set(true),
+    });
+  }
 
-  pipelineDelta = computed(() => this.delta(this.pipelineSeries()));
+  openCashPlan(): void { void this.router.navigateByUrl('/cash-plan'); }
 
-  pipelineSpark = computed(() => this.spark(this.pipelineSeries(), 300, 62));
-
+  // Open deals stay counted for the voice commands and other tiles that use them.
+  private openDeals = computed(() => this.state.deals().filter(d => !this.isClosed(d.stage)));
+  openDealCount = computed(() => this.openDeals().length);
+  /** The largest open deals ("open my largest deal" by voice). */
   topDeals = computed(() =>
     this.openDeals()
       .slice()

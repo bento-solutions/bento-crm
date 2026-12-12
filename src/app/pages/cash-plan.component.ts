@@ -18,6 +18,8 @@ import { EmptyStateComponent } from '../kit/empty-state.component';
 import { moneyParts, percent } from '../kit/money';
 import { errorDetail } from './bank/bank-labels';
 import { COVER_CHIP, CashPlanChartComponent, SOURCE_BG } from './cash-plan/cash-plan-chart.component';
+import { CashForecastChartComponent, GROUP_BG } from './cash-plan/cash-forecast-chart.component';
+import { CashForecast, CashForecastApi, FORECAST_GROUPS, ForecastGroup, ForecastLine, ForecastSettings } from '../services/domains/cash-plan.service';
 
 export const PLAN_MONTHS = [3, 6, 12, 24];
 
@@ -39,10 +41,90 @@ const GAP_LINK: Record<CashGap['code'], { route: string; query?: Record<string, 
 @Component({
   selector: 'app-cash-plan',
   imports: [FormsModule, TranslatePipe, PageComponent, SegmentedComponent, KpiCardComponent, ToggleComponent, IconComponent,
-    PaginatorComponent, EmptyStateComponent, CashPlanChartComponent],
+    PaginatorComponent, EmptyStateComponent, CashPlanChartComponent, CashForecastChartComponent],
   template: `
     <app-page [label]="'nx.cp.hero' | translate" [figure]="hero().figure" [trailing]="hero().trailing" [loading]="!plan() && loading()">
       <p class="mb-2 text-[13px] text-secondary">{{ 'nx.cp.subtitle' | translate }}</p>
+
+      <!-- Forecast: realistic and estimated income and expenses, month by month -->
+      <section class="card mb-2 grid grid-cols-[minmax(0,1fr)] gap-4 px-5 py-4" aria-labelledby="fc-title">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 id="fc-title" class="card-title flex-1">{{ 'nx.fc.title' | translate }}</h2>
+          <app-segmented [onWhite]="true" [options]="forecastOptions()" [value]="'' + forecastMonths()" (valueChange)="setForecastMonths(+$event)" />
+        </div>
+        @if (forecast(); as f) {
+          <div class="grid grid-cols-2 gap-2 min-[960px]:grid-cols-5">
+            @for (g of forecastGroups; track g) {
+              <div class="tile-white px-4 py-3">
+                <p class="flex items-center gap-1.5 text-[12px] text-secondary"><span class="size-2.5 rounded-[3px]" [class]="groupBg[g]"></span>{{ ('nx.fc.group.' + g) | translate }}</p>
+                <p class="num mt-1 text-[18px] font-medium">{{ money(f.groups[g].total) }}</p>
+                <p class="truncate text-[11px] text-secondary" [attr.title]="parts(f, g)">{{ parts(f, g) }}</p>
+              </div>
+            }
+            <div class="tile-white col-span-2 px-4 py-3 min-[960px]:col-span-1">
+              <p class="text-[12px] text-secondary">{{ 'nx.board.capital.title' | translate }}</p>
+              <p class="num mt-1 text-[18px] font-medium" [class.text-danger]="f.netWorkingCapital < 0">{{ money(f.netWorkingCapital) }}</p>
+              <p class="text-[11px] text-secondary">{{ 'nx.fc.endBalance' | translate }} {{ money(f.endBalance) }}</p>
+            </div>
+          </div>
+
+          <app-cash-forecast-chart [months]="f.monthly" [cash]="f.cash" [height]="220" />
+
+          <div class="grid gap-4 min-[960px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div class="min-w-0">
+              <h3 class="mb-2 text-[13px] font-medium">{{ 'nx.fc.taxes' | translate }}</h3>
+              @if (f.taxDeadlines.length) {
+                <ul class="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-1 p-0">
+                  @for (t of f.taxDeadlines; track $index) {
+                    <li class="tile-white flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
+                      <span class="min-w-0 truncate"><span class="num text-secondary">{{ date(t.date) }}</span> · {{ taxLabel(t) }}</span>
+                      <span class="num flex-none font-medium">{{ money(t.amount) }}</span>
+                    </li>
+                  }
+                </ul>
+              } @else {
+                <p class="text-[12px] text-secondary">{{ 'nx.fc.noTaxes' | translate }}</p>
+              }
+            </div>
+            <div class="min-w-0">
+              <h3 class="mb-2 text-[13px] font-medium">{{ 'nx.fc.estimates' | translate }}</h3>
+              <ul class="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-1 p-0">
+                @for (l of estimateLines(); track $index) {
+                  <li class="tile-white flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
+                    <span class="flex min-w-0 items-center gap-2"><span class="size-2 flex-none rounded-[2px]" [class]="groupBg[l.group]"></span>
+                      <span class="min-w-0 truncate"><span class="num text-secondary">{{ date(l.date) }}</span> · {{ l.label || l.source }}
+                        <span class="text-secondary">({{ basis(l) }})</span></span></span>
+                    <span class="num flex-none font-medium">{{ money(l.amount) }}</span>
+                  </li>
+                }
+              </ul>
+            </div>
+          </div>
+
+          @for (n of f.notes; track n) { <p class="text-[12px] text-secondary">{{ note(n) }}</p> }
+
+          @if (isAdmin()) {
+            <details class="tile-white px-4 py-3">
+              <summary class="cursor-pointer text-[13px] font-medium">{{ 'nx.fc.settings' | translate }}</summary>
+              <div class="mt-3 grid gap-3 min-[640px]:grid-cols-4">
+                <label><span class="field-label">{{ 'nx.fc.set.provision' | translate }}</span>
+                  <input class="field num" type="number" min="0" max="50" [(ngModel)]="draft.provisionPercent" /></label>
+                <label><span class="field-label">{{ 'nx.fc.set.probability' | translate }}</span>
+                  <input class="field num" type="number" min="0" max="100" [(ngModel)]="draft.openDealProbability" /></label>
+                <label><span class="field-label">{{ 'nx.fc.set.projectDays' | translate }}</span>
+                  <input class="field num" type="number" min="0" max="730" [(ngModel)]="draft.projectDays" /></label>
+                <label><span class="field-label">{{ 'nx.fc.set.isRate' | translate }}</span>
+                  <input class="field num" type="number" min="0" max="40" [(ngModel)]="draft.isRate" /></label>
+              </div>
+              <div class="mt-3 flex justify-end"><button type="button" class="btn btn-black" (click)="saveForecastSettings()">{{ 'nx.claude.settings.save' | translate }}</button></div>
+            </details>
+          }
+        } @else if (forecastFailed()) {
+          <p class="text-[13px] text-secondary">{{ 'nx.board.capital.failed' | translate }}</p>
+        } @else {
+          <p class="text-[13px] text-secondary">{{ 'nx.board.capital.loading' | translate }}</p>
+        }
+      </section>
 
       <!-- Controls -->
       <section class="card flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-3.5">
@@ -207,6 +289,71 @@ const GAP_LINK: Record<CashGap['code'], { route: string; query?: Record<string, 
 })
 export class CashPlanComponent implements OnInit {
   private api = inject(CashPlanApi);
+  private forecastApi = inject(CashForecastApi);
+
+  // ── Forecast ──
+  protected readonly forecastGroups = FORECAST_GROUPS;
+  protected readonly groupBg = GROUP_BG;
+  protected forecast = signal<CashForecast | null>(null);
+  protected forecastFailed = signal(false);
+  protected forecastMonths = signal(6);
+  protected draft: ForecastSettings = { provisionPercent: 5, openDealProbability: 40, projectDays: 30, isRate: 20 };
+  protected isAdmin = computed(() => this.state.hasAuthority('ADMIN_ACCESS'));
+  protected forecastOptions = computed<SegOption[]>(() => [3, 6, 12].map(m => ({ value: '' + m, label: this.i18n.t('nx.fc.months', { n: m }) })));
+  /** The estimates, largest first: what the forecast assumes. */
+  protected estimateLines = computed(() => (this.forecast()?.lines ?? [])
+    .filter(l => l.group === 'ESTIMATED_IN' || l.group === 'ESTIMATED_OUT' || (l.basis ?? '').startsWith('DELAY'))
+    .sort((a, b) => b.amount - a.amount).slice(0, 8));
+
+  protected loadForecast(): void {
+    this.forecastApi.forecast(this.forecastMonths()).subscribe({
+      next: f => { this.forecast.set(f); this.draft = { ...f.settings }; this.forecastFailed.set(false); },
+      error: () => this.forecastFailed.set(true),
+    });
+  }
+
+  protected setForecastMonths(m: number): void { this.forecastMonths.set(m); this.loadForecast(); }
+
+  protected saveForecastSettings(): void {
+    this.forecastApi.saveSettings(this.draft).subscribe({
+      next: () => { this.toast.show(this.i18n.t('nx.claude.settings.saved')); this.loadForecast(); },
+      error: e => this.toast.show(errorDetail(e) || this.i18n.t('nx.claude.admin.saveFailed')),
+    });
+  }
+
+  protected parts(f: CashForecast, g: ForecastGroup): string {
+    return Object.entries(f.groups[g].bySource).sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([k, v]) => `${this.sourceName(k)} ${compactMoney(v)}`).join(' · ');
+  }
+
+  protected sourceName(k: string): string {
+    const key = 'nx.fc.src.' + k;
+    const t = this.i18n.t(key);
+    return t === key ? k : t;
+  }
+
+  protected taxLabel(t: ForecastLine): string {
+    // IS lines already name themselves ("IS RETURN FY2026"); VAT and other taxes get their kind first.
+    return t.source === 'CORPORATE_TAX' ? (t.label ?? 'IS') : `${this.sourceName(t.source)} ${t.label ?? ''}`.trim();
+  }
+
+  /** Why an estimate has this amount or date. */
+  protected basis(l: ForecastLine): string {
+    return (l.basis ?? '').split(';').map(part => {
+      const [k, v] = part.split(':');
+      const key = 'nx.fc.basis.' + k;
+      const t = this.i18n.t(key, { n: v ?? '' });
+      return t === key ? this.sourceName(k) : t;
+    }).join(', ');
+  }
+
+  protected note(n: string): string {
+    const [k, v] = n.split(':');
+    const key = 'nx.fc.note.' + k;
+    const t = this.i18n.t(key, { n: v ?? '' });
+    return t === key ? n : t;
+  }
+
   private i18n = inject(TranslationService);
   private toast = inject(ToastService);
   private state = inject(CrmStateService);
@@ -229,6 +376,7 @@ export class CashPlanComponent implements OnInit {
   private request = 0;
 
   ngOnInit(): void {
+    this.loadForecast();
     this.state.breadcrumbLabel.set(this.i18n.t('nx.cp.title'));
     this.load();
   }

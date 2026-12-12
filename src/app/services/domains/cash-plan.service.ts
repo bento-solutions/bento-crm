@@ -95,3 +95,57 @@ export class CashPlanApi extends BaseApiService {
     return this.patch(`/invoices/${id}/fixed-charge`, body);
   }
 }
+
+// ── Cash forecast (bento-api GET /bank/cash-forecast) ──
+
+export type ForecastGroup = 'REALISTIC_IN' | 'ESTIMATED_IN' | 'REALISTIC_OUT' | 'ESTIMATED_OUT';
+export const FORECAST_GROUPS: ForecastGroup[] = ['REALISTIC_IN', 'ESTIMATED_IN', 'REALISTIC_OUT', 'ESTIMATED_OUT'];
+
+export interface ForecastSettings { provisionPercent: number; openDealProbability: number; projectDays: number; isRate: number }
+
+export interface ForecastLine {
+  date: string;
+  group: ForecastGroup;
+  /** A cash-plan source, or PROVISION / CORPORATE_TAX. */
+  source: string;
+  label: string | null;
+  amount: number;
+  /** Why this amount and date: DUE_DATE, DELAY:n, OPEN_DEAL:p, WON_DEAL, PROJECT_DAYS:n, PROVISION:p, IS_RETURN:r… */
+  basis: string | null;
+  refType: string | null;
+  refId: string | null;
+}
+
+export interface ForecastMonth {
+  month: string;
+  realisticIn: number; estimatedIn: number; realisticOut: number; estimatedOut: number;
+  net: number;
+  balance: number;
+}
+
+export interface CashForecast {
+  today: string;
+  months: number;
+  cash: number;
+  settings: ForecastSettings;
+  monthly: ForecastMonth[];
+  groups: Record<ForecastGroup, { total: number; bySource: Record<string, number> }>;
+  netWorkingCapital: number;
+  endBalance: number;
+  lowestBalance: number;
+  lowestMonth: string | null;
+  lines: ForecastLine[];
+  taxDeadlines: ForecastLine[];
+  notes: string[];
+}
+
+@Injectable({ providedIn: 'root' })
+export class CashForecastApi extends BaseApiService {
+  forecast(months: number): Observable<CashForecast> {
+    return this.get<CashForecast>('/bank/cash-forecast', { months });
+  }
+  /** ADMIN_ACCESS to save. */
+  saveSettings(s: ForecastSettings): Observable<ForecastSettings> {
+    return this.put<ForecastSettings>('/bank/cash-forecast/settings', s);
+  }
+}
