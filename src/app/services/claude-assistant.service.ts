@@ -22,6 +22,40 @@ export type ClaudePhase = 'idle' | 'thinking' | 'proposal' | 'applying' | 'answe
 
 export interface ClaudeProposal { summary: string; tools: string[] }
 
+/**
+ * One message of the conversation, as the chat box shows it: what was typed or said, and each answer
+ * with the steps taken and, for a change, whether it was confirmed, cancelled or still waiting.
+ */
+export interface ClaudeEntry {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  /** How the person sent it. */
+  via?: 'typed' | 'spoken';
+  /** Files sent with it. */
+  files?: { name: string; kind: string }[];
+  steps?: string[];
+  proposal?: ClaudeProposal;
+  decision?: 'pending' | 'confirmed' | 'cancelled';
+  /** An error, as a message key. */
+  error?: { key: string; params?: Record<string, string> };
+}
+
+/** A file attached in the chat box: uploaded to Bento at once, then sent with the next request. */
+export interface ClaudeAttachment {
+  id: number;
+  name: string;
+  size: number;
+  kind: 'pdf' | 'sheet' | 'text' | 'picture' | 'other';
+  state: 'uploading' | 'ready' | 'failed';
+  fileId?: string;
+  error?: string;
+}
+
+/** At most this many files go with one request, each at most this big (the server checks too). */
+export const MAX_ATTACHMENTS = 5;
+export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+
 /** A page of Bento the assistant may open, named as one would ask for it. */
 export interface ClaudePage { id: string; name: string }
 
@@ -48,6 +82,14 @@ export class ClaudeAssistantService {
   readonly error = signal<{ key: string; params?: Record<string, string> } | null>(null);
   /** Bento tools that changed data in the last confirmed step. */
   readonly changed = signal<string[]>([]);
+  /** The whole conversation, typed and spoken, for the chat box (the server keeps its own copy). */
+  readonly log = signal<ClaudeEntry[]>([]);
+  /** Whether the chat box is open. */
+  readonly chatOpen = signal(false);
+  /** Files attached for the next request. */
+  readonly attachments = signal<ClaudeAttachment[]>([]);
+  readonly uploading = computed(() => this.attachments().some(a => a.state === 'uploading'));
+  private nextId = 1;
 
   /** Free-form requests go to the assistant: the server says it answers this user. */
   readonly usable = computed(() => this.health() === 'ready');
@@ -140,6 +182,7 @@ export class ClaudeAssistantService {
   reset(): void {
     this.controller?.abort();
     this.conversationId = null;
+    this.log.set([]);
     this.proposal.set(null);
     this.asked.set('');
     this.changed.set([]);
@@ -150,20 +193,56 @@ export class ClaudeAssistantService {
   }
 
   /** Sends a request. A pending proposal is dropped: asking something else replaces it. */
-  async ask(text: string): Promise<void> {
+  async ask(text: string, via: 'typed' | 'spoken' = 'spoken'): Promise<void> {
     const said = text.trim();
-    if (!said || this.busy()) return;
-    if (!this.usable()) { this.fail('nx.claude.err.off'); return; }
+    const ready = this.attachments().filter(a => a.state === 'ready' && a.fileId);
+    if ((!said && !ready.length) || this.busy() || this.uploading()) return;
+    this.settle('cancelled');
+    this.attachments.set([]);
+    this.push({ role: 'user', text: said, via, files: ready.length ? ready.map(a => ({ name: a.name, kind: a.kind })) : undefined });
+    if (!this.usable()) { this.fail(this.health() === 'checking' ? 'nx.claude.err.off' : this.reason()); return; }
     this.proposal.set(null);
     this.asked.set(said);
     // Renews an expired sign-in before the streaming request, which the app's HTTP client does not carry.
     if (await this.check() !== 'ready') { this.fail(this.reason()); return; }
-    await this.stream('/ask', { text: said, lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands(), screen: readScreen() }, 'thinking');
+    await this.stream('/ask', { text: said, fileIds: ready.map(a => a.fileId), lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands(), screen: readScreen() }, 'thinking');
+  }
+
+  /** Uploads files for the next request; each shows as uploading, then ready (or why it failed). */
+  attach(files: File[]): void {
+    const room = MAX_ATTACHMENTS - this.attachments().filter(a => a.state !== 'failed').length;
+    files.forEach((file, i) => {
+      const entry: ClaudeAttachment = { id: this.nextId++, name: file.name, size: file.size, kind: kindOf(file), state: 'uploading' };
+      if (i >= room) { entry.state = 'failed'; entry.error = 'nx.aichat.err.tooMany'; }
+      else if (file.size > MAX_ATTACHMENT_BYTES) { entry.state = 'failed'; entry.error = 'nx.aichat.err.tooBig'; }
+      this.attachments.update(l => [...l, entry]);
+      if (entry.state === 'uploading') void this.upload(entry.id, file);
+    });
+  }
+
+  /** Takes a file off the next request (it stays in Bento's drive if it was uploaded). */
+  detach(id: number): void {
+    this.attachments.update(l => l.filter(a => a.id !== id));
+  }
+
+  private async upload(id: number, file: File): Promise<void> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const update = (patch: Partial<ClaudeAttachment>) => this.attachments.update(l => l.map(a => a.id === id ? { ...a, ...patch } : a));
+    try {
+      const r = await firstValueFrom(this.http.post<{ fileId: string; kind?: string }>(`${this.base()}/files`, form));
+      const kind = (['pdf', 'sheet', 'text', 'picture'] as const).find(k => k === r.kind) ?? 'other';
+      update({ state: 'ready', fileId: r.fileId, kind });
+    } catch (e: any) {
+      const status = e?.status;
+      update({ state: 'failed', error: status === 415 ? 'nx.aichat.err.type' : status === 413 ? 'nx.aichat.err.tooBig' : 'nx.aichat.err.upload' });
+    }
   }
 
   /** Lets the assistant carry out the change it proposed. */
   async confirm(): Promise<void> {
     if (!this.awaitingConfirm() || !this.conversationId) return;
+    this.settle('confirmed');
     this.proposal.set(null);
     await this.check();
     await this.stream('/confirm', { conversationId: this.conversationId }, 'applying');
@@ -173,6 +252,7 @@ export class ClaudeAssistantService {
   async cancel(): Promise<void> {
     const id = this.conversationId;
     this.controller?.abort();
+    this.settle('cancelled');
     this.proposal.set(null);
     this.phase.set('idle');
     this.reply.set('');
@@ -211,7 +291,17 @@ export class ClaudeAssistantService {
     }
   }
 
+  private push(entry: Omit<ClaudeEntry, 'id'>): void {
+    this.log.update(l => [...l, { ...entry, id: this.nextId++ }].slice(-200));
+  }
+
+  /** The change waiting for an answer gets one: confirmed, or cancelled (asking something else drops it). */
+  private settle(decision: 'confirmed' | 'cancelled'): void {
+    this.log.update(l => l.map(e => e.decision === 'pending' ? { ...e, decision } : e));
+  }
+
   private fail(key: string, params?: Record<string, string>): void {
+    this.push({ role: 'assistant', text: '', error: { key, params } });
     this.error.set({ key, params });
     this.phase.set('error');
   }
@@ -303,10 +393,14 @@ export class ClaudeAssistantService {
         const run = typeof payload.run === 'string' ? payload.run.slice(0, 600) : '';
         if (run) setTimeout(() => void this.runner(run), 0);
         const p = payload.proposal;
+        const steps = this.progress();
         if (p && typeof p.summary === 'string' && Array.isArray(p.tools)) {
-          this.proposal.set({ summary: p.summary, tools: p.tools.filter((t: unknown) => typeof t === 'string') });
+          const proposal = { summary: p.summary, tools: p.tools.filter((t: unknown) => typeof t === 'string') };
+          this.push({ role: 'assistant', text: this.reply(), steps, proposal, decision: 'pending' });
+          this.proposal.set(proposal);
           this.phase.set('proposal');
         } else {
+          this.push({ role: 'assistant', text: this.reply(), steps });
           this.proposal.set(null);
           this.phase.set('answered');
         }
@@ -334,4 +428,13 @@ export class ClaudeAssistantService {
     await this.router.navigateByUrl('/', { skipLocationChange: true });
     await this.router.navigateByUrl(url);
   }
+}
+
+function kindOf(file: File): ClaudeAttachment['kind'] {
+  const n = file.name.toLowerCase(), t = file.type.toLowerCase();
+  if (t === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
+  if (t.startsWith('image/')) return 'picture';
+  if (n.endsWith('.xlsx') || n.endsWith('.xls') || t.includes('spreadsheet') || t.includes('excel')) return 'sheet';
+  if (n.endsWith('.csv') || n.endsWith('.txt') || t.startsWith('text/')) return 'text';
+  return 'other';
 }

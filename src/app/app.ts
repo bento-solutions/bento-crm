@@ -26,6 +26,7 @@ import { SearchPaletteComponent } from './shell/search-palette.component';
 import { SupportModalComponent } from './shell/support-modal.component';
 import { NotificationInboxDrawerComponent } from './shell/notification-inbox-drawer.component';
 import { AssistantPanelComponent } from './shell/assistant-panel.component';
+import { ChatPanelComponent } from './shell/chat-panel.component';
 import { VoiceBarComponent } from './kit/voice-bar.component';
 import { VoiceRegistry } from './voice/voice-registry.service';
 import { VoiceError } from './voice/voice.service';
@@ -36,7 +37,7 @@ import { VoiceError } from './voice/voice.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterOutlet, RouterLink, FormsModule, TranslatePipe, LoginComponent, BrandMarkComponent, AvatarComponent, AvatarStackComponent, IconComponent,
     SegmentedComponent, AlertRowsComponent, ToastsComponent, ConfirmDialogComponent, SearchPaletteComponent, VoiceBarComponent,
-    SupportModalComponent, NotificationInboxDrawerComponent, AssistantPanelComponent],
+    SupportModalComponent, NotificationInboxDrawerComponent, AssistantPanelComponent, ChatPanelComponent],
   template: `
     <!-- Pay-by-Link and shared-file pages are for outsiders: always bare, even when a signed-in user opens one. -->
     @if (route().startsWith('/pay/') || route().startsWith('/f/')) {
@@ -193,6 +194,7 @@ import { VoiceError } from './voice/voice.service';
       @defer (when assistantOpen()) {
         <app-assistant-panel [open]="assistantOpen()" (closed)="assistantOpen.set(false)" />
       }
+      <app-chat-panel />
       <app-voice-bar class="print:hidden" />
       <app-toasts />
       <app-confirm-dialog />

@@ -198,14 +198,15 @@ export class VoiceService {
     this.suggestions.set([]);
     this.note.set(null);
     this.phase.set('claude');
-    this.panel.set(true);
-    await this.claude.ask(text);
+    // With the chat box open, the answer shows there rather than above the bar.
+    this.panel.set(!this.claude.chatOpen());
+    await this.claude.ask(text, 'spoken');
   }
 
   /** Lets Claude carry out what it proposed. */
   async confirmClaude(): Promise<void> {
     this.phase.set('claude');
-    this.panel.set(true);
+    this.panel.set(!this.claude.chatOpen());
     await this.claude.confirm();
   }
 

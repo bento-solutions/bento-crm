@@ -118,6 +118,11 @@ import { IconComponent } from './icon.component';
               @for (l of voice.levels(); track $index) { <span class="w-[2px] rounded-full bg-white/55" [style.height.px]="2 + l * 24"></span> }
             </div>
           </div>
+          <button type="button" class="grid size-10 flex-none place-items-center rounded-full border-0 transition-colors"
+            [class]="claude.chatOpen() ? 'bg-primary text-black' : 'bg-dark-2 text-white'" (click)="toggleChat()"
+            [attr.aria-pressed]="claude.chatOpen()" [attr.aria-label]="'nx.aichat.open' | translate" [title]="'nx.aichat.open' | translate">
+            <app-icon name="chat" [size]="19" />
+          </button>
           <button type="button" class="flex h-10 flex-none items-center gap-2 rounded-full border-0 bg-dark-2 px-3.5 text-[12px] font-medium text-white" (click)="toggle()" [attr.aria-expanded]="voice.panel()">
             <span class="size-1.5 rounded-full bg-alert"></span>{{ chip() }}
           </button>
@@ -186,6 +191,13 @@ export class VoiceBarComponent {
     if (v.phase() === 'nomatch') return this.t('nx.voice.suggestions', { n: v.suggestions().length });
     return this.t('nx.voice.commands');
   });
+
+  /** Opens or closes the chat box; Claude's answer moves there from above the bar. */
+  protected toggleChat(): void {
+    const open = !this.claude.chatOpen();
+    this.claude.chatOpen.set(open);
+    if (open && this.voice.phase() === 'claude') this.voice.panel.set(false);
+  }
 
   protected toggle(): void {
     if (this.voice.panel()) { this.voice.panel.set(false); return; }
