@@ -12,6 +12,7 @@ import { normalize } from '../../voice/voice-parser';
 import { PartnerScheduleCalendarComponent } from './partner-schedule-calendar.component';
 import { CashForecast, CashForecastApi, FORECAST_GROUPS } from '../../services/domains/cash-plan.service';
 import { CashForecastChartComponent, GROUP_BG } from '../cash-plan/cash-forecast-chart.component';
+import { ForecastBasisSwitchComponent } from '../cash-plan/forecast-basis-switch.component';
 
 type Tone = 'slate' | 'blue' | 'sky' | 'violet' | 'emerald' | 'amber' | 'rose';
 export type TileKind = 'today' | 'pipeline' | 'late' | 'donut' | 'schedule' | 'queue' | 'kpi';
@@ -103,12 +104,12 @@ interface Slice {
 const CATALOG: TileDef[] = [
   { id: 'today', kind: 'today', title: 'dashboard.focusToday', icon: 'bolt', w: 4, h: 4 },
   // Kept as "pipeline" so saved boards keep their layout: the tile now shows the working capital.
-  { id: 'pipeline', kind: 'pipeline', title: 'nx.fc.title', icon: 'account_balance_wallet', w: 8, h: 5, hSm: 9 },
+  { id: 'pipeline', kind: 'pipeline', title: 'nx.fc.title', icon: 'account_balance_wallet', w: 8, h: 5, hSm: 10 },
   { id: 'tasks-queue', kind: 'queue', title: 'dashboard.pendingTasks', icon: 'checklist', w: 4, h: 4, hSm: 5 },
   { id: 'schedule', kind: 'schedule', title: 'dashboard.partnerSchedule', icon: 'calendar_month', w: 12, h: 4, hSm: 6 },
   { id: 'tickets-queue', kind: 'queue', title: 'dashboard.pendingTickets', icon: 'support_agent', w: 4, h: 4, hSm: 5 },
-  { id: 'partner-mix', kind: 'donut', title: 'dashboard.partnerMix', icon: 'groups', w: 2, h: 4 },
-  { id: 'task-status', kind: 'donut', title: 'dashboard.taskStatus', icon: 'donut_small', w: 2, h: 4 },
+  { id: 'partner-mix', kind: 'donut', title: 'dashboard.partnerMix', icon: 'groups', w: 2, h: 5 },
+  { id: 'task-status', kind: 'donut', title: 'dashboard.taskStatus', icon: 'donut_small', w: 2, h: 5 },
   { id: 'late-payers', kind: 'late', title: 'dashboard.latePayersTitle', icon: 'running_with_errors', w: 2, h: 2 },
   { id: 'kpi:totalDeals', kind: 'kpi', title: 'dashboard.dealValue', icon: 'payments', w: 2, h: 2 },
   { id: 'kpi:newDeals', kind: 'kpi', title: 'dashboard.newDeals', icon: 'handshake', w: 2, h: 2 },
@@ -133,7 +134,7 @@ const CATALOG: TileDef[] = [
 @Component({
   selector: 'app-overview-board',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslatePipe, IconComponent, BentoGrid, BentoTile, CountUpDirective, PartnerScheduleCalendarComponent, CashForecastChartComponent],
+  imports: [TranslatePipe, IconComponent, BentoGrid, BentoTile, CountUpDirective, PartnerScheduleCalendarComponent, CashForecastChartComponent, ForecastBasisSwitchComponent],
   host: { class: 'block' },
   template: `
     <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
@@ -219,13 +220,18 @@ const CATALOG: TileDef[] = [
                   <p class="text-[13px] text-secondary">{{ 'nx.board.capital.noAccess' | translate }}</p>
                 } @else if (forecast(); as f) {
                   <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 min-[960px]:grid-cols-[minmax(0,1fr)_minmax(220px,280px)] min-[960px]:gap-6">
-                    <div class="flex min-w-0 flex-col">
-                      <div class="flex flex-wrap items-baseline gap-2">
-                        <span class="num text-[40px] font-medium leading-[1.1] tracking-[-0.03em]" [class.text-danger]="f.netWorkingCapital < 0"
-                          [appCountUp]="f.netWorkingCapital" [appCountUpFormat]="moneyFormat">0</span>
+                    <div class="flex min-h-0 min-w-0 flex-col">
+                      <!-- The figure on the left, the Cash switch on the right of it -->
+                      <div class="flex items-start justify-between gap-4">
+                        <div class="min-w-0">
+                          <span class="num block text-[40px] font-medium leading-[1.1] tracking-[-0.03em]" [class.text-danger]="f.netWorkingCapital < 0"
+                            [appCountUp]="f.netWorkingCapital" [appCountUpFormat]="moneyFormat">0</span>
+                          <p class="mt-0.5 text-[12px] text-secondary">{{ 'nx.fc.sub' | translate: { months: f.months } }}</p>
+                        </div>
+                        <app-forecast-basis-switch data-no-drag />
                       </div>
-                      <p class="mt-0.5 text-[12px] text-secondary">{{ 'nx.fc.sub' | translate: { months: f.months } }}</p>
-                      <app-cash-forecast-chart class="mt-3" [months]="f.monthly" [cash]="f.cash" [height]="150" data-no-drag />
+                      <!-- The chart takes all the height left -->
+                      <app-cash-forecast-chart class="mt-2 min-h-0 flex-1" [months]="f.monthly" [cash]="f.cash" [fill]="true" [showSwitch]="false" data-no-drag />
                     </div>
                     <div class="flex min-w-0 flex-col gap-1 min-[960px]:border-s min-[960px]:border-line min-[960px]:ps-6">
                       @for (g of forecastGroups; track g) {
@@ -267,7 +273,11 @@ const CATALOG: TileDef[] = [
               <!-- ── Donuts ── -->
               @case ('donut') {
                 @let d = donut(tile.id);
-                <div class="relative mx-auto aspect-square w-full max-w-[112px] flex-none">
+                <!-- As tall as the cash forecast beside it: the donut grows into the space, the list sits below -->
+                <div class="flex min-h-0 flex-1 flex-col gap-3">
+                <!-- The donut takes the space above the list, as large as it fits -->
+                <div class="grid min-h-0 flex-1 place-items-center">
+                <div class="relative aspect-square h-full max-h-[160px] max-w-full">
                   <svg viewBox="0 0 36 36" class="block size-full -rotate-90" aria-hidden="true">
                     <circle cx="18" cy="18" r="15.9155" stroke="var(--color-tile)" stroke-width="4.2" fill="none" />
                     @for (s of d.slices; track s.label) {
@@ -276,11 +286,12 @@ const CATALOG: TileDef[] = [
                     }
                   </svg>
                   <div class="absolute inset-0 grid place-content-center text-center">
-                    <span class="num text-[20px] font-medium leading-none" [appCountUp]="d.total" [appCountUpFormat]="intFormat">0</span>
+                    <span class="num text-[24px] font-medium leading-none" [appCountUp]="d.total" [appCountUpFormat]="intFormat">0</span>
                     <span class="text-[11px] text-secondary">{{ d.unit }}</span>
                   </div>
                 </div>
-                <ul class="m-0 mt-3 grid list-none gap-1 p-0 text-[12px]">
+                </div>
+                <ul class="m-0 grid flex-none list-none gap-2 p-0 text-[13px]">
                   @for (s of d.slices; track s.label) {
                     <li class="flex items-center gap-1.5">
                       <span class="size-2 flex-none rounded-full" [class]="$first ? 'bg-primary' : 'bg-black'" [style.opacity]="$first ? 1 : s.opacity"></span>
@@ -292,6 +303,7 @@ const CATALOG: TileDef[] = [
                     <li class="text-secondary">{{ 'nx.msc.board.donut.empty' | translate }}</li>
                   }
                 </ul>
+                </div>
               }
 
               <!-- ── Schedule ── -->

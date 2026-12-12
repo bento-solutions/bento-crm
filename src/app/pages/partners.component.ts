@@ -260,7 +260,7 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
                       <td><input type="checkbox" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" [attr.aria-label]="partner.name" /></td>
                       <td>
                         <div class="flex items-center gap-3">
-                          <app-avatar [name]="partner.name" [size]="34" />
+                          <app-avatar [name]="partner.name" [src]="logoOf(partner)" [size]="34" />
                           <div class="min-w-0">
                             @if (partner.type !== 'Vendor' || state.hasAuthority('LEDGER_READ')) {
                               <button type="button" class="block max-w-full truncate border-0 bg-transparent p-0 text-start font-medium" (click)="openPartnerPrimary(partner)">{{ partner.name }}</button>
@@ -293,7 +293,7 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
                 <article class="tile-white flex flex-col gap-3 p-5">
                   <div class="flex items-start gap-3">
                     <input type="checkbox" class="mt-2.5" [checked]="isPartnerSelected(partner.id)" (change)="togglePartnerSelect(partner.id, $event)" [attr.aria-label]="partner.name" />
-                    <app-avatar [name]="partner.name" [size]="40" [square]="true" tone="dark" />
+                    <app-avatar [name]="partner.name" [src]="logoOf(partner)" [size]="40" [square]="true" tone="dark" />
                     <div class="min-w-0 flex-1">
                       <h3 class="truncate text-[15px] font-medium">{{ partner.name }}</h3>
                       <p class="mt-1 flex flex-wrap gap-1"><span class="chip" [class]="partner.type === 'Customer' ? 'chip-pos' : partner.type === 'Prospect' ? 'chip-axis' : 'chip-neutral'">{{ en('type', partner.type || activeTab()) | translate }}</span><span class="chip chip-neutral">{{ partner.city || 'Casablanca' }}</span></p>
@@ -501,6 +501,8 @@ export class PartnersComponent {
   private confirmDialog = inject(ConfirmService);
   state = inject(CrmStateService);
   partnersService = inject(PartnersService);
+  /** The company logo, when the record has one (leads have none). */
+  protected logoOf(p: object): string | undefined { return 'logo' in p ? (p as { logo?: string }).logo : undefined; }
   api = inject(ApiService);
   router = inject(Router);
   private route = inject(ActivatedRoute);

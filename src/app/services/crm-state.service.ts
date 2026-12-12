@@ -700,6 +700,8 @@ export interface Partner {
   customerGroupId?: string | null;
   supplierGroupId?: string | null;
   businessGroupId?: string | null;
+  /** The company's logo (an image address or an SVG/PNG data address), kept in its company details. */
+  logo?: string;
 }
 
 export interface Task {
@@ -1417,7 +1419,14 @@ export class CrmStateService {
       customerGroupId: dto.customerGroupId ?? dto.customer_group_id ?? null,
       supplierGroupId: dto.supplierGroupId ?? dto.supplier_group_id ?? null,
       businessGroupId: dto.businessGroupId ?? dto.business_group_id ?? null,
+      logo: CrmStateService.safeLogo(dto.company?.logo),
     };
+  }
+
+  /** A logo is shown only when it is an https image or an inline image (never a script address). */
+  static safeLogo(v: unknown): string | undefined {
+    if (typeof v !== 'string' || v.length > 200_000) return undefined;
+    return /^https:\/\//.test(v) || /^data:image\/(svg\+xml|png|jpeg|webp);/.test(v) ? v : undefined;
   }
 
   // Builds a CreatePartnerRequest/UpdatePartnerRequest-shaped payload (snake_case, uppercase

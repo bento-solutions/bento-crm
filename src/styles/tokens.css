@@ -46,6 +46,11 @@
   --color-cover-ok: #3E9468;
   --color-cover-ok-bg: #E1F2E8;
 
+  /* Cash forecast curve: the month's cash covers all its expenses, only the due ones, or not even those */
+  --color-flow-ok: #1F7A45;
+  --color-flow-tight: #EF8A1F;
+  --color-flow-short: #D8403A;
+
   --color-transparent: transparent;
   --color-current: currentColor;
 

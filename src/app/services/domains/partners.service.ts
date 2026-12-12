@@ -1,7 +1,7 @@
 import { Injectable, signal, computed, inject } from '@angular/core';
 import { ApiService } from '../api.service';
 import { ToastService } from '../toast.service';
-import { Partner, CustomerCard } from '../crm-state.service';
+import { Partner, CustomerCard, CrmStateService } from '../crm-state.service';
 
 export type { Partner };
 
@@ -41,7 +41,8 @@ function fromBackendPartner(partner: Partner): Partner {
   return {
     ...partner,
     type: (PARTNER_TYPE_FROM_BACKEND[type] ?? type) as Partner['type'],
-    source: source ? (PARTNER_SOURCE_FROM_BACKEND[source] ?? source) as Partner['source'] : partner.source
+    source: source ? (PARTNER_SOURCE_FROM_BACKEND[source] ?? source) as Partner['source'] : partner.source,
+    logo: CrmStateService.safeLogo((partner as unknown as { company?: { logo?: unknown } }).company?.logo),
   };
 }
 
