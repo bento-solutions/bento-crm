@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { API_CONFIG } from '../core/config/api-config';
 import { CrmStateService } from './crm-state.service';
 import { TranslationService } from './translation.service';
+import { ScreenAction, act, readScreen } from '../voice/screen-bridge';
 
 /**
  * The voice assistant: free-form requests from the voice bar go to Bento's server, where an AI
@@ -72,6 +73,31 @@ export class ClaudeAssistantService {
     this.runner = run;
   }
 
+  /**
+   * Carries out a screen step the assistant asked for and returns what happened with the new screen:
+   * fill / choose / tick / press (locked buttons refused by the screen bridge), a voice command, or a page.
+   */
+  private async screenStep(tool: string, args: Record<string, unknown>): Promise<string> {
+    const settle = () => new Promise(r => setTimeout(r, 700));
+    if (tool === 'screen_act') {
+      const actions = Array.isArray(args['actions']) ? (args['actions'] as ScreenAction[]) : [];
+      const r = await act(actions);
+      return JSON.stringify(r);
+    }
+    if (tool === 'app_command') {
+      const ran = await this.runner(String(args['sentence'] ?? ''));
+      await settle();
+      return JSON.stringify({ done: ran ? ['ran the command'] : [], refused: ran ? [] : ['no command matches these words: use one from the list'], screen: readScreen() });
+    }
+    if (tool === 'open_page') {
+      const id = String(args['id'] ?? '');
+      const known = this.pages().some(p => p.id === id);
+      if (known) { await this.opener(id); await settle(); }
+      return JSON.stringify({ done: known ? ['opened ' + id] : [], refused: known ? [] : ['no such page'], screen: readScreen() });
+    }
+    return JSON.stringify({ done: [], refused: ['unknown screen tool'], screen: readScreen() });
+  }
+
   /** The voice bar offers its navigation commands as the pages the assistant may open, and opens them for it. */
   connectPages(list: () => ClaudePage[], open: (id: string) => Promise<void>): void {
     this.pages = list;
@@ -132,7 +158,7 @@ export class ClaudeAssistantService {
     this.asked.set(said);
     // Renews an expired sign-in before the streaming request, which the app's HTTP client does not carry.
     if (await this.check() !== 'ready') { this.fail(this.reason()); return; }
-    await this.stream('/ask', { text: said, lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands() }, 'thinking');
+    await this.stream('/ask', { text: said, lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands(), screen: readScreen() }, 'thinking');
   }
 
   /** Lets the assistant carry out the change it proposed. */
@@ -250,6 +276,20 @@ export class ClaudeAssistantService {
       case 'start':
         if (typeof payload.conversationId === 'string') this.conversationId = payload.conversationId;
         return false;
+      case 'screen': {
+        // A step on the screen: carried out here, and the new screen goes back so the assistant can go on.
+        const conversationId = this.conversationId;
+        const callId = typeof payload.callId === 'string' ? payload.callId : '';
+        let args: Record<string, unknown> = {};
+        try { args = JSON.parse(typeof payload.arguments === 'string' ? payload.arguments : '{}'); } catch { /* left empty */ }
+        void this.screenStep(String(payload.tool ?? ''), args)
+          .catch(() => JSON.stringify({ done: [], refused: ['the step failed'], screen: readScreen() }))
+          .then(result => fetch(`${this.base()}/screen-result`, {
+            method: 'POST', headers: this.headers(), body: JSON.stringify({ conversationId, callId, result }),
+          }))
+          .catch(() => undefined);
+        return false;
+      }
       case 'progress':
         if (typeof payload.label === 'string') this.progress.update(p => [...p, payload.label].slice(-8));
         return false;

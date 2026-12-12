@@ -62,13 +62,15 @@ export class VoiceService {
     this.claude.connectCommands(
       () => {
         const g = this.registry.grammar();
-        return [...new Set(this.registry.available().map(c => g.example(c, 'en')).filter(e => !NOT_FOR_CLAUDE.test(e)))];
+        // Commands that save are left out: on the screen, saving is the person's own press.
+        return [...new Set(this.registry.available().filter(c => !c.writes).map(c => g.example(c, 'en')).filter(e => !NOT_FOR_CLAUDE.test(e)))];
       },
       async sentence => {
         // Only a sentence the bar understands word for word, made only of allowed commands, is run.
         const parsed = this.registry.grammar().parse(sentence, 'en');
         const g = this.registry.grammar();
-        if (parsed.unmatched !== null || !parsed.steps.length || parsed.steps.some(st => NOT_FOR_CLAUDE.test(g.example(st.command, 'en')))) return false;
+        if (parsed.unmatched !== null || !parsed.steps.length
+          || parsed.steps.some(st => st.command.writes || NOT_FOR_CLAUDE.test(g.example(st.command, 'en')))) return false;
         await this.handle(sentence);
         return true;
       },
