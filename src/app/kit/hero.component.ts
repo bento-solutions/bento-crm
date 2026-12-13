@@ -19,7 +19,8 @@ import { IconComponent } from './icon.component';
             [class]="compact() ? 'text-[clamp(38px,9vw,56px)] leading-[1.02] min-[1024px]:text-[clamp(56px,5.4vw,80px)]'
               : 'flex items-end whitespace-nowrap leading-none text-[clamp(44px,11.5vw,56px)] min-[640px]:text-[72px] min-[1024px]:text-[calc(clamp(64px,6.6vw,96px)*var(--fit))] ' + figureBox"
             [style.--fit]="fit()">
-            <span>{{ figure() }}</span>@if (trailing()) {<span class="text-muted">{{ trailing() }}</span>}
+            <!-- In the flex figure each span is a flex item, which drops the leading space callers put in trailing (" recipients"); pre keeps it. -->
+            <span>{{ figure() }}</span>@if (trailing()) {<span class="text-muted" [class.whitespace-pre]="!compact()">{{ trailing() }}</span>}
           </h1>
         }
       </div>
