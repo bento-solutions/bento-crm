@@ -49,10 +49,10 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     label: 'Work',
-    module: { key: 'work', icon: 'assignment', glyph: 'work', subtitle: 'Tasks, missions, checklists and automation' },
+    module: { key: 'work', icon: 'assignment', glyph: 'work', subtitle: 'Tasks, projects, checklists and automation' },
     items: [
       { label: 'Tasks', icon: 'task_alt', route: '/tasks', hint: 'To-dos and due dates for the team' },
-      { label: 'Missions', icon: 'work', route: '/missions', hint: 'Engagements per client', authority: 'PARTNERS_READ' },
+      { label: 'Projects', icon: 'work', route: '/missions', hint: 'Projects per client', authority: 'PARTNERS_READ' },
       { label: 'Document checklists', icon: 'checklist', route: '/checklists', hint: 'Documents to collect from clients', authority: 'PARTNERS_READ' },
       { label: 'Automation', icon: 'smart_toy', route: '/automation', hint: 'Rules that run on their own' },
     ]

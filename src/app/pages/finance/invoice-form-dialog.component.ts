@@ -13,6 +13,7 @@ import { DimensionFieldsComponent } from '../../shared/dimension-fields.componen
 import { Dimensions, dimensionsToApi, emptyDimensions, hasDimensions } from '../../services/domains/dimensions';
 import { DialogComponent } from '../../kit/dialog.component';
 import { IconComponent } from '../../kit/icon.component';
+import { ProjectPickerComponent } from '../../shared/project-picker.component';
 
 // ── Local type alias for invoice line items ────────────────────────────────
 interface InvoiceLine {
@@ -42,7 +43,7 @@ interface InvoiceLine {
  */
 @Component({
   selector: 'app-invoice-form-dialog',
-  imports: [FormsModule, TranslatePipe, DialogComponent, IconComponent, DimensionFieldsComponent],
+  imports: [FormsModule, TranslatePipe, DialogComponent, IconComponent, DimensionFieldsComponent, ProjectPickerComponent],
   template: `
     <app-dialog [open]="true" [title]="(newInvoiceData.type === 'Vendor' ? 'nx.tfi.fin.inv.titleBill' : 'nx.tfi.fin.inv.title') | translate" [width]="960"
       [subtitle]="(newInvoiceData.type === 'Vendor' ? '' : 'nx.tfi.fin.inv.verifiedOnly') | translate" [closeLabel]="'nx.common.close' | translate" (closed)="closed.emit()">
@@ -108,6 +109,11 @@ interface InvoiceLine {
             }
             @if (invoiceType() === 'Deal') {
               <p class="mt-1 flex items-center gap-1 text-[12px] text-secondary"><app-icon name="lock" [size]="14" />{{ 'nx.tfi.fin.inv.partnerFromDeal' | translate }}</p>
+            }
+            @if (invoiceType() === 'Manual') {
+              <app-project-picker class="mt-3" [(value)]="newInvoiceData.missionId" [partnerId]="newInvoiceData.type === 'Customer' ? newInvoiceData.partnerId : null" />
+            } @else {
+              <p class="mt-1 flex items-center gap-1 text-[12px] text-secondary"><app-icon name="work" [size]="14" />{{ 'nx.prj.fromDeal' | translate }}</p>
             }
             @if (invoiceType() === 'Manual' && newInvoiceData.partnerId && autoFilledFields().size > 0) {
               <p class="tile mt-2 flex items-center gap-2 px-3 py-2 text-[12px] font-medium"><app-icon name="edit_note" [size]="16" />{{ 'nx.tfi.fin.inv.autoFilledNote' | translate }}</p>
@@ -336,6 +342,7 @@ export class InvoiceFormDialogComponent implements OnInit {
     type: 'Customer' | 'Vendor';
     partnerId: string;
     dealId: string;
+    missionId: string;
     dueDate: string;
     customerAccount: string;
     customerName: string;
@@ -384,6 +391,7 @@ export class InvoiceFormDialogComponent implements OnInit {
       type: 'Customer' as 'Customer' | 'Vendor',
       partnerId: '',
       dealId: '',
+      missionId: '',
       dueDate: '',
       customerAccount: '',
       customerName: '',
@@ -668,6 +676,8 @@ export class InvoiceFormDialogComponent implements OnInit {
       status:          status as 'Draft' | 'Pending',
       dueDate:         this.newInvoiceData.dueDate,
       dealId:          this.newInvoiceData.dealId || undefined,
+      // Left out on a deal's invoice: the server puts it under the deal's project.
+      missionId:       this.newInvoiceData.missionId || undefined,
       customerAccount: this.newInvoiceData.customerAccount || undefined,
       customerName:    this.newInvoiceData.customerName    || undefined,
       deliveryAddress: this.newInvoiceData.deliveryAddress || undefined,

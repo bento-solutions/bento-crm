@@ -24,6 +24,8 @@ import { VoiceRegistry } from '../../voice/voice-registry.service';
 import { VoiceError } from '../../voice/voice.service';
 import { normalize } from '../../voice/voice-parser';
 import { MissionSummaryPanelComponent } from './mission-summary-panel.component';
+import { ProjectWorkPanelComponent } from './project-work-panel.component';
+import { ProjectPickerComponent } from '../../shared/project-picker.component';
 
 interface MissionForm {
   id?: string;
@@ -51,7 +53,7 @@ interface DeliverableEdit {
  */
 @Component({
   selector: 'app-mission-list',
-  imports: [FormsModule, RouterLink, TranslatePipe, EmptyStateComponent, MissionSummaryPanelComponent, DialogComponent, DrawerComponent, IconComponent, ToggleComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, EmptyStateComponent, MissionSummaryPanelComponent, ProjectWorkPanelComponent, DialogComponent, DrawerComponent, IconComponent, ToggleComponent],
   host: { class: 'block' },
   template: `
     <section class="card px-3 py-4">
@@ -147,6 +149,8 @@ interface DeliverableEdit {
           </section>
 
           <app-mission-summary-panel [missionId]="d.mission.id" />
+
+          <app-project-work-panel [missionId]="d.mission.id" />
 
           <!-- Deliverables -->
           <section class="tile-white grid gap-2 px-4 py-4">
@@ -383,6 +387,7 @@ export class MissionListComponent implements OnInit {
         this.busy.set(false);
         this.form.set(null);
         this.toast.show(this.i18n.t('missions.saved'), { type: 'success' });
+        ProjectPickerComponent.refresh();
         this.select(d);
         this.load();
       },

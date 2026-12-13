@@ -653,6 +653,20 @@ export class ApiService extends BaseApiService {
     );
   }
 
+  /** The tasks of one project. */
+  getProjectTasks(missionId: string): Observable<Task[]> {
+    return this.get<PageResponse<Task>>(`/tasks`, { missionId, size: 500 }).pipe(
+      map(response => (response.content || []).map(fromBackendTask))
+    );
+  }
+
+  /** The tickets of one project. */
+  getProjectTickets(missionId: string): Observable<Ticket[]> {
+    return this.get<PageResponse<Ticket>>(`/tickets`, { missionId, size: 500 }).pipe(
+      map(response => response.content || [])
+    );
+  }
+
   getTask(id: string): Observable<Task> {
     return this.get<Task>(`/tasks/${id}`).pipe(map(fromBackendTask));
   }

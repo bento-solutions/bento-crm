@@ -12,6 +12,7 @@ import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
 import { RelatedEntityPickerComponent } from '../shared/related-entity-picker.component';
 import { UserPickerComponent } from '../shared/user-picker.component';
+import { ProjectPickerComponent } from '../shared/project-picker.component';
 import { RelatedEntityService } from '../services/related-entity.service';
 import { EntityLink } from '../shared/related-entity.model';
 import { ConfirmService } from '../shared/ui/confirm.service';
@@ -54,7 +55,7 @@ const NO_TICKET = 'NONE';
   selector: 'app-tasks',
   imports: [TrashButtonComponent, 
     DatePipe, NgTemplateOutlet, FormsModule, DragDropModule, RouterLink, DataStatusBannerComponent, TranslatePipe, RelatedEntityPickerComponent,
-    UserPickerComponent, CategoryPillComponent, CategoryPickerComponent, PageComponent, DialogComponent, IconComponent, AvatarComponent,
+    UserPickerComponent, ProjectPickerComponent, CategoryPillComponent, CategoryPickerComponent, PageComponent, DialogComponent, IconComponent, AvatarComponent,
     PaginatorComponent, SegmentedComponent, EmptyStateComponent,
   ],
   styles: [`
@@ -462,6 +463,7 @@ const NO_TICKET = 'NONE';
           </div>
           <label><span class="field-label">{{ 'nx.atk.dueDate' | translate }}</span>
             <input class="field num" type="date" [(ngModel)]="newTaskData.dueDate" /></label>
+          <app-project-picker [(value)]="newTaskData.missionId" />
           <div><span class="field-label">{{ 'nx.atk.t.f.person' | translate }}</span>
             <app-user-picker [(value)]="newTaskData.assignedToUserId" /></div>
           <div><span class="field-label">{{ 'nx.atk.cat.label' | translate }} <span class="font-normal text-faint">{{ 'nx.atk.optional' | translate }}</span></span>
@@ -520,6 +522,7 @@ const NO_TICKET = 'NONE';
               </select></label>
             <label><span class="field-label">{{ 'nx.atk.dueDate' | translate }}</span>
               <input class="field num" type="date" [(ngModel)]="editData.dueDate" /></label>
+            <app-project-picker [(value)]="editData.missionId" />
             <label><span class="field-label">{{ 'nx.atk.t.f.team' | translate }}</span>
               <select class="field" [(ngModel)]="editData.assignedTeamId">
                 <option value="">{{ 'leads.unassigned' | translate }}</option>
@@ -1029,6 +1032,7 @@ export class TasksComponent {
     assignedToUserId: string;
     priority: 'Urgent' | 'Medium' | 'Low';
     dueDate: string;
+    missionId: string;
     link: EntityLink;
   } = {
     title: '',
@@ -1039,6 +1043,7 @@ export class TasksComponent {
     assignedToUserId: '',
     priority: 'Medium',
     dueDate: '',
+    missionId: '',
     link: {}
   };
 
@@ -1116,6 +1121,7 @@ export class TasksComponent {
       assignedToUserId: '',
       priority: 'Medium',
       dueDate: '',
+      missionId: '',
       link: {}
     };
     this.taskModalOpen.set(true);
@@ -1141,6 +1147,7 @@ export class TasksComponent {
       status: 'Pending',
       priority: this.newTaskData.priority,
       dueDate: this.newTaskData.dueDate || undefined,
+      missionId: this.newTaskData.missionId || undefined,
       relatedEntityType: link.relatedEntityType ?? undefined,
       relatedEntityId: link.relatedEntityId ?? undefined
     });
@@ -1150,7 +1157,7 @@ export class TasksComponent {
   // ---- Edit ----
 
   editingTask = signal<Task | null>(null);
-  editData = { title: '', description: '', ticketId: '', categoryId: '', status: 'Pending' as Task['status'], priority: '' as Task['priority'] | '', assignedTeamId: '', assignedToUserId: '', dueDate: '' };
+  editData = { title: '', description: '', ticketId: '', categoryId: '', status: 'Pending' as Task['status'], priority: '' as Task['priority'] | '', assignedTeamId: '', assignedToUserId: '', dueDate: '', missionId: '' };
 
   openEditModal(task: Task) {
     if (!this.canWrite()) return;
@@ -1163,7 +1170,8 @@ export class TasksComponent {
       priority: task.priority || '',
       assignedTeamId: task.assignedTeamId || '',
       assignedToUserId: task.assignedToUserId || '',
-      dueDate: task.dueDate?.slice(0, 10) || ''
+      dueDate: task.dueDate?.slice(0, 10) || '',
+      missionId: task.missionId || ''
     };
     this.editingTask.set(task);
   }
@@ -1190,6 +1198,7 @@ export class TasksComponent {
       assignedTeamId: d.assignedTeamId || undefined,
       assignedToUserId: d.assignedToUserId || undefined,
       dueDate: d.dueDate || undefined,
+      missionId: d.missionId || null,
       ...linkChange
     }, () => this.closeEditModal());
   }

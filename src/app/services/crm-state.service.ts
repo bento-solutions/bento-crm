@@ -717,6 +717,8 @@ export interface Task {
   dueDate?: string;
   relatedEntityType?: RelatedEntityType;
   relatedEntityId?: string; // id of the related entity
+  /** The project (mission) the task belongs to; null clears it on a save. */
+  missionId?: string | null;
   createdBy?: string;
   createdAt: string;
 }
@@ -895,6 +897,8 @@ export interface Invoice {
   status: InvoiceStatus;
   dueDate: string;
   dealId?: string;
+  /** The project (mission) the invoice belongs to. */
+  missionId?: string | null;
   purchaseOrderId?: string;
   createdBy?: string;
   createdAt: string;
@@ -990,6 +994,8 @@ export interface Ticket {
   partnerId?: string;
   relatedEntityType?: RelatedEntityType;
   relatedEntityId?: string;
+  /** The project (mission) the ticket belongs to; null clears it on a save. */
+  missionId?: string | null;
   assignedTo?: string;
   deadline?: string;
   resolution?: string;

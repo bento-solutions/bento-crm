@@ -17,6 +17,7 @@ export interface InvoiceResponse {
   status: string;
   dueDate?: string;
   dealId?: string;
+  missionId?: string | null;
   purchaseOrderId?: string;
   createdBy?: string;
   createdAt?: string;
@@ -101,6 +102,7 @@ export function invoiceFromApi(dto: InvoiceResponse): Invoice {
     amountPaid: dto.amountPaid !== undefined && dto.amountPaid !== null ? Number(dto.amountPaid) : 0,
     dueDate: dto.dueDate ?? '',
     dealId: dto.dealId ?? undefined,
+    missionId: dto.missionId ?? null,
     purchaseOrderId: dto.purchaseOrderId ?? undefined,
     createdBy: dto.createdBy ?? undefined,
     createdAt: dto.createdAt ?? new Date().toISOString(),
@@ -146,6 +148,7 @@ export function invoiceToApi(invoice: Partial<Invoice>): Record<string, unknown>
   }
   if (invoice.dueDate !== undefined) payload['dueDate'] = invoice.dueDate;
   if (invoice.dealId !== undefined) payload['dealId'] = invoice.dealId;
+  if (invoice.missionId !== undefined) payload['missionId'] = invoice.missionId;
   if (invoice.purchaseOrderId !== undefined) payload['purchaseOrderId'] = invoice.purchaseOrderId;
   if (invoice.invoiceNumber !== undefined) payload['invoiceNumber'] = invoice.invoiceNumber;
   if (invoice.customerAccount !== undefined) payload['customerAccount'] = invoice.customerAccount;

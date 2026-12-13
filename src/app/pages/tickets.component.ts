@@ -9,6 +9,7 @@ import { AttachmentsComponent } from '../shared/attachments.component';
 import { TICKET_ASSIGNEE_FILTER_KEY } from '../shared/assignee-filter-keys';
 import { CategoryPillComponent } from '../shared/ui/category-pill.component';
 import { CategoryPickerComponent } from '../shared/ui/category-picker.component';
+import { ProjectPickerComponent } from '../shared/project-picker.component';
 import { csvCell } from '../shared/csv.util';
 import { TranslatePipe } from '../pipes/translate.pipe';
 import { TranslationService } from '../services/translation.service';
@@ -26,7 +27,7 @@ import { normalize } from '../voice/voice-parser';
 @Component({
   selector: 'app-tickets',
   imports: [TrashButtonComponent, 
-    FormsModule, RouterLink, DataStatusBannerComponent, AttachmentsComponent, CategoryPillComponent, CategoryPickerComponent, TranslatePipe,
+    FormsModule, RouterLink, DataStatusBannerComponent, AttachmentsComponent, CategoryPillComponent, CategoryPickerComponent, ProjectPickerComponent, TranslatePipe,
     PageComponent, DialogComponent, IconComponent, AvatarComponent, PaginatorComponent, EmptyStateComponent,
   ],
   template: `
@@ -212,6 +213,7 @@ import { normalize } from '../voice/voice-parser';
             </select></label>
           <div><span class="field-label">{{ 'nx.atk.cat.label' | translate }} <span class="font-normal text-faint">{{ 'nx.atk.optional' | translate }}</span></span>
             <app-category-picker [(value)]="newTicket.categoryId" [hint]="'nx.atk.k.f.catHint' | translate" /></div>
+          <app-project-picker [(value)]="newTicket.missionId" [partnerId]="newTicket.relatedPartnerId" />
           <div class="grid grid-cols-2 gap-3">
             <label><span class="field-label">{{ 'nx.atk.priority' | translate }}</span>
               <select class="field" [(ngModel)]="newTicket.priority">
@@ -495,7 +497,8 @@ export class TicketsComponent {
     categoryId: '',
     priority: 'MEDIUM' as TicketPriority,
     status: 'OPEN' as TicketStatus,
-    type: 'Software issue'
+    type: 'Software issue',
+    missionId: ''
   };
 
   openNewTicketModal() {
@@ -510,7 +513,8 @@ export class TicketsComponent {
       categoryId: '',
       priority: 'MEDIUM',
       status: 'OPEN',
-      type: this.state.ticketTypes()[0] || 'Software issue'
+      type: this.state.ticketTypes()[0] || 'Software issue',
+      missionId: ''
     };
     this.modalOpen.set(true);
   }
@@ -527,7 +531,8 @@ export class TicketsComponent {
       categoryId: ticket.categoryId || '',
       priority: ticket.priority,
       status: ticket.status,
-      type: ticket.type || this.state.ticketTypes()[0] || 'Software issue'
+      type: ticket.type || this.state.ticketTypes()[0] || 'Software issue',
+      missionId: ticket.missionId || ''
     };
     this.modalOpen.set(true);
   }
@@ -548,7 +553,8 @@ export class TicketsComponent {
         categoryId: this.newTicket.categoryId || undefined,
         priority: this.newTicket.priority,
         status: this.newTicket.status,
-        type: this.newTicket.type
+        type: this.newTicket.type,
+        missionId: this.newTicket.missionId || null
       });
     } else {
       const partnerId = this.newTicket.relatedPartnerId || undefined;
@@ -565,6 +571,7 @@ export class TicketsComponent {
         status: this.newTicket.status,
         priority: this.newTicket.priority,
         type: this.newTicket.type,
+        missionId: this.newTicket.missionId || undefined,
         assignedByUserId: this.state.currentUserId()
       });
     }
