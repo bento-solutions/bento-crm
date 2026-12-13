@@ -13,6 +13,7 @@ import type { WhatsAppAccount, CampaignRecipient, CampaignStats } from './domain
 import type { PartnerLedger } from '../shared/partner-ledger.model';
 import type { StoredFileDto } from '../shared/attachments.component';
 import { invoiceFromApi, invoiceToApi, InvoiceResponse } from './domains/invoice.mapper';
+import { devisLineTotal, devisTotals } from '../shared/devis-totals';
 
 export interface PageResponse<T> {
   content: T[];
@@ -69,11 +70,15 @@ function toBackendProposal(proposal: unknown): unknown {
 
 function fromBackendProposal(proposal: Proposal): Proposal {
   const status = proposal.status as unknown as string;
+  // A devis saved before the backend kept its lines comes back without them. The backend stores
+  // neither the line totals (only the editor's recalcLine sets them) nor an amount, so both are
+  // worked out here; `amount` stays the pre-VAT sum the editor sends and deals are built from.
+  const lines = (proposal.lines ?? []).map(line => ({ ...line, total: devisLineTotal(line) }));
   return {
     ...proposal,
     status: (PROPOSAL_STATUS_FROM_BACKEND[status] ?? status) as Proposal['status'],
-    // A devis saved before the backend kept its lines comes back without them.
-    lines: proposal.lines ?? []
+    lines,
+    amount: devisTotals(lines, Number(proposal.opportunityValue) || 0).ht
   };
 }
 

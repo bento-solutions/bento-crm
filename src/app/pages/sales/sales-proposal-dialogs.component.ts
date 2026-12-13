@@ -86,7 +86,7 @@ import type { SalesComponent } from '../sales.component';
           </fieldset>
 
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-            <p class="text-[13px] text-secondary">{{ 'nx.tsl.totalAmount' | translate }}: <strong class="num text-black">{{ s.formatCurrency(s.getNewProposalTotal()) }}</strong></p>
+            <p class="text-[13px] text-secondary">{{ 'nx.tsl.totalAmount' | translate }}: <strong class="num text-black">{{ s.formatCurrency(s.getNewProposalTotalTtc()) }}</strong></p>
             <div class="flex flex-wrap gap-1">
               <button type="button" class="btn btn-white" (click)="s.proposalModalOpen.set(false)">{{ 'nx.common.cancel' | translate }}</button>
               <button type="button" class="btn btn-white" (click)="s.saveProposal(true)"><app-icon name="assignment" [size]="18" /> {{ (s.editingProposalId() ? 'nx.tsl.saveAssign' : 'nx.tsl.task.submit') | translate }}</button>

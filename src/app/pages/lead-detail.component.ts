@@ -27,7 +27,8 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
 
         <section class="card flex flex-wrap items-center gap-3 px-5 py-4">
           <app-avatar [name]="lead.name" [size]="52" [square]="true" tone="dark" />
-          <div class="min-w-0 flex-1">
+          <!-- A 14rem basis, not 0: with a zero basis the row never wraps and the name is squeezed beside the status picker. -->
+          <div class="min-w-0 flex-[1_1_14rem]">
             <h2 class="card-title truncate">{{ lead.name }}</h2>
             <p class="card-desc truncate"><span class="num">#{{ lead.id.slice(0, 8) }}</span> • {{ lead.companyName }}</p>
             <p class="mt-1.5 flex flex-wrap gap-1">

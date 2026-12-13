@@ -65,7 +65,8 @@ const AUDIENCE_GROUPS: AudienceGroup[] = [
         <section class="card px-5 py-4">
           <div class="flex flex-wrap items-start gap-3">
             <span class="grid size-[52px] flex-none place-items-center rounded-[14px] bg-black text-white"><app-icon [name]="channelIcon(c.type)" [size]="24" /></span>
-            <div class="min-w-0 flex-1">
+            <!-- A 14rem basis, not 0: with a zero basis the row never wraps and the title is squeezed beside the delete button. -->
+            <div class="min-w-0 flex-[1_1_14rem]">
               <p class="flex flex-wrap items-center gap-2">
                 <span class="chip" [class]="channelTone(c.type)"><app-icon [name]="channelIcon(c.type)" [size]="13" /> {{ channelText(c.type) }}</span>
                 <span class="num text-[12px] text-faint">#{{ c.id.slice(0, 8) }}</span>

@@ -34,6 +34,7 @@ import { SalesDealDialogComponent } from './sales/sales-deal-dialog.component';
 import { SalesDealDrawerComponent } from './sales/sales-deal-drawer.component';
 import { SalesProposalDialogsComponent } from './sales/sales-proposal-dialogs.component';
 import { SalesPoDialogsComponent } from './sales/sales-po-dialogs.component';
+import { devisTotals } from '../shared/devis-totals';
 
 export type SalesStage = 'New Lead' | 'Qualified' | 'Meeting Scheduled' | 'Proposal Sent' | 'Negotiation' | 'Won / Lost';
 export type SalesTab = 'deals' | 'proposals' | 'pos';
@@ -868,6 +869,11 @@ export class SalesComponent {
 
   getNewProposalTotal() {
     return this.newProposal.lines.reduce((acc, line) => acc + (line.qty * line.unitPrice), 0);
+  }
+
+  /** What the devis PDF and the proposal card call the total: the lines plus their VAT. */
+  getNewProposalTotalTtc() {
+    return devisTotals(this.newProposal.lines, Number(this.newProposal.opportunityValue) || 0).ttc;
   }
 
   saveProposal(andAssignTask = false) {

@@ -1,8 +1,9 @@
-import { Component, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { IconComponent } from '../../kit/icon.component';
 import type { Proposal } from '../../services/crm-state.service';
 import type { SalesComponent } from '../sales.component';
+import { devisTotals } from '../../shared/devis-totals';
 
 /** What a proposal card and the proposal drawer both show: lines and total, the sales-intelligence block, the confirmation proof. */
 @Component({
@@ -16,7 +17,7 @@ import type { SalesComponent } from '../sales.component';
       @for (line of prop.lines; track $index) {
         <div class="flex justify-between gap-3 text-secondary"><span class="min-w-0 truncate"><span class="num">{{ line.qty }}</span>x {{ line.product }}</span><span class="num flex-none">{{ s.formatCurrency(line.total) }}</span></div>
       }
-      <div class="flex justify-between gap-3 border-t border-line pt-1.5 font-semibold"><span>{{ (card() ? 'nx.tsl.pr.total' : 'nx.tsl.totalAmount') | translate }}</span><span class="num">{{ s.formatCurrency(prop.amount) }}</span></div>
+      <div class="flex justify-between gap-3 border-t border-line pt-1.5 font-semibold"><span>{{ (card() ? 'nx.tsl.pr.total' : 'nx.tsl.totalAmount') | translate }}</span><span class="num">{{ s.formatCurrency(totalTtc()) }}</span></div>
     </div>
 
     <div>
@@ -62,5 +63,7 @@ export class SalesProposalSummaryComponent {
   proposal = input.required<Proposal>();
   /** Card layout: "Total proposal amount", "Sales stage", and the competitors row even when empty. */
   card = input(false);
+  /** Total TTC, the figure the devis PDF ends on; the lines above it are pre-VAT, as on the PDF. */
+  totalTtc = computed(() => devisTotals(this.proposal().lines, Number(this.proposal().opportunityValue) || 0).ttc);
   get s(): SalesComponent { return this.host(); }
 }

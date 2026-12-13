@@ -91,15 +91,16 @@ import { normalize } from '../voice/voice-parser';
               <thead>
                 <tr>
                   <th class="w-8"><input type="checkbox" class="cursor-pointer" [checked]="allTicketsOnPageSelected()" (change)="toggleSelectAllTickets($event)" [attr.aria-label]="'nx.atk.k.selectPage' | translate" /></th>
-                  <th>{{ 'nx.atk.priority' | translate }}</th>
+                  <!-- Narrow screens keep the subject and actions; priority, status and partner move under the subject. -->
+                  <th class="hidden min-[640px]:table-cell">{{ 'nx.atk.priority' | translate }}</th>
                   <th>{{ 'nx.atk.k.col.subject' | translate }}</th>
-                  <th>{{ 'nx.atk.cat.label' | translate }}</th>
-                  <th>{{ 'nx.col.type' | translate }}</th>
-                  <th>{{ 'nx.atk.k.col.partner' | translate }}</th>
-                  <th>{{ 'nx.pill.tasks' | translate }}</th>
-                  <th>{{ 'nx.atk.assignee' | translate }}</th>
-                  <th>{{ 'nx.col.status' | translate }}</th>
-                  <th>{{ 'nx.atk.k.col.createdBy' | translate }}</th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'nx.atk.cat.label' | translate }}</th>
+                  <th class="hidden min-[1280px]:table-cell">{{ 'nx.col.type' | translate }}</th>
+                  <th class="hidden min-[768px]:table-cell">{{ 'nx.atk.k.col.partner' | translate }}</th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'nx.pill.tasks' | translate }}</th>
+                  <th class="hidden min-[1024px]:table-cell">{{ 'nx.atk.assignee' | translate }}</th>
+                  <th class="hidden min-[640px]:table-cell">{{ 'nx.col.status' | translate }}</th>
+                  <th class="hidden min-[1280px]:table-cell">{{ 'nx.atk.k.col.createdBy' | translate }}</th>
                   <th class="text-end">{{ 'nx.p.col.actions' | translate }}</th>
                 </tr>
               </thead>
@@ -107,21 +108,26 @@ import { normalize } from '../voice/voice-parser';
                 @for (ticket of paginatedTickets(); track ticket.id) {
                   <tr>
                     <td><input type="checkbox" class="cursor-pointer" [checked]="isTicketSelected(ticket.id)" (change)="toggleTicketSelect(ticket.id, $event)" [attr.aria-label]="ticket.title" /></td>
-                    <td class="whitespace-nowrap">
+                    <td class="hidden whitespace-nowrap min-[640px]:table-cell">
                       <span class="inline-flex items-center gap-1 text-[12px] font-semibold" [class]="getPriorityColor(ticket.priority)">
                         <app-icon name="flag" [size]="18" />{{ getPriorityLabel(ticket.priority) }}
                       </span>
                     </td>
-                    <td class="min-w-[200px] max-w-xs">
+                    <td class="min-w-40 max-w-xs min-[640px]:min-w-[200px]">
                       <a [routerLink]="['/tickets', ticket.id]" class="font-medium text-black hover:underline" [title]="'nx.atk.k.openOne' | translate: { title: ticket.title }">{{ ticket.title }}</a>
                       @if (ticket.description) {
                         <div class="mt-0.5 max-w-xs truncate text-[12px] text-secondary" [title]="ticket.description">{{ ticket.description }}</div>
                       }
+                      <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] min-[768px]:hidden">
+                        <span class="inline-flex items-center gap-1 font-semibold min-[640px]:hidden" [class]="getPriorityColor(ticket.priority)"><app-icon name="flag" [size]="14" />{{ getPriorityLabel(ticket.priority) }}</span>
+                        <span class="chip min-[640px]:hidden" [class]="getStatusColor(ticket.status)">{{ getStatusLabel(ticket.status) }}</span>
+                        <span class="min-w-0 truncate text-secondary">{{ getPartnerName(ticket.relatedPartnerId || ticket.partnerId) }}</span>
+                      </div>
                     </td>
-                    <td class="whitespace-nowrap"><app-category-pill [categoryId]="ticket.categoryId" [showEmpty]="true" /></td>
-                    <td class="whitespace-nowrap"><span class="chip chip-white">{{ ticket.type ? typeLabel(ticket.type) : ('nx.atk.na' | translate) }}</span></td>
-                    <td class="t-muted whitespace-nowrap">{{ getPartnerName(ticket.relatedPartnerId || ticket.partnerId) }}</td>
-                    <td class="whitespace-nowrap">
+                    <td class="hidden whitespace-nowrap min-[1024px]:table-cell"><app-category-pill [categoryId]="ticket.categoryId" [showEmpty]="true" /></td>
+                    <td class="hidden whitespace-nowrap min-[1280px]:table-cell"><span class="chip chip-white">{{ ticket.type ? typeLabel(ticket.type) : ('nx.atk.na' | translate) }}</span></td>
+                    <td class="t-muted hidden whitespace-nowrap min-[768px]:table-cell">{{ getPartnerName(ticket.relatedPartnerId || ticket.partnerId) }}</td>
+                    <td class="hidden whitespace-nowrap min-[1024px]:table-cell">
                       @if (taskProgress(ticket); as p) {
                         @if (p.total > 0) {
                           <a [routerLink]="['/tickets', ticket.id]" class="inline-flex items-center gap-2" [title]="'nx.atk.doneOf' | translate: { done: p.done, total: p.total }">
@@ -137,14 +143,14 @@ import { normalize } from '../voice/voice-parser';
                         }
                       }
                     </td>
-                    <td class="whitespace-nowrap">
+                    <td class="hidden whitespace-nowrap min-[1024px]:table-cell">
                       <span class="flex items-center gap-2">
                         <app-avatar [text]="getAssigneeInitials(ticket.assignedToUserId)" [size]="22" />
                         {{ getAssigneeDisplayName(ticket.assignedToUserId) }}
                       </span>
                     </td>
-                    <td class="whitespace-nowrap"><span class="chip" [class]="getStatusColor(ticket.status)">{{ getStatusLabel(ticket.status) }}</span></td>
-                    <td class="t-muted num whitespace-nowrap text-[12px]">{{ createdLine(ticket) || '—' }}</td>
+                    <td class="hidden whitespace-nowrap min-[640px]:table-cell"><span class="chip" [class]="getStatusColor(ticket.status)">{{ getStatusLabel(ticket.status) }}</span></td>
+                    <td class="t-muted num hidden whitespace-nowrap text-[12px] min-[1280px]:table-cell">{{ createdLine(ticket) || '—' }}</td>
                     <td class="whitespace-nowrap text-end">
                       <span class="inline-flex gap-1">
                         @if (canWrite()) {
