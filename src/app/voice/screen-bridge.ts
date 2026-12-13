@@ -26,6 +26,20 @@ const ID_ATTR = 'data-va-id';
 const MAX_ITEMS = 160;
 const MAX_OPTIONS = 40;
 const MAX_TEXT = 120;
+/** The page's own text (titles, figures, rows) is read up to this much, before its fields and buttons. */
+const MAX_TEXT_LINES = 150;
+const MAX_TEXT_CHARS = 12_000;
+const MAX_LINE = 240;
+
+/** Elements whose text makes one line: a table row, a list item, a paragraph, a heading… */
+const LINE = 'tr, [role="row"], li, [role="listitem"], p, h1, h2, h3, h4, h5, h6, [role="heading"], dt, dd, caption, figcaption, legend, summary, blockquote, pre';
+/** Inline elements: their text belongs to the line around them. */
+const INLINE = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DATA', 'DEL', 'DFN', 'EM', 'I', 'INS', 'KBD', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'VAR']);
+/** Cells of a line: a table's are read apart with "|", a term and its value with ":". */
+const CELL = 'td, th, dt, dd, [role="cell"], [role="gridcell"], [role="columnheader"], [role="rowheader"]';
+/** Text that is not content, or that the fields and buttons listed after it already give. */
+const NOT_TEXT = 'script, style, template, noscript, svg, app-icon, .material-symbols-outlined, [aria-hidden="true"], [hidden], [inert], '
+  + 'button, [role="tab"], select, textarea, label, nav, [role="navigation"], app-avatar, app-voice-bar, app-chat-panel';
 
 /** Words of buttons that commit something: saving, sending, deleting, paying, posting, signing out… (EN, FR, AR). */
 const COMMITS = new RegExp([
@@ -60,10 +74,10 @@ function visible(el: HTMLElement): boolean {
   return !laidOut || el.getClientRects().length > 0;
 }
 
-/** Text of an element without its icons (Material Symbols are words like "add" or "close"). */
-function textOf(el: Element): string {
+/** Text of an element without its icons (Material Symbols are words like "add" or "close"), nor what `without` matches. */
+function textOf(el: Element, without = ''): string {
   const copy = el.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll('app-icon, .material-symbols-outlined, svg, [aria-hidden="true"]').forEach(n => n.remove());
+  copy.querySelectorAll('app-icon, .material-symbols-outlined, svg, [aria-hidden="true"]' + (without ? ', ' + without : '')).forEach(n => n.remove());
   // Pieces of text in separate elements ("Manual invoice" / "Free-form…") are read as separate words.
   const parts: string[] = [];
   const walker = copy.ownerDocument.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
@@ -89,7 +103,8 @@ export function labelOf(el: HTMLElement): string {
   const wrapping = el.closest('label');
   if (wrapping) {
     const fieldLabel = wrapping.querySelector('.field-label');
-    const t = fieldLabel ? textOf(fieldLabel) : textOf(wrapping);
+    // A label around its control: the control's own text (a choice's options) is not part of its name.
+    const t = fieldLabel ? textOf(fieldLabel) : textOf(wrapping, 'select, textarea, button');
     if (t) return t;
   }
   const prev = el.previousElementSibling;
@@ -105,9 +120,66 @@ export function labelOf(el: HTMLElement): string {
 
 interface Item { id: string; el: HTMLElement; line: string }
 
+/** The element whose text a piece of text belongs to: its row, item, paragraph, or the block around it. */
+function lineOf(el: Element, root: Element): Element {
+  // A term and its value wrapped together (<dl><div><dt>ICE</dt><dd>…</dd></div>) make one line.
+  const group = el.closest('dl > div');
+  if (group && root.contains(group)) return group;
+  const line = el.closest(LINE);
+  if (line && root.contains(line)) return line;
+  let e = el;
+  while (INLINE.has(e.tagName) && e !== root && e.parentElement) e = e.parentElement;
+  return e;
+}
+
 /**
- * Reads the screen: marks each field and button with an id and describes them, one per line.
- * Ids are only valid until the next read.
+ * The text the screen shows, one line per row, item, paragraph, heading or block, each starting
+ * with "·": what the person sees and may ask about. Fields and buttons are left to the list after it.
+ */
+export function pageText(root: HTMLElement): string[] {
+  const lines: string[] = [];
+  let chars = 0;
+  let current: Element | null = null;
+  let parts: { cell: Element | null; text: string }[] = [];
+  const shown = new Map<Element, boolean>();
+  const flush = () => {
+    let line = '';
+    let last: Element | null = null;
+    for (const p of parts) {
+      if (line) line += p.cell && last && p.cell !== last ? (last.matches('dt') && p.cell.matches('dd') ? ': ' : ' | ') : ' ';
+      line += p.text;
+      last = p.cell;
+    }
+    parts = [];
+    line = cut(line.replace(/\s+/g, ' ').trim(), MAX_LINE);
+    if (!line || lines.at(-1) === '· ' + line) return;
+    lines.push('· ' + line);
+    chars += line.length + 3;
+  };
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const parent = n.parentElement;
+    if (!text || !parent || parent.closest(NOT_TEXT)) continue;
+    const line = lineOf(parent, root);
+    let ok = shown.get(line);
+    if (ok === undefined) { ok = visible(line as HTMLElement); shown.set(line, ok); }
+    if (!ok) continue;
+    if (line !== current) {
+      flush();
+      if (lines.length >= MAX_TEXT_LINES || chars >= MAX_TEXT_CHARS) return lines;
+      current = line;
+    }
+    const cell = parent.closest(CELL);
+    parts.push({ cell: cell && line.contains(cell) ? cell : null, text });
+  }
+  flush();
+  return lines.slice(0, MAX_TEXT_LINES);
+}
+
+/**
+ * Reads the screen: the text it shows, then each field and button, marked with an id and described
+ * one per line. Ids are only valid until the next read.
  */
 export function readScreen(doc: Document = document): string {
   doc.querySelectorAll(`[${ID_ATTR}]`).forEach(e => e.removeAttribute(ID_ATTR));
@@ -127,7 +199,7 @@ export function readScreen(doc: Document = document): string {
     el.setAttribute(ID_ATTR, line.id);
     items.push({ id: line.id, el, line: line.text });
   }
-  return [header, ...items.map(i => i.line)].join('\n');
+  return [header, ...pageText(root), ...items.map(i => i.line)].join('\n');
 }
 
 function describe(el: HTMLElement, field: () => string, button: () => string): { id: string; text: string } | null {

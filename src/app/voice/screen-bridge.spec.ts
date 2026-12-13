@@ -31,6 +31,43 @@ describe('screen bridge', () => {
     expect(screen).toMatch(/b3 button "Create" \[locked\]/);
   });
 
+  it('reads the text the page shows, row by row, before its fields and buttons', () => {
+    page(`
+      <main>
+        <nav><a href="#p">Sales pipeline</a><a href="#l">Leads</a></nav>
+        <app-avatar><span>AD</span></app-avatar>
+        <h2>Atlas Distribution</h2>
+        <p class="card-desc"><span>#1a2b3c4d</span> • Atlas SARL</p>
+        <div class="card"><span class="num">42</span><span>Score</span></div>
+        <dl><div><dt>ICE</dt><dd>001234567000089</dd></div><div><dt>City</dt><dd><a href="#c">Casablanca</a></dd></div></dl>
+        <table><thead><tr><th>Invoice</th><th>Due</th></tr></thead>
+          <tbody><tr><td>F-2026-001</td><td>1 200,00 MAD</td></tr></tbody></table>
+        <label><span class="field-label">Status</span><select><option>New</option></select></label>
+        <label class="flex"><span>Stage</span><select><option>New</option><option>Won</option></select></label>
+        <button type="button">Mark as lost</button>
+        <p hidden>Draft note</p>
+        <span aria-hidden="true">add</span>
+      </main>`);
+    const lines = readScreen().split('\n');
+    expect(lines.filter(l => l.startsWith('· '))).toEqual([
+      '· Atlas Distribution',
+      '· #1a2b3c4d • Atlas SARL',
+      '· 42 Score',
+      '· ICE: 001234567000089',
+      '· City: Casablanca',
+      '· Invoice | Due',
+      '· F-2026-001 | 1 200,00 MAD',
+    ]);
+    // The text comes first, then the fields and buttons, which keep their own lines.
+    expect(lines.findIndex(l => l.startsWith('f1'))).toBeGreaterThan(lines.findIndex(l => l.includes('F-2026-001')));
+    expect(lines.join('\n')).toMatch(/f1 choice "Status" = "New"/);
+    // A label around its choice is named without the options' words.
+    expect(lines.join('\n')).toMatch(/f2 choice "Stage" = "New"/);
+    // Navigation is listed with the links, not read as text.
+    expect(lines.filter(l => l.startsWith('· ')).join(' ')).not.toContain('Sales pipeline');
+    expect(lines.join('\n')).not.toContain('Draft note');
+  });
+
   it('fills fields the way typing would, chooses options and presses only safe buttons', async () => {
     page(`
       <div role="dialog" aria-modal="true" aria-label="Invoice">

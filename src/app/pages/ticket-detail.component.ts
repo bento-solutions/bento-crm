@@ -66,7 +66,7 @@ interface TaskDraft { title: string; description: string; status: Task['status']
                 </div>
               } @else {
                 <h1 class="flex items-start gap-2 text-[22px] font-medium leading-tight">
-                  <span class="min-w-0 break-words">{{ t.title }}</span>
+                  <span class="min-w-0 break-words" data-record-title>{{ t.title }}</span>
                   @if (canWrite()) {
                     <button type="button" (click)="startEditTitle(t)" class="btn btn-white btn-icon btn-sm w-8 shrink-0" [title]="'nx.atk.d.rename' | translate" [attr.aria-label]="'nx.atk.d.rename' | translate">
                       <app-icon name="edit" [size]="16" />

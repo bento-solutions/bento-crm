@@ -52,7 +52,7 @@ type NotifyKey = 'notifyOnLeadAssign' | 'notifyOnDealUpdate' | 'notifyOnMention'
                     @if (isEditingName()) {
                       <input class="field h-9 w-56" [(ngModel)]="editName" [attr.aria-label]="'nx.sta.users.displayName' | translate" (keydown.enter)="toggleEditName()" />
                     } @else {
-                      <h2 class="text-[18px] font-medium">{{ u.displayName }}</h2>
+                      <h2 class="text-[18px] font-medium" data-record-title>{{ u.displayName }}</h2>
                     }
                     @if (canEdit()) {
                       <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="toggleEditName()"

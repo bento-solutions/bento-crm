@@ -6,6 +6,11 @@ import { VoiceService } from '../voice/voice.service';
 import { IconComponent } from '../kit/icon.component';
 
 const STARTERS = ['nx.aichat.starter.owed', 'nx.aichat.starter.month', 'nx.aichat.starter.task'];
+const UUIDS = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
+
+/** "dueDate" → "due date", "vat_rate" → "vat rate". */
+const words = (key: string): string => key.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) + '…' : s);
 
 /**
  * The assistant's chat box: a panel on the right of every page, opened from the voice bar. Typed and
@@ -74,6 +79,16 @@ const STARTERS = ['nx.aichat.starter.owed', 'nx.aichat.starter.month', 'nx.aicha
                     }
                   </ul>
                 }
+                @if (e.results?.length) {
+                  <ul class="mb-1.5 grid gap-0.5" [attr.aria-label]="'nx.aichat.results' | translate">
+                    @for (r of e.results; track $index) {
+                      <li class="flex items-start gap-1.5 text-[12px]" [class]="r.ok ? 'text-secondary' : 'text-neg'">
+                        <app-icon [name]="r.ok ? 'check_circle' : 'error'" [size]="13" class="mt-[3px] flex-none" />
+                        <span dir="auto">{{ stepLabel(r.label) }}@if (!r.ok) { · {{ r.message || ('nx.aichat.notDone' | translate) }} }</span>
+                      </li>
+                    }
+                  </ul>
+                }
                 @if (e.error; as err) {
                   <p class="text-neg">{{ err.key | translate: err.params }}</p>
                 } @else if (e.text) {
@@ -82,7 +97,20 @@ const STARTERS = ['nx.aichat.starter.owed', 'nx.aichat.starter.month', 'nx.aicha
                 @if (e.proposal; as p) {
                   <div class="mt-2 grid gap-1 rounded-[10px] bg-white px-3 py-2.5">
                     <p class="text-[11px] text-secondary">{{ 'nx.claude.willWrite' | translate }}</p>
-                    <p class="font-medium" dir="auto">{{ p.summary }}</p>
+                    @if (p.summary) { <p class="font-medium" dir="auto">{{ p.summary }}</p> }
+                    @if (p.steps.length) {
+                      <!-- The exact calls Confirm runs, in order, with what each one writes. -->
+                      <ol class="mt-1 grid max-h-64 gap-1.5 overflow-y-auto text-[12px]" [attr.aria-label]="'nx.aichat.stepsTitle' | translate">
+                        @for (st of p.steps; track $index) {
+                          <li>
+                            <p class="flex gap-1.5 font-medium"><span class="num flex-none text-secondary">{{ $index + 1 }}.</span>{{ stepLabel(st.label) }}</p>
+                            @for (f of argLines(st.arguments); track $index) {
+                              <p class="ps-4 text-secondary" dir="auto"><span class="text-faint">{{ f.key }}</span> {{ f.value }}</p>
+                            }
+                          </li>
+                        }
+                      </ol>
+                    }
                     @switch (e.decision) {
                       @case ('pending') {
                         <div class="mt-1.5 flex gap-1.5">
@@ -129,7 +157,7 @@ const STARTERS = ['nx.aichat.starter.owed', 'nx.aichat.starter.month', 'nx.aicha
               (click)="picker.click()" [attr.aria-label]="'nx.aichat.attach' | translate" [title]="'nx.aichat.attach' | translate">
               <app-icon name="attach_file" [size]="18" />
             </button>
-            <textarea #box rows="1" class="ms-1 max-h-32 min-h-[28px] flex-1 resize-none border-0 bg-transparent py-1 text-[13px] leading-normal outline-none"
+            <textarea #box rows="1" maxlength="8000" class="ms-1 max-h-32 min-h-[28px] flex-1 resize-none border-0 bg-transparent py-1 text-[13px] leading-normal outline-none"
               [value]="draft()" (input)="onInput(box)" (keydown.enter)="onEnter($event)" dir="auto"
               [placeholder]="'nx.aichat.placeholder' | translate" [attr.aria-label]="'nx.aichat.placeholder' | translate"></textarea>
             <button type="button" class="grid size-8 flex-none touch-none select-none place-items-center rounded-full border-0 transition-colors"
@@ -186,7 +214,8 @@ export class ChatPanelComponent {
     if ((!t && !files) || this.claude.busy() || this.claude.uploading()) return;
     this.draft.set('');
     const b = this.box()?.nativeElement;
-    if (b) b.style.height = '';
+    // Cleared here too: sent before the page drew the typed text, the binding sees no change ('' to '').
+    if (b) { b.value = ''; b.style.height = ''; }
     void this.claude.ask(t, 'typed');
   }
 
@@ -242,6 +271,33 @@ export class ChatPanelComponent {
 
   protected onEscape(): void {
     if (this.claude.chatOpen() && !this.claude.busy() && !this.claude.awaitingConfirm()) this.claude.chatOpen.set(false);
+  }
+
+  /**
+   * A step's arguments as short lines to check before confirming: names in words, ids shortened,
+   * and "$2.id" (what step 2 creates) said as such.
+   */
+  protected argLines(args: Record<string, unknown>): { key: string; value: string }[] {
+    this.i18n.currentLang();
+    return Object.entries(args ?? {})
+      .filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length))
+      .slice(0, 24)
+      .map(([k, v]) => ({ key: words(k), value: clip(this.valueText(v), 300) }));
+  }
+
+  private valueText(v: unknown): string {
+    if (typeof v === 'string') {
+      const ref = v.match(/^\$(\d+)(?:\.[A-Za-z0-9_.]+)?$/);
+      if (ref) return this.i18n.t('nx.aichat.fromStep', { n: ref[1] });
+      return v.replace(UUIDS, id => id.slice(0, 8) + '…');
+    }
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    if (Array.isArray(v)) return v.map(x => this.valueText(x)).join(' ; ');
+    if (v && typeof v === 'object') {
+      return Object.entries(v).filter(([, x]) => x !== null && x !== undefined && x !== '')
+        .map(([k, x]) => `${words(k)} ${this.valueText(x)}`).join(', ');
+    }
+    return '';
   }
 
   /** The server reports English labels for Bento's tools; known ones are shown in the person's language. */

@@ -11,8 +11,9 @@ import { ScreenAction, act, readScreen } from '../voice/screen-bridge';
  * The voice assistant: free-form requests from the voice bar go to Bento's server, where an AI
  * model (DeepSeek by default) answers with the Bento tools as the signed-in user.
  *
- * A change always takes two steps: the model reads and proposes, the person confirms, then it
- * writes. The server enforces it (no write tool before the confirm); this service only shows it.
+ * A change always takes two steps: the model looks up what it needs and queues the exact calls, the
+ * person checks them and confirms, then the server runs those calls as shown. The server enforces it
+ * (nothing is written before the confirm); this service only shows it.
  * Who may use it, and the monthly budget, are set by an admin in Settings › AI assistant.
  */
 
@@ -20,7 +21,13 @@ import { ScreenAction, act, readScreen } from '../voice/screen-bridge';
 export type ClaudeHealth = 'checking' | 'ready' | 'off' | 'notAllowed' | 'budget' | 'notSetUp' | 'offline';
 export type ClaudePhase = 'idle' | 'thinking' | 'proposal' | 'applying' | 'answered' | 'error';
 
-export interface ClaudeProposal { summary: string; tools: string[] }
+/** One call the server will make once the person confirms, exactly as it will make it. */
+export interface ClaudeStep { tool: string; label: string; arguments: Record<string, unknown> }
+
+export interface ClaudeProposal { summary: string; tools: string[]; steps: ClaudeStep[] }
+
+/** What one confirmed call did. */
+export interface ClaudeResult { tool: string; label: string; ok: boolean; message?: string }
 
 /**
  * One message of the conversation, as the chat box shows it: what was typed or said, and each answer
@@ -37,6 +44,8 @@ export interface ClaudeEntry {
   steps?: string[];
   proposal?: ClaudeProposal;
   decision?: 'pending' | 'confirmed' | 'cancelled';
+  /** After a confirmation: what each call did. */
+  results?: ClaudeResult[];
   /** An error, as a message key. */
   error?: { key: string; params?: Record<string, string> };
 }
@@ -60,6 +69,16 @@ export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 export interface ClaudePage { id: string; name: string }
 
 const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/;
+/** Pages that show one record, and what that record is, as the assistant's tools name it. */
+const RECORDS: [RegExp, string][] = [
+  [/^\/partners\/lead\/([^/?#]+)/, 'PARTNER'],
+  [/^\/(?:receivables|payables)\/balances\/([^/?#]+)/, 'PARTNER'],
+  [/^\/sales\/deals\/([^/?#]+)/, 'DEAL'],
+  [/^\/campaigns\/([^/?#]+)/, 'CAMPAIGN'],
+  [/^\/tickets\/([^/?#]+)/, 'TICKET'],
+  [/^\/finance\/expense-reports\/([^/?#]+)/, 'EXPENSE_REPORT'],
+  [/^\/settings\/users\/([^/?#]+)/, 'USER'],
+];
 const ACCESS: Record<string, ClaudeHealth> = {
   READY: 'ready', OFF: 'off', NOT_ALLOWED: 'notAllowed', BUDGET_REACHED: 'budget', NOT_SET_UP: 'notSetUp',
 };
@@ -205,7 +224,7 @@ export class ClaudeAssistantService {
     this.asked.set(said);
     // Renews an expired sign-in before the streaming request, which the app's HTTP client does not carry.
     if (await this.check() !== 'ready') { this.fail(this.reason()); return; }
-    await this.stream('/ask', { text: said, fileIds: ready.map(a => a.fileId), lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands(), screen: readScreen() }, 'thinking');
+    await this.stream('/ask', { text: said, via, fileIds: ready.map(a => a.fileId), lang: this.lang(), conversationId: this.conversationId, context: this.context(), pages: this.pages(), commands: this.commands(), screen: readScreen() }, 'thinking');
   }
 
   /** Uploads files for the next request; each shows as uploading, then ready (or why it failed). */
@@ -267,17 +286,9 @@ export class ClaudeAssistantService {
     return l === 'fr' || l === 'ar' ? l : 'en';
   }
 
-  /** The page the person is on, and the record it shows when its address names one. */
+  /** The page the person is on, and the record it shows when its address names one, with its title. */
   private context(): Record<string, string> {
-    const url = this.router.url;
-    const ctx: Record<string, string> = { route: url.slice(0, 300) };
-    const id = url.match(UUID)?.[0];
-    if (id) {
-      const segment = url.split('?')[0].split('/').filter(Boolean)[0] ?? 'record';
-      ctx['recordType'] = segment.toUpperCase().slice(0, 40);
-      ctx['recordId'] = id;
-    }
-    return ctx;
+    return recordContext(this.router.url);
   }
 
   /** Why the assistant does not answer, as a message key. */
@@ -392,15 +403,19 @@ export class ClaudeAssistantService {
         // The assistant worded the request as the bar's own commands: they run on screen once this reply is shown.
         const run = typeof payload.run === 'string' ? payload.run.slice(0, 600) : '';
         if (run) setTimeout(() => void this.runner(run), 0);
-        const p = payload.proposal;
-        const steps = this.progress();
-        if (p && typeof p.summary === 'string' && Array.isArray(p.tools)) {
-          const proposal = { summary: p.summary, tools: p.tools.filter((t: unknown) => typeof t === 'string') };
-          this.push({ role: 'assistant', text: this.reply(), steps, proposal, decision: 'pending' });
+        // A change to confirm; it may also come right after a confirmation, as the next one to make.
+        const proposal = proposalOf(payload.proposal);
+        // The reply usually is the description of the change: it is not shown twice.
+        if (proposal && proposal.summary.replace(/\*\*|__|`/g, '').trim() === this.reply().trim()) proposal.summary = '';
+        const results = resultsOf(payload.results);
+        // The confirmed calls show as results: their progress lines would say the same thing again.
+        const steps = results ? this.progress().filter(l => !results.some(r => r.label === l)) : this.progress();
+        if (proposal) {
+          this.push({ role: 'assistant', text: this.reply(), steps, results, proposal, decision: 'pending' });
           this.proposal.set(proposal);
           this.phase.set('proposal');
         } else {
-          this.push({ role: 'assistant', text: this.reply(), steps });
+          this.push({ role: 'assistant', text: this.reply(), steps, results });
           this.proposal.set(null);
           this.phase.set('answered');
         }
@@ -428,6 +443,68 @@ export class ClaudeAssistantService {
     await this.router.navigateByUrl('/', { skipLocationChange: true });
     await this.router.navigateByUrl(url);
   }
+}
+
+/**
+ * The page the person is on and the record it shows: its type as the tools name it, its id, and its
+ * title as the page heads it (the dialog in front is described with the screen, not here).
+ */
+export function recordContext(url: string, doc: Document = document): Record<string, string> {
+  const ctx: Record<string, string> = { route: url.slice(0, 300) };
+  const path = url.split(/[?#]/)[0];
+  for (const [pattern, type] of RECORDS) {
+    const id = path.match(pattern)?.[1];
+    if (id && new RegExp(`^${UUID.source}$`).test(id)) {
+      ctx['recordType'] = type;
+      ctx['recordId'] = id;
+      break;
+    }
+  }
+  if (!ctx['recordId']) {
+    // Another page whose address names a record: its first segment says what it is.
+    const id = url.match(UUID)?.[0];
+    if (id) {
+      ctx['recordType'] = (path.split('/').filter(Boolean)[0] ?? 'record').toUpperCase().slice(0, 40);
+      ctx['recordId'] = id;
+    }
+  }
+  if (ctx['recordId']) {
+    // A page may mark its record's name; else its hero's label (the hero's h1 is a figure), its heading, its first section title.
+    for (const where of ['main [data-record-title]', 'main app-hero p', 'main h1', 'main h2']) {
+      const el = [...doc.querySelectorAll<HTMLElement>(where)]
+        .find(h => !h.closest('[role="dialog"]') && !(where === 'main h1' && h.closest('app-hero')) && h.textContent?.trim());
+      if (el) { ctx['recordTitle'] = el.textContent!.replace(/\s+/g, ' ').trim().slice(0, 160); break; }
+    }
+  }
+  return ctx;
+}
+
+type Json = Record<string, unknown>;
+const isJson = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The change the server proposes, with each call it will make; null when there is none. */
+function proposalOf(p: unknown): ClaudeProposal | null {
+  if (!isJson(p) || typeof p['summary'] !== 'string') return null;
+  const steps: ClaudeStep[] = (Array.isArray(p['steps']) ? p['steps'] : [])
+    .filter((s): s is Json => isJson(s) && typeof s['tool'] === 'string')
+    .map(s => ({
+      tool: s['tool'] as string,
+      label: typeof s['label'] === 'string' ? s['label'] : s['tool'] as string,
+      arguments: isJson(s['arguments']) ? s['arguments'] : {},
+    }));
+  const tools = Array.isArray(p['tools']) ? p['tools'].filter((t): t is string => typeof t === 'string') : steps.map(s => s.tool);
+  return { summary: p['summary'] as string, tools, steps };
+}
+
+/** What each confirmed call did, as the server reports it. */
+function resultsOf(r: unknown): ClaudeResult[] | undefined {
+  if (!Array.isArray(r) || !r.length) return undefined;
+  return r.filter((x): x is Json => isJson(x) && typeof x['tool'] === 'string').map(x => ({
+    tool: x['tool'] as string,
+    label: typeof x['label'] === 'string' ? x['label'] : x['tool'] as string,
+    ok: x['ok'] === true,
+    message: typeof x['message'] === 'string' ? x['message'] : undefined,
+  }));
 }
 
 function kindOf(file: File): ClaudeAttachment['kind'] {

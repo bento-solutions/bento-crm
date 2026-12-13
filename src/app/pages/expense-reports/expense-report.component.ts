@@ -105,7 +105,7 @@ function monthBounds(): { from: string; to: string } {
       </div>
 
       <p class="mb-2 flex items-start gap-2 text-[13px] text-secondary">
-        <app-icon name="info" [size]="16" class="mt-0.5 flex-none text-faint" /><span>{{ report()?.title || ('expenseReports.subtitle' | translate) }} · {{ 'expenseReports.help' | translate }}</span>
+        <app-icon name="info" [size]="16" class="mt-0.5 flex-none text-faint" /><span><span data-record-title>{{ report()?.title || ('expenseReports.subtitle' | translate) }}</span> · {{ 'expenseReports.help' | translate }}</span>
       </p>
 
       @if (loadError()) {

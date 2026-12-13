@@ -57,7 +57,12 @@ import { IconComponent } from './icon.component';
                 @if (claude.proposal(); as p) {
                   <div class="tile-white mt-3 grid gap-1 px-3 py-2.5">
                     <p class="text-[11px] font-semibold uppercase tracking-[0.06em] text-secondary">{{ 'nx.claude.willWrite' | translate }}</p>
-                    <p class="text-[13px] font-medium" dir="auto">{{ p.summary }}</p>
+                    @if (p.summary) { <p class="text-[13px] font-medium" dir="auto">{{ p.summary }}</p> }
+                    @if (p.steps.length) {
+                      <ol class="mt-1 grid gap-0.5 text-[12px] text-secondary" [attr.aria-label]="'nx.aichat.stepsTitle' | translate">
+                        @for (st of p.steps; track $index) { <li class="flex gap-1.5"><span class="num flex-none">{{ $index + 1 }}.</span>{{ progressLabel(st.label) }}</li> }
+                      </ol>
+                    }
                   </div>
                 }
               </div>
