@@ -626,7 +626,7 @@ export class TicketsComponent {
   /** Grey part of the hero figure: how many of the tickets in view are still open. */
   heroTrailing = computed(() => {
     const n = this.filteredTickets().filter(t => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length;
-    return n > 0 ? ' ' + this.i18n.t('nx.atk.k.nOpen', { n }) : '';
+    return n > 0 ? ' · ' + this.i18n.t('nx.atk.k.nOpen', { n }) : '';
   });
 
   // Voice commands of this page (voice/commands/tickets.commands.ts) act through these.
