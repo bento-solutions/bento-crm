@@ -107,7 +107,7 @@ export class SalesComponent {
 
   downloadProposalPdf(prop: Proposal): void {
     this.api.downloadProposalPdf(prop.id).subscribe({
-      next: (blob) => this.api.downloadBlob(blob, `proposition-${prop.id.substring(0, 8)}.pdf`),
+      next: (blob) => this.api.downloadBlob(blob, `Devis_${prop.proposalNumber || prop.id.substring(0, 8)}.pdf`),
       error: () => console.error('Failed to download proposal PDF')
     });
   }
@@ -476,6 +476,7 @@ export class SalesComponent {
 
   newProposal = {
     title: '',
+    introduction: '',
     partnerId: '',
     lines: [] as { product: string; description: string; qty: number; unitPrice: number; total: number; vendor: string }[],
     opportunityValue: 0,
@@ -810,6 +811,7 @@ export class SalesComponent {
     this.editingProposalId.set(null);
     this.newProposal = {
       title: '',
+      introduction: '',
       partnerId: this.salesEligiblePartners()[0]?.id || '',
       lines: [
         { product: '', description: '', qty: 1, unitPrice: 0, total: 0, vendor: '' }
@@ -829,6 +831,7 @@ export class SalesComponent {
     this.editingProposalId.set(prop.id);
     this.newProposal = {
       title: prop.title,
+      introduction: prop.introduction || '',
       partnerId: prop.partnerId,
       lines: prop.lines.map(l => ({ ...l, vendor: l.vendor || '' })),
       opportunityValue: prop.opportunityValue || 0,
@@ -877,6 +880,7 @@ export class SalesComponent {
 
     const payload = {
       title: this.newProposal.title || 'Draft Proposal',
+      introduction: this.newProposal.introduction || undefined,
       partnerId: this.newProposal.partnerId,
       amount: total,
       templateId: this.selectedTemplateId || undefined,

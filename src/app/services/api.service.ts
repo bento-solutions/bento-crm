@@ -69,7 +69,12 @@ function toBackendProposal(proposal: unknown): unknown {
 
 function fromBackendProposal(proposal: Proposal): Proposal {
   const status = proposal.status as unknown as string;
-  return { ...proposal, status: (PROPOSAL_STATUS_FROM_BACKEND[status] ?? status) as Proposal['status'] };
+  return {
+    ...proposal,
+    status: (PROPOSAL_STATUS_FROM_BACKEND[status] ?? status) as Proposal['status'],
+    // A devis saved before the backend kept its lines comes back without them.
+    lines: proposal.lines ?? []
+  };
 }
 
 // Same exact-match problem as Proposal.status above: PurchaseOrder.Status is a Java enum

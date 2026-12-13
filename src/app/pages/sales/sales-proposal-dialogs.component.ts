@@ -59,6 +59,7 @@ import type { SalesComponent } from '../sales.component';
           <label><span class="field-label">{{ 'nx.tsl.pf.partner' | translate }}</span>
             <select class="field" name="ppartner" [(ngModel)]="s.newProposal.partnerId">@for (partner of s.salesEligiblePartners(); track partner.id) { <option [value]="partner.id">{{ partner.name }} ({{ s.en('type', partner.type) }})</option> }</select></label>
           <label><span class="field-label">{{ 'nx.tsl.pf.title' | translate }}</span><input class="field" name="ptitle" [(ngModel)]="s.newProposal.title" [placeholder]="'nx.tsl.pf.titlePh' | translate" /></label>
+          <label><span class="field-label">{{ 'nx.tsl.pf.introduction' | translate }}</span><textarea class="field" rows="2" name="pintro" [(ngModel)]="s.newProposal.introduction" [placeholder]="'nx.tsl.pf.introductionPh' | translate"></textarea></label>
           <label><span class="field-label">{{ 'nx.tsl.pf.template' | translate }}</span>
             <select class="field" name="ptemplate" [(ngModel)]="s.selectedTemplateId" (change)="s.applyTemplate()"><option value="">{{ 'nx.tsl.pf.noTemplate' | translate }}</option>@for (temp of s.proposalTemplates(); track temp.id) { <option [value]="temp.id">{{ temp.name }}</option> }</select></label>
 
@@ -73,9 +74,9 @@ import type { SalesComponent } from '../sales.component';
 
           <fieldset class="grid gap-2 border-t border-line pt-3"><legend class="field-label font-semibold text-black">{{ 'nx.tsl.lineItems' | translate }}</legend>
             @for (line of s.newProposal.lines; track $index) {
-              <div class="grid grid-cols-12 items-center gap-2">
+              <div class="grid grid-cols-12 items-start gap-2">
                 <input class="field col-span-4" [name]="'plp' + $index" [(ngModel)]="line.product" [placeholder]="'nx.tsl.pf.product' | translate" [attr.aria-label]="'nx.tsl.pf.product' | translate" />
-                <input class="field col-span-4" [name]="'pld' + $index" [(ngModel)]="line.description" [placeholder]="'nx.col.description' | translate" [attr.aria-label]="'nx.col.description' | translate" />
+                <textarea class="field col-span-4" rows="1" [name]="'pld' + $index" [(ngModel)]="line.description" [placeholder]="'nx.tsl.pf.pointsPh' | translate" [attr.aria-label]="'nx.col.description' | translate"></textarea>
                 <input class="field num col-span-1 px-2 text-center" type="number" [name]="'plq' + $index" [(ngModel)]="line.qty" (change)="s.recalcLine(line)" [attr.aria-label]="'nx.tsl.qty' | translate" />
                 <input class="field num col-span-2 text-end" type="number" [name]="'plu' + $index" [(ngModel)]="line.unitPrice" (change)="s.recalcLine(line)" [attr.aria-label]="'nx.tsl.unitPrice' | translate" />
                 <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="s.removeLine($index)" [attr.aria-label]="'nx.tsl.removeLine' | translate" [title]="'nx.tsl.removeLine' | translate"><app-icon name="delete" [size]="16" /></button>

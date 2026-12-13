@@ -737,6 +737,10 @@ export interface Proposal {
   amount: number;
   status: 'Draft' | 'Sent' | 'Confirmed' | 'Rejected' | 'Expired';
   templateId?: string;
+  /** DEV-2026-0001, given by the backend on creation (or on the first PDF for older devis). */
+  proposalNumber?: string;
+  /** Printed under the title on the devis PDF. */
+  introduction?: string;
   lines: ProposalLine[];
   createdBy?: string;
   createdAt: string;
