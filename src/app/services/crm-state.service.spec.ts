@@ -231,3 +231,29 @@ describe('CrmStateService eager session bootstrap', () => {
     backend.expectNone(`${API_CONFIG.baseUrl}/users`);
   });
 });
+
+describe('CrmStateService customer record drafts', () => {
+  afterEach(() => TestBed.inject(HttpTestingController).verify());
+
+  const card = {
+    id: 'cc-p1', partnerId: 'p1', accountId: 'ACC-00004', recordType: 'Organization' as const, name: 'SARL PANPRIAPE',
+    searchName: '', erpAccount: '', ice: '545454656565666', ifField: '', rc: '', rcCity: '', tp: '', vatStatus: ['Standard' as const],
+    orgType: 'Headquarter' as const, parentAccountId: null, addresses: [], mainPhone: '', corporateEmail: '', websiteUrl: '', personnel: [],
+  };
+
+  it('saves a prospect\'s partial record as a draft, and a full save without the draft flag', () => {
+    const service = TestBed.inject(CrmStateService);
+    const backend = TestBed.inject(HttpTestingController);
+    const url = `${API_CONFIG.baseUrl}/partners/p1/customer-card`;
+
+    service.saveCustomerCard(card, { draft: true });
+    const draft = backend.expectOne(r => r.method === 'POST' && r.url === url);
+    expect(draft.request.body).toMatchObject({ draft: true, ice: '545454656565666', name: 'SARL PANPRIAPE' });
+    draft.flush({ id: 'c1', partner_id: 'p1', name: 'SARL PANPRIAPE', ice: '545454656565666' });
+
+    service.saveCustomerCard({ ...card, ifField: '123', rc: '456' });
+    const full = backend.expectOne(r => r.method === 'POST' && r.url === url);
+    expect(full.request.body).toMatchObject({ draft: false, if_field: '123', rc: '456' });
+    full.flush({ id: 'c1', partner_id: 'p1', name: 'SARL PANPRIAPE' });
+  });
+});

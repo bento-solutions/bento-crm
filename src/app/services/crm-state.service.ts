@@ -4424,7 +4424,8 @@ export class CrmStateService {
     };
   }
 
-  saveCustomerCard(card: Omit<CustomerCard, 'createdBy' | 'createdAt'> & { createdBy?: string; createdAt?: string }) {
+  /** Saves the record; `draft` keeps a prospect's partial details without requiring ICE, IF and RC. */
+  saveCustomerCard(card: Omit<CustomerCard, 'createdBy' | 'createdAt'> & { createdBy?: string; createdAt?: string }, opts: { draft?: boolean } = {}) {
     const now = new Date().toISOString().split('T')[0];
     const fullCard: CustomerCard = {
       ...card,
@@ -4440,10 +4441,12 @@ export class CrmStateService {
       }
       return [...cards, fullCard];
     });
-    this.api.saveCustomerCard(card.partnerId, this.customerCardToApiPayload(card)).subscribe({
+    const payload = { ...(this.customerCardToApiPayload(card) as object), draft: !!opts.draft };
+    this.api.saveCustomerCard(card.partnerId, payload).subscribe({
       next: (dto) => {
         const saved = this.customerCardFromDto(dto, dto.id);
         this.customerCards.update(cards => cards.map(c => c.partnerId === saved.partnerId ? saved : c));
+        if (opts.draft) this.toast.show(this.translation.t('nx.cc.draftSaved'));
       },
       error: () => this.toast.show('Failed to save customer card to the server', { type: 'error' })
     });

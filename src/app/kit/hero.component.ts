@@ -24,10 +24,19 @@ import { IconComponent } from './icon.component';
           </h1>
         }
       </div>
-      @if (action()) {
-        <button type="button" class="btn btn-black mb-2 h-11 px-5" (click)="act.emit()" [disabled]="actionDisabled()">
-          <app-icon name="add" [size]="18" /> {{ action() }}
-        </button>
+      @if (action() || action2()) {
+        <div class="mb-2 flex flex-wrap gap-2">
+          @if (action()) {
+            <button type="button" class="btn btn-black h-11 px-5" (click)="act.emit()" [disabled]="actionDisabled()">
+              <app-icon name="add" [size]="18" /> {{ action() }}
+            </button>
+          }
+          @if (action2()) {
+            <button type="button" class="btn btn-white h-11 px-5" (click)="act2.emit()">
+              <app-icon name="add" [size]="18" /> {{ action2() }}
+            </button>
+          }
+        </div>
       }
       <ng-content select="[heroEnd]" />
     </div>
@@ -43,8 +52,11 @@ export class HeroComponent {
   /** Wrapping, smaller figure for sentence-length titles (sign-in pages). */
   compact = input(false);
   act = output<void>();
+  /** A second, equal-rank action beside the first (e.g. New lead / New prospect). */
+  action2 = input('');
+  act2 = output<void>();
   /** Height of the figure at its largest size, per screen width: a shrunk figure keeps the same box. */
   protected readonly figureBox = 'h-[clamp(44px,11.5vw,56px)] min-[640px]:h-[72px] min-[1024px]:h-[clamp(64px,6.6vw,96px)]';
   /** Long figures (amounts with a currency code) shrink so the action stays on the figure's line, as in the reference. */
-  fit = computed(() => { const n = (this.figure() + this.trailing()).length + (this.action() ? 3 : 0); return n <= 12 ? 1 : Math.max(0.6, 12 / n); });
+  fit = computed(() => { const n = (this.figure() + this.trailing()).length + (this.action() ? 3 : 0) + (this.action2() ? 3 : 0); return n <= 12 ? 1 : Math.max(0.6, 12 / n); });
 }

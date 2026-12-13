@@ -34,8 +34,8 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
   imports: [FormsModule, TranslatePipe, TrashButtonComponent, PageComponent, KpiCardComponent, SegmentedComponent, PaginatorComponent, DialogComponent, DrawerComponent, AvatarComponent, IconComponent, EmptyComponent,
     LedgerPartnerGroupsComponent, ImportLeadsComponent],
   template: `
-    <app-page [label]="hero().label" [figure]="hero().figure" [trailing]="hero().trailing" [action]="canCreate() ? hero().action : ''" [loading]="state.partnersLoading()"
-      (act)="activeTab() === 'Lead' ? openAddLeadModal() : openCreateModal()">
+    <app-page [label]="hero().label" [figure]="hero().figure" [trailing]="hero().trailing" [action]="canCreate() ? hero().action : ''" [action2]="canCreate() ? hero().action2 : ''" [loading]="state.partnersLoading()"
+      (act)="isLeadScope() ? openAddLeadModal() : openCreateModal()" (act2)="openCreateModal('Prospect')">
 
       @if (state.partnersError(); as err) {
         <p class="card mb-2 flex items-center gap-2 px-5 py-3 text-[13px] text-danger" role="alert"><app-icon name="error" [size]="18" /> {{ 'nx.p.loadFailed' | translate }}</p>
@@ -464,7 +464,7 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
       <form class="card grid max-h-[70dvh] gap-3 overflow-y-auto p-4" (ngSubmit)="savePartner()">
         <label for="ptype"><span class="field-label">{{ 'nx.p.m.type' | translate }}</span>
           @if (supplierScope()) { <select class="field" id="ptype" name="ptype" disabled><option>{{ en('type', 'Vendor') | translate }}</option></select> }
-          @else { <select class="field" id="ptype" name="ptype" [(ngModel)]="newPartner.type">@for (t of ['Lead', 'Prospect', 'Customer']; track t) { <option [value]="t">{{ en('type', t) | translate }}</option> }</select> }
+          @else { <input class="field" id="ptype" [value]="en('type', newPartner.type) | translate" disabled /> }
         </label>
         <label><span class="field-label">{{ 'nx.p.m.name' | translate }} *</span><input class="field" name="pname" [(ngModel)]="newPartner.name" required /></label>
         <div class="grid grid-cols-2 gap-3">
@@ -799,11 +799,11 @@ export class PartnersComponent {
     this.router.navigate(['/partners/lead', lead.id]);
   }
 
-  openCreateModal() {
+  /** The type is fixed by the button that opened the form: New customer, New prospect, or the supplier scope's own. */
+  openCreateModal(type?: 'Prospect' | 'Customer') {
     if (!this.canCreate()) return;
     this.newPartner.id = undefined;
-    // The supplier scope only creates vendors; the CRM scope never offers Vendor.
-    this.newPartner.type = this.activeTab();
+    this.newPartner.type = type ?? this.activeTab();
     this.newPartner.customerGroupId = null;
     this.newPartner.supplierGroupId = null;
     this.newPartner.businessGroupId = null;
@@ -1318,17 +1318,23 @@ export class PartnersComponent {
     const tab = this.activeTab();
     if (tab === 'Lead') {
       const leads = this.state.leadsData();
-      return { label: this.t('nx.pill.leads'), figure: String(leads.length), trailing: ' ' + this.t('nx.p.newThisMonth', { n: leads.filter(l => this.thisMonth(l.createdDate)).length }), action: this.t('nx.p.addLead') };
+      return { label: this.t('nx.pill.leads'), figure: String(leads.length), trailing: ' ' + this.t('nx.p.newThisMonth', { n: leads.filter(l => this.thisMonth(l.createdDate)).length }), action: this.t('nx.p.newLead'), action2: this.t('nx.p.newProspect') };
     }
     const list = tab === 'Customer' ? this.customers() : tab === 'Prospect' ? this.prospects() : this.vendors();
     const label = tab === 'Customer' ? 'nx.pill.customers' : tab === 'Prospect' ? 'nx.e.type.Prospect.many' : 'nx.pill.suppliers';
-    return { label: this.t(label), figure: String(list.length), trailing: tab === 'Vendor' ? '' : ' ' + this.t('nx.p.newThisMonth', { n: list.filter(p => this.thisMonth(p.createdAt)).length }), action: this.t(this.en('add', tab)) };
+    return { label: this.t(label), figure: String(list.length), trailing: tab === 'Vendor' ? '' : ' ' + this.t('nx.p.newThisMonth', { n: list.filter(p => this.thisMonth(p.createdAt)).length }),
+      // Leads & prospects offer both kinds side by side; Partners creates customers only.
+      action: this.t(tab === 'Customer' ? 'nx.p.newCustomer' : tab === 'Prospect' ? 'nx.p.newLead' : this.en('add', tab)),
+      action2: tab === 'Prospect' ? this.t('nx.p.newProspect') : '' };
   });
 
   leadTabs = computed<SegOption[]>(() => [
     { value: 'Lead', label: `${this.t('nx.pill.leads')} · ${this.state.leadsData().length}` },
     { value: 'Prospect', label: `${this.t('nx.e.type.Prospect.many')} · ${this.prospects().length}` },
   ]);
+  /** Leads and prospects share one scope: both tabs offer New lead and New prospect. */
+  isLeadScope(): boolean { return this.activeTab() === 'Lead' || this.activeTab() === 'Prospect'; }
+
   pickTab(value: string): void { this.activeTab.set(value as 'Lead' | 'Prospect'); this.partnersPage.set(1); }
 
   views = computed<SegOption[]>(() => [{ value: 'cards', label: this.t('nx.p.cards') }, { value: 'table', label: this.t('nx.p.table') }]);

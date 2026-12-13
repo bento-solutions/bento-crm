@@ -162,6 +162,11 @@ export function partnersCommands(): VoiceCommand[] {
       run: ctx => ctx.call('card.save'),
     },
     {
+      id: 'card.draft', module: 'partners', writes: true, authority: 'PARTNERS_WRITE',
+      phrases: { en: ['save (it|this|the card) as (a) draft', 'save (the) draft'], fr: ['[enregistre|enregistrer|sauvegarde|sauvegarder] (en|comme) brouillon', '[enregistre|enregistrer] le brouillon'] },
+      run: ctx => ctx.call('card.draft'),
+    },
+    {
       id: 'card.address.add', module: 'partners',
       phrases: { en: ['[add|new] (a|an|another) address'], fr: ['[ajoute|ajouter|nouvelle] (une) (autre) adresse'] },
       run: ctx => ctx.call('card.address.add'),

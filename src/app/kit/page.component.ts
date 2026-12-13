@@ -17,7 +17,7 @@ import { HeroComponent } from './hero.component';
   template: `
     <div [class]="split() ? 'grid gap-2 min-[1024px]:grid-cols-[minmax(0,58fr)_minmax(0,42fr)]' : ''">
       <div class="flex min-w-0 flex-col">
-        <app-hero [label]="label()" [figure]="figure()" [trailing]="trailing()" [action]="action()" [actionDisabled]="actionDisabled()" [loading]="loading()" (act)="act.emit()" />
+        <app-hero [label]="label()" [figure]="figure()" [trailing]="trailing()" [action]="action()" [actionDisabled]="actionDisabled()" [loading]="loading()" (act)="act.emit()" [action2]="action2()" (act2)="act2.emit()" />
         @if (tabs.pills().length > 1) {
           <nav class="print:hidden hscroll -mx-4 mt-4 flex flex-none gap-1.5 px-4 min-[1024px]:mx-0 min-[1024px]:flex-wrap min-[1024px]:px-0" [attr.aria-label]="'nx.a11y.sections' | translate">
             @for (p of tabs.pills(); track p.key) {
@@ -46,4 +46,6 @@ export class PageComponent {
   loading = input(false);
   split = input(false);
   act = output<void>();
+  action2 = input('');
+  act2 = output<void>();
 }

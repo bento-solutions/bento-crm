@@ -300,8 +300,8 @@ export class RecurringInvoicesComponent implements OnInit {
   protected customers = computed(() => {
     const all = this.partners.allPartners();
     const side = this.vendor() ? 'Vendor' : 'Customer';
-    const customers = all.filter(p => p.type === side);
-    return customers.length ? customers : all;
+    // Only customers are invoiced: leads and prospects are converted first (the server refuses them too).
+    return all.filter(p => p.type === side);
   });
 
   /** The templates of the chosen side; templates saved before phase 3 have no type and are customer ones. */

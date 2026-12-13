@@ -14,6 +14,7 @@ import { TranslatePipe } from '../pipes/translate.pipe';
 import { PageComponent } from '../kit/page.component';
 import { IconComponent } from '../kit/icon.component';
 import { VoiceRegistry } from '../voice/voice-registry.service';
+import { TranslationService } from '../services/translation.service';
 
 const MOROCCAN_CITIES = [
   'Casablanca', 'Rabat', 'Marrakech', 'Tangier', 'Fès', 'Agadir',
@@ -27,17 +28,25 @@ const JOB_TITLES = [
   'Operations Manager', 'Sales Manager', 'Administrative Assistant',
 ];
 
-/** The customer record: legal and fiscal identity, hierarchy, addresses, contacts. Converts a prospect on first save. Logic carried over from bento-crm. */
+/** The customer record: legal and fiscal identity, hierarchy, addresses, contacts. Converts a prospect on Convert; Save draft keeps a prospect's partial details. Logic carried over from bento-crm. */
 @Component({
   selector: 'app-customer-card',
   imports: [FormsModule, TranslatePipe, PageComponent, IconComponent, LedgerPartnerGroupsComponent, ClientChecklistsComponent, ClientPortalAccessComponent, OpenAdvancesComponent, PartnerStatementComponent],
   template: `
-    <app-page [label]="(isExisting() ? 'nx.cc.title' : 'nx.cc.convertTitle') | translate" [figure]="form().accountId || '—'" [trailing]="form().name ? ' ' + form().name : ''"
-      [action]="(isExisting() ? 'nx.cc.update' : 'nx.cc.convert') | translate" [actionDisabled]="!isValid()" (act)="saveCard()">
+    <app-page [label]="(isCustomer() ? 'nx.cc.title' : 'nx.cc.convertTitle') | translate" [figure]="form().accountId || '—'" [trailing]="form().name ? ' ' + form().name : ''">
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p class="text-[13px] text-secondary">{{ (isExisting() ? 'nx.cc.sub' : 'nx.cc.convertSub') | translate }}</p>
-        <button type="button" class="btn btn-white btn-sm" (click)="goBack()">{{ 'nx.common.cancel' | translate }}</button>
+        <p class="text-[13px] text-secondary">{{ (isCustomer() ? 'nx.cc.sub' : 'nx.cc.convertSub') | translate }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-white btn-sm" (click)="goBack()">{{ 'nx.common.cancel' | translate }}</button>
+          @if (!isCustomer()) {
+            <button type="button" class="btn btn-white btn-sm" data-testid="save-draft" (click)="saveDraft()" [disabled]="!form().name.trim()">{{ 'nx.cc.saveDraft' | translate }}</button>
+          }
+          <button type="button" class="btn btn-black btn-sm" data-testid="save-card" (click)="saveCard()">{{ (isCustomer() ? 'nx.cc.update' : 'nx.cc.convert') | translate }}</button>
+        </div>
       </div>
+      @if (showErrors() && missing().length) {
+        <p class="field-error mb-2 text-right" role="alert" data-testid="missing">{{ (isCustomer() ? 'nx.cc.missingSave' : 'nx.cc.missingConvert') | translate: { fields: missingLabels() } }}</p>
+      }
 
       <div class="grid gap-2">
         <section class="card px-5 py-4">
@@ -46,7 +55,7 @@ const JOB_TITLES = [
             <label><span class="field-label">{{ 'nx.cc.accountId' | translate }}</span><input class="field num" [value]="form().accountId" disabled /></label>
             <label><span class="field-label">{{ 'nx.cc.recordType' | translate }}</span>
               <select class="field" name="recordType" [(ngModel)]="form().recordType">@for (o of ['Organization', 'Individual']; track o) { <option [value]="o">{{ 'nx.e.rec.' + o | translate }}</option> }</select></label>
-            <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.name' | translate }} *</span><input class="field" name="name" [(ngModel)]="form().name" required [placeholder]="'nx.cc.name.ph' | translate" /></label>
+            <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.name' | translate }} *</span><input class="field" name="name" [class.field-invalid]="invalid('name')" [(ngModel)]="form().name" required [placeholder]="'nx.cc.name.ph' | translate" /></label>
             <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.searchName' | translate }}</span><input class="field" name="searchName" [(ngModel)]="form().searchName" [placeholder]="'nx.cc.searchName.ph' | translate" /></label>
             <label class="min-[1024px]:col-span-2"><span class="field-label">{{ 'nx.cc.erp' | translate }}</span><input class="field" name="erpAccount" [(ngModel)]="form().erpAccount" [placeholder]="'nx.cc.erp.ph' | translate" /></label>
           </div>
@@ -55,10 +64,10 @@ const JOB_TITLES = [
         <section class="card px-5 py-4">
           <h2 class="card-title">{{ 'nx.cc.s2' | translate }}</h2>
           <div class="mt-3 grid gap-3 min-[768px]:grid-cols-2 min-[1024px]:grid-cols-4">
-            <label><span class="field-label">ICE *</span><input class="field num" name="ice" [(ngModel)]="form().ice" maxlength="15" inputmode="numeric" [placeholder]="'nx.cc.ice.ph' | translate" (input)="onIceInput($event)" />
+            <label><span class="field-label">ICE *</span><input class="field num" name="ice" [class.field-invalid]="invalid('ice')" [(ngModel)]="form().ice" maxlength="15" inputmode="numeric" [placeholder]="'nx.cc.ice.ph' | translate" (input)="onIceInput($event)" />
               @if (iceError(); as err) { <span class="field-error" role="alert">{{ err | translate }}</span> }</label>
-            <label><span class="field-label">{{ 'nx.cc.if' | translate }} *</span><input class="field" name="ifField" [(ngModel)]="form().ifField" placeholder="IF" /></label>
-            <label><span class="field-label">{{ 'nx.cc.rc' | translate }} *</span><input class="field" name="rc" [(ngModel)]="form().rc" [placeholder]="'nx.cc.rc.ph' | translate" /></label>
+            <label><span class="field-label">{{ 'nx.cc.if' | translate }} *</span><input class="field" name="ifField" [class.field-invalid]="invalid('if')" [(ngModel)]="form().ifField" placeholder="IF" /></label>
+            <label><span class="field-label">{{ 'nx.cc.rc' | translate }} *</span><input class="field" name="rc" [class.field-invalid]="invalid('rc')" [(ngModel)]="form().rc" [placeholder]="'nx.cc.rc.ph' | translate" /></label>
             <label><span class="field-label">{{ 'nx.cc.rcCity' | translate }}</span>
               <select class="field" name="rcCity" [(ngModel)]="form().rcCity"><option value="">{{ 'nx.cc.selectCity' | translate }}</option>@for (city of cities; track city) { <option [value]="city">{{ city }}</option> }</select></label>
             <label><span class="field-label">{{ 'nx.cc.tp' | translate }}</span><input class="field" name="tp" [(ngModel)]="form().tp" [placeholder]="'nx.cc.tp.ph' | translate" /></label>
@@ -390,8 +399,35 @@ export class CustomerCardComponent implements OnInit {
     return true;
   }
 
+  /** Turned on by a save attempt with required fields missing: outlines them and names them. */
+  showErrors = signal(false);
+  private translation = inject(TranslationService);
+
+  /** The required fields still empty (ICE must have its 15 digits). */
+  missing(): Array<'name' | 'ice' | 'if' | 'rc'> {
+    const f = this.form();
+    const out: Array<'name' | 'ice' | 'if' | 'rc'> = [];
+    if (!f.name.trim()) out.push('name');
+    if (!f.ice || f.ice.length !== 15) out.push('ice');
+    if (!f.ifField?.trim()) out.push('if');
+    if (!f.rc?.trim()) out.push('rc');
+    return out;
+  }
+  missingLabels(): string {
+    const label = { name: 'nx.cc.name', ice: 'ICE', if: 'IF', rc: 'RC' } as const;
+    return this.missing().map(k => k === 'name' ? this.translation.t(label.name) : label[k]).join(', ');
+  }
+  invalid(field: 'name' | 'ice' | 'if' | 'rc'): boolean { return this.showErrors() && this.missing().includes(field); }
+
+  /** Keeps what is filled in on the prospect without converting it; only the name is needed. */
+  saveDraft() {
+    if (!this.form().name.trim()) { this.showErrors.set(true); return; }
+    this.state.saveCustomerCard(this.form(), { draft: true });
+    this.isExisting.set(true);
+  }
+
   saveCard() {
-    if (!this.isValid()) return;
+    if (!this.isValid()) { this.showErrors.set(true); return; }
 
     if (!this.isExisting()) {
       this.state.convertToCustomer(this.partnerId);
@@ -414,6 +450,7 @@ export class CustomerCardComponent implements OnInit {
   // Voice commands of this page (voice/commands/partners.commands.ts) act through these.
   private voiceActions = inject(DestroyRef).onDestroy(inject(VoiceRegistry).provide({
     'card.save': () => this.saveCard(),
+    'card.draft': () => this.saveDraft(),
     'card.cancel': () => this.goBack(),
     'card.address.add': () => this.addAddress(),
     'card.person.add': name => { this.addPersonnel(); if (name) this.form().personnel[this.form().personnel.length - 1].fullName = String(name); },
