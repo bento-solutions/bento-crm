@@ -3165,6 +3165,25 @@ T = [
  ("nx.imp.f.assignedSalesperson", "Assigned to", "Attribué à", "معيّن إلى"),
  ("nx.imp.f.notes", "Notes", "Notes", "ملاحظات"),
  ("nx.files.root", "All files", "Tous les fichiers", "كل الملفات"),
+ # supplier bills: expense account
+ ("nx.exa.label", "Expense account", "Compte de charge", "حساب المصروف"),
+ ("nx.exa.pick", "Choose an account: 6136, fees…", "Choisir un compte : 6136, honoraires…", "اختر حسابًا: 6136، أتعاب…"),
+ ("nx.exa.choose", "Bento could not tell from the bill: choose the account.", "Bento n’a pas pu le déduire de la facture : choisissez le compte.", "لم يتمكن Bento من تحديده من الفاتورة: اختر الحساب."),
+ ("nx.exa.fromSupplier", "This supplier’s usual account.", "Le compte habituel de ce fournisseur.", "الحساب المعتاد لهذا المورد."),
+ ("nx.exa.fromText", "Suggested from the description. Check it before you save.", "Proposé d’après la description. Vérifiez avant d’enregistrer.", "مقترح من الوصف. تحقق منه قبل الحفظ."),
+ ("nx.exa.remember", "Use it for this supplier’s next bills", "L’utiliser pour les prochaines factures de ce fournisseur", "استخدامه لفواتير هذا المورد القادمة"),
+ ("nx.exa.replaceUsual", "Make it this supplier’s usual account, instead of {{account}}", "En faire le compte habituel de ce fournisseur, à la place de {{account}}", "اجعله الحساب المعتاد لهذا المورد بدلًا من {{account}}"),
+ ("nx.exa.required", "Choose the expense account of this bill.", "Choisissez le compte de charge de cette facture.", "اختر حساب المصروف لهذه الفاتورة."),
+ ("nx.exa.title", "Change expense account", "Changer le compte de charge", "تغيير حساب المصروف"),
+ ("nx.exa.current", "Current account:", "Compte actuel :", "الحساب الحالي:"),
+ ("nx.exa.none", "the default purchase account", "le compte d’achat par défaut", "حساب المشتريات الافتراضي"),
+ ("nx.exa.repost", "Bento reverses the journal entry and posts it again on this account. Amounts, VAT and payments do not change.", "Bento annule l’écriture et la repasse sur ce compte. Les montants, la TVA et les paiements ne changent pas.", "يلغي Bento القيد ويعيد تسجيله على هذا الحساب. لا تتغير المبالغ ولا الضريبة ولا المدفوعات."),
+ ("nx.exa.save", "Change account", "Changer le compte", "تغيير الحساب"),
+ ("nx.exa.saved", "Bill moved to account {{account}}", "Facture passée au compte {{account}}", "نُقلت الفاتورة إلى الحساب {{account}}"),
+ ("nx.exa.failed", "The account could not be changed", "Le compte n’a pas pu être changé", "تعذر تغيير الحساب"),
+ ("nx.exa.usual", "Usual expense account", "Compte de charge habituel", "حساب المصروف المعتاد"),
+ ("nx.exa.noUsual", "None: choose on each bill", "Aucun : à choisir sur chaque facture", "لا يوجد: يُختار في كل فاتورة"),
+ ("nx.exa.defaulted", "Default account, choose one", "Compte par défaut, à choisir", "الحساب الافتراضي، اختر حسابًا"),
 ]
 
 def main():

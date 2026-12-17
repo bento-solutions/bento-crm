@@ -36,6 +36,9 @@ export interface InvoiceResponse {
   fixedFrequency?: string | null;
   fixedUntil?: string | null;
   fixedCategory?: string | null;
+  expenseAccountId?: string | null;
+  expenseAccountCode?: string | null;
+  expenseAccountName?: string | null;
   amountPaid?: number | string | null;
   kind?: string | null;
   sourceProposalId?: string | null;
@@ -116,6 +119,9 @@ export function invoiceFromApi(dto: InvoiceResponse): Invoice {
     fixedFrequency: (dto.fixedFrequency as Invoice['fixedFrequency']) ?? undefined,
     fixedUntil: dto.fixedUntil ?? undefined,
     fixedCategory: dto.fixedCategory ?? undefined,
+    expenseAccountId: dto.expenseAccountId ?? undefined,
+    expenseAccountCode: dto.expenseAccountCode ?? undefined,
+    expenseAccountName: dto.expenseAccountName ?? undefined,
     customerAccount: dto.customerAccount ?? undefined,
     customerName: dto.customerName ?? undefined,
     deliveryAddress: dto.deliveryAddress ?? undefined,
@@ -155,6 +161,8 @@ export function invoiceToApi(invoice: Partial<Invoice>): Record<string, unknown>
   if (invoice.customerName !== undefined) payload['customerName'] = invoice.customerName;
   if (invoice.deliveryAddress !== undefined) payload['deliveryAddress'] = invoice.deliveryAddress;
   if (invoice.vatNumber !== undefined) payload['vatNumber'] = invoice.vatNumber;
+  if (invoice.expenseAccountId !== undefined) payload['expenseAccountId'] = invoice.expenseAccountId;
+  if (invoice.rememberExpenseAccount !== undefined) payload['rememberExpenseAccount'] = invoice.rememberExpenseAccount;
   if (invoice.lines !== undefined) payload['lines'] = invoice.lines;
   if (invoice.kind !== undefined && invoice.kind !== 'INVOICE') payload['kind'] = invoice.kind;
   if (invoice.advanceDeductions !== undefined) payload['advanceDeductions'] = invoice.advanceDeductions;

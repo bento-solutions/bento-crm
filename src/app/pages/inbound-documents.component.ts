@@ -15,6 +15,7 @@ import {
   BookRequest, InboundApi, InboundDocument, InboundKind, InboundStatus,
 } from '../services/domains/inbound.service';
 import { PageComponent } from '../kit/page.component';
+import { ExpenseAccountFieldComponent } from '../shared/expense-account-field.component';
 import { DialogComponent } from '../kit/dialog.component';
 import { IconComponent } from '../kit/icon.component';
 import { SegOption, SegmentedComponent } from '../kit/segmented.component';
@@ -62,7 +63,7 @@ function num(v: unknown): number | null {
 @Component({
   selector: 'app-inbound-documents',
   host: { '(document:keydown.escape)': 'escapeKey()' },
-  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, DialogComponent, IconComponent, SegmentedComponent, PaginatorComponent, EmptyStateComponent, FilePreviewComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, PageComponent, DialogComponent, IconComponent, SegmentedComponent, PaginatorComponent, EmptyStateComponent, FilePreviewComponent, ExpenseAccountFieldComponent],
   template: `
     <app-page [label]="'inboundDocs.title' | translate" [figure]="'' + (counts()['NEEDS_REVIEW'] ?? 0)" [trailing]="heroTrailing()"
       [action]="canUpload() ? ('inboundDocs.upload' | translate) : ''" (act)="uploadOpen.set(true)">
@@ -230,6 +231,7 @@ function num(v: unknown): number | null {
                 @if (mismatch(f)) {
                   <p class="tile-white flex items-start gap-2 px-3 py-2.5 text-[13px] text-conf-mid" role="alert"><app-icon name="warning" [size]="18" class="flex-none" />{{ 'inboundDocs.mismatch' | translate: { sum: money((f.subtotal ?? 0) + (f.tax ?? 0), d.extraction?.currency) } }}</p>
                 }
+                <app-expense-account-field [partnerId]="f.supplierMode === 'existing' ? f.partnerId : null" [text]="linesText(d)" [disabled]="!canBook() || busy()" [(value)]="expenseAccount" [(remember)]="rememberAccount" />
                 @if (d.extraction?.lines?.length) {
                   <p class="text-[12px] text-secondary">{{ 'inboundDocs.linesKept' | translate: { n: d.extraction?.lines?.length ?? 0 } }}</p>
                 }
@@ -474,6 +476,8 @@ export class InboundDocumentsComponent implements OnInit {
 
   open(d: InboundDocument): void {
     this.selected.set(d);
+    this.expenseAccount.set(null);
+    this.rememberAccount.set(false);
     this.form.set(this.isReviewable(d) ? this.formFrom(d) : null);
     if (this.isStatementReview(d)) this.prepareStatement(d);
   }
@@ -563,9 +567,16 @@ export class InboundDocumentsComponent implements OnInit {
     return totalsMismatch(f.subtotal, f.tax, f.total);
   }
 
+  /** The expense account of the bill under review, and whether the supplier's next bills take it too. */
+  protected expenseAccount = signal<string | null>(null);
+  protected rememberAccount = signal(false);
+  protected linesText(d: InboundDocument): string {
+    return (d.extraction?.lines ?? []).map(l => l.description ?? '').filter(Boolean).join(' ; ');
+  }
+
   bookable(): boolean {
     const f = this.form();
-    if (!f || num(f.total) === null) return false;
+    if (!f || num(f.total) === null || !this.expenseAccount()) return false;
     return f.supplierMode === 'existing' ? !!f.partnerId : !!f.supplierName.trim();
   }
 
@@ -588,6 +599,8 @@ export class InboundDocumentsComponent implements OnInit {
       tax: num(f.tax),
       total: num(f.total)!,
       lines: d.extraction?.lines ?? null,
+      expenseAccountId: this.expenseAccount(),
+      rememberExpenseAccount: this.rememberAccount(),
     };
     this.busy.set(true);
     this.api.book(d.id, body).subscribe({

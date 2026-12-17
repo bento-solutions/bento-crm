@@ -700,6 +700,8 @@ export interface Partner {
   customerGroupId?: string | null;
   supplierGroupId?: string | null;
   businessGroupId?: string | null;
+  /** The expense account a supplier's bills usually go to. Only set here by an edit: see partnerToApiPayload. */
+  expenseAccountId?: string | null;
   /** The company's logo (an image address or an SVG/PNG data address), kept in its company details. */
   logo?: string;
 }
@@ -915,6 +917,12 @@ export interface Invoice {
   fixedFrequency?: 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
   fixedUntil?: string;
   fixedCategory?: string;
+  /** Supplier bills: their own expense account; absent when they post on the default purchase account. */
+  expenseAccountId?: string;
+  expenseAccountCode?: string;
+  expenseAccountName?: string;
+  /** Sent with a new bill: keep the account for the supplier's next bills. */
+  rememberExpenseAccount?: boolean;
   /** Sum of payments recorded against the invoice (partial payments included). */
   amountPaid?: number;
   /** The backend status as sent, kept so a partially paid invoice is not re-saved as unpaid. */
@@ -942,6 +950,8 @@ export interface InvoiceLineData {
   productGroupId?: string | null; costCenterId?: string | null;
   /** Phase 3: the catalog product, the VAT code and its rate as a fraction (0.20). */
   productId?: string | null; vatCode?: string | null; vatRate?: number | null;
+  /** The fixed asset the line bought. */
+  fixedAssetId?: string | null;
 }
 
 export interface InvoiceVatRow {
@@ -1442,7 +1452,9 @@ export class CrmStateService {
   // Builds a CreatePartnerRequest/UpdatePartnerRequest-shaped payload (snake_case, uppercase
   // enums) from the local Partner shape so writes round-trip through the same field names
   // partnerFromDto reads back.
-  private partnerToApiPayload(partner: Partial<Partner> & { name: string }): unknown {
+  // The usual expense account goes only when `changes` names it: booking a bill sets it on the
+  // server, and saving the partner as this screen last knew it must not undo that.
+  private partnerToApiPayload(partner: Partial<Partner> & { name: string }, changes: Partial<Partner> = partner): unknown {
     return {
       type: partner.type ? CrmStateService.PARTNER_TYPE_TO_BACKEND[partner.type] : undefined,
       name: partner.name,
@@ -1457,6 +1469,7 @@ export class CrmStateService {
       customerGroupId: partner.customerGroupId,
       supplierGroupId: partner.supplierGroupId,
       businessGroupId: partner.businessGroupId,
+      expenseAccountId: changes.expenseAccountId,
     };
   }
 
@@ -4205,7 +4218,7 @@ export class CrmStateService {
 
   // State transitions & helpers
   private persistPartnerUpdate(partner: Partner): void {
-    this.api.updatePartner(partner.id, this.partnerToApiPayload(partner)).subscribe({
+    this.api.updatePartner(partner.id, this.partnerToApiPayload(partner, {})).subscribe({
       error: () => this.toast.show('Failed to sync partner change to the server', { type: 'error' })
     });
   }
@@ -4531,7 +4544,7 @@ export class CrmStateService {
     if (!prev) return;
     const updated = { ...prev, ...changes };
     this.partners.update(list => list.map(p => p.id === id ? updated : p));
-    this.api.updatePartner(id, this.partnerToApiPayload(updated)).subscribe({
+    this.api.updatePartner(id, this.partnerToApiPayload(updated, changes)).subscribe({
       error: () => {
         this.partners.update(list => list.map(p => p.id === id ? prev : p));
         this.toast.show('Failed to update partner', { type: 'error' });

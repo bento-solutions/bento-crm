@@ -486,7 +486,7 @@ import { buildLeadFacts, LeadFactBlock } from './partners/lead-facts';
             <label><span class="field-label">{{ 'nx.p.l.salesperson' | translate }}</span><select class="field" name="powner" [(ngModel)]="newPartner.assignedTo"><option value="">{{ 'nx.p.unassigned' | translate }}</option>@for (u of state.users(); track u.id) { <option [value]="u.displayName">{{ u.displayName }}</option> }</select></label>
           </div>
         } @else {
-          <app-ledger-partner-groups [side]="newPartner.type === 'Vendor' ? 'SUPPLIER' : 'CUSTOMER'" [(customerGroupId)]="newPartner.customerGroupId" [(supplierGroupId)]="newPartner.supplierGroupId" [(businessGroupId)]="newPartner.businessGroupId" />
+          <app-ledger-partner-groups [side]="newPartner.type === 'Vendor' ? 'SUPPLIER' : 'CUSTOMER'" [(customerGroupId)]="newPartner.customerGroupId" [(supplierGroupId)]="newPartner.supplierGroupId" [(businessGroupId)]="newPartner.businessGroupId" [(expenseAccountId)]="newPartner.expenseAccountId" />
         }
         <label><span class="field-label">{{ 'nx.p.m.comments' | translate }}</span><textarea class="field h-auto py-2.5" rows="3" name="pcomments" [(ngModel)]="newPartner.comments"></textarea></label>
         <div class="flex justify-end gap-1"><button type="button" class="btn btn-white" (click)="showCreateModal.set(false)">{{ 'nx.common.cancel' | translate }}</button><button type="submit" class="btn btn-black">{{ 'nx.p.m.save' | translate }}</button></div>
@@ -807,6 +807,7 @@ export class PartnersComponent {
     this.newPartner.customerGroupId = null;
     this.newPartner.supplierGroupId = null;
     this.newPartner.businessGroupId = null;
+    this.newPartner.expenseAccountId = null;
     this.showCreateModal.set(true);
   }
 
@@ -828,7 +829,8 @@ export class PartnersComponent {
       assignedTo: '',
       customerGroupId: 'customerGroupId' in partner ? partner.customerGroupId ?? null : null,
       supplierGroupId: 'supplierGroupId' in partner ? partner.supplierGroupId ?? null : null,
-      businessGroupId: 'businessGroupId' in partner ? partner.businessGroupId ?? null : null
+      businessGroupId: 'businessGroupId' in partner ? partner.businessGroupId ?? null : null,
+      expenseAccountId: null
     };
     this.showCreateModal.set(true);
   }
@@ -861,7 +863,8 @@ export class PartnersComponent {
     assignedTo: '',
     customerGroupId: null as string | null | undefined,
     supplierGroupId: null as string | null | undefined,
-    businessGroupId: null as string | null | undefined
+    businessGroupId: null as string | null | undefined,
+    expenseAccountId: null as string | null | undefined
   };
 
   filteredPartners = () => {
@@ -978,6 +981,7 @@ export class PartnersComponent {
         customerGroupId: this.newPartner.customerGroupId ?? null,
         supplierGroupId: this.newPartner.supplierGroupId ?? null,
         businessGroupId: this.newPartner.businessGroupId ?? null,
+        ...(this.newPartner.type === 'Vendor' && this.newPartner.expenseAccountId ? { expenseAccountId: this.newPartner.expenseAccountId } : {}),
       };
       if (this.newPartner.id) {
         this.state.updatePartner(this.newPartner.id, { status: 'active', ...groups });
@@ -1015,7 +1019,8 @@ export class PartnersComponent {
         assignedTo: '',
         customerGroupId: null,
         supplierGroupId: null,
-        businessGroupId: null
+        businessGroupId: null,
+        expenseAccountId: null
       };
     }
   }

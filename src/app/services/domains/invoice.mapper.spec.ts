@@ -21,4 +21,11 @@ describe('invoice mapper', () => {
     expect(invoiceToApi(invoice)['status']).toBe('PARTIALLY_PAID');
     expect(invoiceToApi({ ...invoice, status: 'Paid' })['status']).toBe('PAID');
   });
+
+  it('carries the expense account of a supplier bill both ways', () => {
+    const bill = invoiceFromApi({ ...base, status: 'SENT', type: 'VENDOR', expenseAccountId: 'a1', expenseAccountCode: '6136', expenseAccountName: 'Honoraires' });
+    expect(bill.expenseAccountCode).toBe('6136');
+    expect(invoiceToApi({ ...bill, rememberExpenseAccount: false })).toMatchObject({ expenseAccountId: 'a1', rememberExpenseAccount: false });
+    expect(invoiceToApi(invoiceFromApi({ ...base, status: 'SENT' }))).not.toHaveProperty('expenseAccountId');
+  });
 });

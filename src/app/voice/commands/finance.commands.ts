@@ -170,6 +170,30 @@ export function financeCommands(): VoiceCommand[] {
       run: async (ctx, s) => { await ctx.go(ROUTE, BILLS); await ctx.call('finance.invoice.schedule', s['number']); },
     },
     {
+      id: 'finance.invoice.account.to', module: 'finance', authority: 'INVOICES_WRITE',
+      phrases: {
+        en: ['[change|set|move] (the) (expense) account [of|for] (the) [bill|supplier bill] (number|no) {number} to (account) {code:number}', '[move|put|book] (the) [bill|supplier bill] (number|no) {number} [to|on] account {code:number}'],
+        fr: ['[change|changer|changez|mets|mettre|modifie|modifier] le compte (de charge) [de|sur] la facture (fournisseur) (numéro|no) {number} [en|à|au|vers le] (compte) {code:number}', '[mets|mettre|passe|passer|impute|imputer] la facture (fournisseur) (numéro|no) {number} [au|sur le|en] compte {code:number}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE, BILLS); await ctx.call('finance.invoice.account', s['number'], s['code']); },
+    },
+    {
+      id: 'finance.invoice.account', module: 'finance', authority: 'INVOICES_WRITE',
+      phrases: {
+        en: ['[change|set] (the) (expense) account [of|for] (the) [bill|supplier bill] (number|no) {number}'],
+        fr: ['[change|changer|changez|modifie|modifier] le compte (de charge) [de|sur] la facture (fournisseur) (numéro|no) {number}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE, BILLS); await ctx.call('finance.invoice.account', s['number']); },
+    },
+    {
+      id: 'finance.form.account', module: 'finance', authority: 'INVOICES_CREATE',
+      phrases: {
+        en: ['[use|choose|pick|select] (the) expense account {code:number}'],
+        fr: ['[utilise|utiliser|choisis|choisir|prends|prendre] le compte de charge {code:number}'],
+      },
+      run: (ctx, s) => ctx.call('finance.form.account', s['code']),
+    },
+    {
       id: 'finance.invoice.creditNote', module: 'finance', authority: 'INVOICES_CREATE',
       phrases: {
         en: [`[make|create|issue|new] (a|the) credit note [for|on|against] (the) [invoice|bill] (number|no) {number}`, 'credit (the) [invoice|bill] (number|no) {number}'],

@@ -60,6 +60,15 @@ describe('finance voice commands', () => {
     expect(ids('saisis une dépense de 200 dirhams pour carburant', 'fr')).toEqual(['finance.expense.prefill']);
   });
 
+  it('changes the expense account of a bill', () => {
+    expect(ids('change the expense account of bill 12 to 6136')).toEqual(['finance.invoice.account.to']);
+    expect(slots('change the expense account of bill 12 to 6136')).toEqual({ number: '12', code: 6136 });
+    expect(ids('change the account of bill 12')).toEqual(['finance.invoice.account']);
+    expect(ids('mets la facture 12 au compte 6136', 'fr')).toEqual(['finance.invoice.account.to']);
+    expect(ids('change le compte de charge de la facture 12', 'fr')).toEqual(['finance.invoice.account']);
+    expect(ids('utilise le compte de charge 6136', 'fr')).toEqual(['finance.form.account']);
+  });
+
   it('fills the blanks', () => {
     expect(slots('record a payment of 500 dirhams on invoice FA-2026-0012')).toEqual({ amount: 500, number: 'FA 2026 0012' });
     expect(slots('record an expense of 200 dirhams for fuel')).toEqual({ amount: 200, category: 'fuel' });

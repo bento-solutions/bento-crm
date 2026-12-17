@@ -93,7 +93,7 @@ const JOB_TITLES = [
 
         @if (groupsStore.enabled()) {
           <section class="card px-5 py-4">
-            <app-ledger-partner-groups side="BOTH" [(customerGroupId)]="groups().customerGroupId" [(supplierGroupId)]="groups().supplierGroupId" [(businessGroupId)]="groups().businessGroupId" />
+            <app-ledger-partner-groups side="BOTH" [(expenseAccountId)]="groups().expenseAccountId" [(customerGroupId)]="groups().customerGroupId" [(supplierGroupId)]="groups().supplierGroupId" [(businessGroupId)]="groups().businessGroupId" />
           </section>
         }
 
@@ -209,8 +209,8 @@ export class CustomerCardComponent implements OnInit {
 
   groupsStore = inject(LedgerGroupsStore);
   /** The partner's posting groups, edited in place by the accounting section. */
-  groups = signal<{ customerGroupId: string | null; supplierGroupId: string | null; businessGroupId: string | null }>(
-    { customerGroupId: null, supplierGroupId: null, businessGroupId: null });
+  groups = signal<{ customerGroupId: string | null; supplierGroupId: string | null; businessGroupId: string | null; expenseAccountId: string | null }>(
+    { customerGroupId: null, supplierGroupId: null, businessGroupId: null, expenseAccountId: null });
   private loadedGroups = JSON.stringify(this.groups());
 
   constructor() {
@@ -240,6 +240,7 @@ export class CustomerCardComponent implements OnInit {
               customerGroupId: raw['customerGroupId'] ?? raw['customer_group_id'] ?? null,
               supplierGroupId: raw['supplierGroupId'] ?? raw['supplier_group_id'] ?? null,
               businessGroupId: raw['businessGroupId'] ?? raw['business_group_id'] ?? null,
+              expenseAccountId: raw['expenseAccountId'] ?? null,
             };
             this.groups.set(g);
             this.loadedGroups = JSON.stringify(g);

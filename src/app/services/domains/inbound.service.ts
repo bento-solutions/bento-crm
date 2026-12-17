@@ -97,6 +97,8 @@ export interface BookRequest {
   tax?: number | null;
   total: number;
   lines?: ExtractionLine[] | null;
+  expenseAccountId?: string | null;
+  rememberExpenseAccount?: boolean;
 }
 
 export interface DocumentPage {

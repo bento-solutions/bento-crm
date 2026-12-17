@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
@@ -13,6 +13,7 @@ import { DimensionFieldsComponent } from '../../shared/dimension-fields.componen
 import { Dimensions, dimensionsToApi, emptyDimensions, hasDimensions } from '../../services/domains/dimensions';
 import { DialogComponent } from '../../kit/dialog.component';
 import { IconComponent } from '../../kit/icon.component';
+import { ExpenseAccountFieldComponent } from '../../shared/expense-account-field.component';
 import { ProjectPickerComponent } from '../../shared/project-picker.component';
 
 // ── Local type alias for invoice line items ────────────────────────────────
@@ -43,7 +44,7 @@ interface InvoiceLine {
  */
 @Component({
   selector: 'app-invoice-form-dialog',
-  imports: [FormsModule, TranslatePipe, DialogComponent, IconComponent, DimensionFieldsComponent, ProjectPickerComponent],
+  imports: [FormsModule, TranslatePipe, DialogComponent, IconComponent, DimensionFieldsComponent, ProjectPickerComponent, ExpenseAccountFieldComponent],
   template: `
     <app-dialog [open]="true" [title]="(newInvoiceData.type === 'Vendor' ? 'nx.tfi.fin.inv.titleBill' : 'nx.tfi.fin.inv.title') | translate" [width]="960"
       [subtitle]="(newInvoiceData.type === 'Vendor' ? '' : 'nx.tfi.fin.inv.verifiedOnly') | translate" [closeLabel]="'nx.common.close' | translate" (closed)="closed.emit()">
@@ -147,6 +148,13 @@ interface InvoiceLine {
               @if (invoiceLines().length > 0) { <span class="chip chip-neutral">{{ 'nx.tfi.fin.inv.computed' | translate }}</span> }</span>
             <input class="field num" type="text" readonly disabled [value]="formatCurrency(netToPay())" /></label>
         </section>
+
+        <!-- Supplier bill: the expense account it goes to -->
+        @if (newInvoiceData.type === 'Vendor' && needsAccount()) {
+          <section class="card p-4">
+            <app-expense-account-field [partnerId]="newInvoiceData.partnerId || null" [text]="linesText()" [(value)]="expenseAccount" [(remember)]="rememberAccount" />
+          </section>
+        }
 
         <!-- ④ Line items -->
         <section class="card p-4">
@@ -312,6 +320,14 @@ export class InvoiceFormDialogComponent implements OnInit {
    * appended custom entries. Drives both the UI table and the computed total.
    */
   invoiceLines = signal<InvoiceLine[]>([]);
+
+  /** Supplier bills: the expense account, and whether the supplier's next bills take it too. */
+  expenseAccount = signal<string | null>(null);
+  rememberAccount = signal(false);
+  private accountField = viewChild(ExpenseAccountFieldComponent);
+  /** Lines of a product or a product group take their account from it; the others take the bill's. */
+  needsAccount = computed(() => !this.invoiceLines().length || this.invoiceLines().some(l => !l.productId && !l.productGroupId));
+  linesText = computed(() => this.invoiceLines().map(l => `${l.item} ${l.description ?? ''}`.trim()).filter(Boolean).join(' ; '));
 
   /** Reactive sum of all line items: qty × unitPrice. */
   computedTotal = computed(() =>
@@ -667,6 +683,12 @@ export class InvoiceFormDialogComponent implements OnInit {
       return;
     }
 
+    const bill = this.newInvoiceData.type === 'Vendor' && this.needsAccount();
+    if (bill && !this.expenseAccount()) {
+      this.formValidationError.set(this.translation.t('nx.exa.required'));
+      return;
+    }
+
     this.invoicesService.addInvoice({
       type:            this.newInvoiceData.type,
       partnerId:       this.newInvoiceData.partnerId,
@@ -686,6 +708,7 @@ export class InvoiceFormDialogComponent implements OnInit {
       advanceDeductions: this.openAdvances().length
         ? this.pickedAdvances().map(a => ({ advanceInvoiceId: a.id, base: Number(a.remainingBase) || 0, vat: Number(a.remainingVat) || 0 }))
         : undefined,
+      ...(bill ? { expenseAccountId: this.expenseAccount()!, rememberExpenseAccount: this.rememberAccount() } : {}),
       createdBy:       this.state.currentUserId(),
     });
 
@@ -728,5 +751,7 @@ export class InvoiceFormDialogComponent implements OnInit {
   addLine(item: string, qty: number, unitPrice: number): void {
     this.invoiceLines.update(lines => [...lines, this.withVat({ item, description: '', qty, unitPrice, type: 'service' as const })]);
   }
+  /** Voice: the expense account by its number; false when it is not one. */
+  setAccount(code: string): boolean { return this.accountField()?.pickCode(code) ?? false; }
   setDueDate(iso: string): void { this.newInvoiceData.dueDate = iso; }
 }

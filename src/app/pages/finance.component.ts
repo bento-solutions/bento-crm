@@ -32,6 +32,7 @@ import { moneyParts } from '../kit/money';
 import { InvoiceFormDialogComponent } from './finance/invoice-form-dialog.component';
 import { PayLinkDialogComponent } from './finance/pay-link-dialog.component';
 import { SchedulePaymentDialogComponent } from './finance/schedule-payment-dialog.component';
+import { BillAccountDialogComponent } from './finance/bill-account-dialog.component';
 import { FixedChargeDialogComponent } from './finance/fixed-charge-dialog.component';
 import { RecordPaymentDialogComponent } from './finance/record-payment-dialog.component';
 import { FinanceRecoveryComponent } from './finance/finance-recovery.component';
@@ -57,7 +58,7 @@ type StatusFilter = '' | (typeof INVOICE_STATUSES)[number];
  */
 @Component({
   selector: 'app-finance',
-  imports: [TrashButtonComponent, FormsModule, RouterLink, FinanceAgingComponent, FinanceExpensesComponent, DataStatusBannerComponent, AttachmentsComponent, TranslatePipe, LedgerEntryLinkComponent, CreditNoteDialogComponent, AssetDialogComponent, PageComponent, KpiCardComponent, PaginatorComponent, DialogComponent, EmptyStateComponent, IconComponent, InvoiceFormDialogComponent, PayLinkDialogComponent, SchedulePaymentDialogComponent, FixedChargeDialogComponent, RecordPaymentDialogComponent, FinanceRecoveryComponent, FinancePaymentsComponent],
+  imports: [TrashButtonComponent, BillAccountDialogComponent, FormsModule, RouterLink, FinanceAgingComponent, FinanceExpensesComponent, DataStatusBannerComponent, AttachmentsComponent, TranslatePipe, LedgerEntryLinkComponent, CreditNoteDialogComponent, AssetDialogComponent, PageComponent, KpiCardComponent, PaginatorComponent, DialogComponent, EmptyStateComponent, IconComponent, InvoiceFormDialogComponent, PayLinkDialogComponent, SchedulePaymentDialogComponent, FixedChargeDialogComponent, RecordPaymentDialogComponent, FinanceRecoveryComponent, FinancePaymentsComponent],
   template: `
     <app-page [label]="heroLabel() | translate" [figure]="hero().figure" [trailing]="hero().trailing" [action]="heroAction()"
       [loading]="invoicesService.isLoading$() && activeTab() !== 'Expenses' && activeTab() !== 'Payments'" (act)="onHeroAction()">
@@ -156,6 +157,12 @@ type StatusFilter = '' | (typeof INVOICE_STATUSES)[number];
                       <td class="whitespace-nowrap">
                         <div class="font-medium">{{ getPartnerName(invoice.partnerId) }}</div>
                         <div class="text-[12px] text-secondary">{{ getPartnerCity(invoice.partnerId) }}</div>
+                        @if (invoice.type === 'Vendor' && !invoice.expenseAccountCode && canSetAccount(invoice)) {
+                          <button type="button" class="block border-0 bg-transparent p-0 text-[12px] text-secondary underline-offset-2 hover:underline" (click)="accountFor.set(invoice)">{{ 'nx.exa.defaulted' | translate }}</button>
+                        }
+                        @if (invoice.type === 'Vendor' && invoice.expenseAccountCode) {
+                          <div class="max-w-[260px] truncate text-[12px] text-secondary" [title]="invoice.expenseAccountName || ''"><span class="num">{{ invoice.expenseAccountCode }}</span> · {{ invoice.expenseAccountName }}</div>
+                        }
                       </td>
                       <td class="whitespace-nowrap">
                         <div class="num font-semibold">{{ formatCurrency(invoice.amount) }}</div>
@@ -194,6 +201,10 @@ type StatusFilter = '' | (typeof INVOICE_STATUSES)[number];
                             <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="fixingBill.set(invoice)" [title]="'nx.fixed.action' | translate" [attr.aria-label]="'nx.fixed.action' | translate"
                                     [attr.aria-pressed]="!!invoice.fixedCharge">
                               <app-icon name="event_repeat" [size]="16" /></button>
+                          }
+                          @if (canSetAccount(invoice)) {
+                            <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="accountFor.set(invoice)" [title]="'nx.exa.title' | translate" [attr.aria-label]="'nx.exa.title' | translate">
+                              <app-icon name="account_tree" [size]="16" /></button>
                           }
                           @if (canCreditNote(invoice)) {
                             <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="creditNoteFor.set(invoice)" [title]="'creditNotes.issue' | translate" [attr.aria-label]="'creditNotes.issue' | translate">
@@ -269,6 +280,9 @@ type StatusFilter = '' | (typeof INVOICE_STATUSES)[number];
     @if (fixingBill(); as bill) {
       <app-fixed-charge-dialog [bill]="bill" (closed)="fixingBill.set(null)" />
     }
+    @if (accountFor(); as bill) {
+      <app-bill-account-dialog [bill]="bill" (closed)="accountFor.set(null)" />
+    }
     @if (creditNoteFor(); as inv) {
       <app-credit-note-dialog [invoice]="inv" (created)="onCreditNote()" (closed)="creditNoteFor.set(null)" />
     }
@@ -298,6 +312,14 @@ export class FinanceComponent {
   /** The tab we just wrote to the URL, so the stale query emission before it lands is ignored. */
   private pendingUrlTab: FinanceTab | null | undefined;
   scheduling = signal<Invoice | null>(null);
+  /** The supplier bill whose expense account is being changed. */
+  accountFor = signal<Invoice | null>(null);
+  private accountDialog = viewChild(BillAccountDialogComponent);
+  canSetAccount(i: Invoice): boolean {
+    // Lines of a product, a product group or a fixed asset take their account from it.
+    const plain = !i.lines?.length || i.lines.some(l => !l.productId && !l.productGroupId && !l.fixedAssetId);
+    return i.type === 'Vendor' && (i.kind ?? 'INVOICE') === 'INVOICE' && plain && this.canWrite();
+  }
   /** A supplier bill being marked as a fixed charge (new front end, bento-api V50). */
   fixingBill = signal<Invoice | null>(null);
   private payments = inject(PaymentsApi);
@@ -755,6 +777,23 @@ export class FinanceComponent {
       const inv = await this.reveal(number);
       this.refuse(inv.type === 'Vendor' && inv.status !== 'Paid' && this.canWrite());
       this.openSchedule(inv);
+    },
+    'finance.form.account': code => {
+      const form = this.invoiceForm();
+      if (!form) throw new VoiceError('nx.tfi.fin.voice.noForm');
+      if (!form.setAccount(String(code))) throw new VoiceError('nx.voice.notFound', { name: String(code) });
+    },
+    'finance.invoice.account': async (number, code) => {
+      const inv = await this.reveal(number);
+      this.refuse(this.canSetAccount(inv));
+      this.accountFor.set(inv);
+      if (!code) return;
+      // The dialog opens with the account chosen; the person reads it and saves.
+      const field = await this.view(() => this.accountDialog()?.field());
+      for (let waited = 0; !field.pickCode(String(code)); waited += 50) {
+        if (waited >= 3000) throw new VoiceError('nx.voice.notFound', { name: String(code) });
+        await new Promise(r => setTimeout(r, 50));
+      }
     },
     'finance.invoice.creditNote': async number => {
       const inv = await this.reveal(number);
