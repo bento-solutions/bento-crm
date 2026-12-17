@@ -4,7 +4,8 @@ import { BaseApiService } from '../../core/services/base-api.service';
 
 export type ApiScope = 'whatsapp:read' | 'whatsapp:draft' | 'whatsapp:send'
   | 'partners:read' | 'partners:write' | 'invoices:read' | 'invoices:write' | 'files:read' | 'files:write'
-  | 'tasks:read' | 'tasks:write' | 'payroll:read' | 'payroll:write' | 'ledger:read' | 'cashplan:read';
+  | 'tasks:read' | 'tasks:write' | 'payroll:read' | 'payroll:write' | 'ledger:read' | 'cashplan:read'
+  | 'ledger:write' | 'bank:read' | 'bank:write' | 'payments:read' | 'payments:write' | 'purchases:read' | 'purchases:write';
 
 export interface ApiTokenView {
   id: string;

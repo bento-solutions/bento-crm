@@ -380,7 +380,18 @@ const TOKEN_SCOPES: [id: string, scope: string, en: string, fr: string][] = [
   ['payrollRead', 'payroll:read', 'payroll read|read payroll|payroll', 'lecture de la paie|lecture paie|paie'],
   ['payrollWrite', 'payroll:write', 'payroll write|save payroll|run payroll', 'écriture de la paie|écriture paie|enregistrement de la paie'],
   ['ledgerRead', 'ledger:read', 'ledger read|read ledger|ledger|reports', 'lecture du grand livre|grand livre|rapports comptables'],
+  ['ledgerWrite', 'ledger:write', 'ledger write|write ledger|post entries|journal entries', 'écriture du grand livre|écriture comptable|saisie des écritures'],
+  ['bankRead', 'bank:read', 'bank read|read bank|bank', 'lecture de la banque|lecture banque|banque'],
+  ['bankWrite', 'bank:write', 'bank write|write bank|bank matching|bank reconciliation', 'écriture de la banque|écriture banque|rapprochement bancaire'],
+  ['paymentsRead', 'payments:read', 'payments read|read payments|payments', 'lecture des paiements|lecture paiements|paiements'],
+  ['paymentsWrite', 'payments:write', 'payments write|write payments|record payments', 'écriture des paiements|écriture paiements|enregistrement des paiements'],
+  ['purchasesRead', 'purchases:read', 'purchases read|read purchases|purchase orders read|purchases', 'lecture des achats|lecture achats|achats'],
+  ['purchasesWrite', 'purchases:write', 'purchases write|write purchases|purchase orders write|create purchase orders', 'écriture des achats|écriture achats|création de bons de commande'],
   ['cashplanRead', 'cashplan:read', 'cash plan read|cash plan|treasury', 'lecture de la trésorerie|plan de trésorerie|trésorerie'],
+];
+const TOKEN_PRESETS: [id: string, en: string, fr: string][] = [
+  ['financial', 'financial manager|finance manager|finance', 'responsable financier|directeur financier|finance'],
+  ['hr', 'hr manager|human resources manager|hr', 'responsable rh|responsable des ressources humaines|rh'],
 ];
 const EN_SCOPE = '[scope|permission|right]';
 const FR_SCOPE = "[la permission|le droit|la portée|l'autorisation] (de|d')";
@@ -407,6 +418,16 @@ function tokenCommands(): VoiceCommand[] {
         [`[remove|untick|uncheck|drop] (the) [${en}] ${EN_SCOPE} (from|on) (the) (new) (api) (token)`],
         [`[retire|retirer|enlève|enlever|décoche|décocher] ${FR_SCOPE} [${fr}] (du|sur le) (nouveau) (jeton)`],
         ctx => ctx.call('settings.tokens.scope', scope, false)),
+    ]),
+    ...TOKEN_PRESETS.flatMap(([id, en, fr]): VoiceCommand[] => [
+      c(`tokens.preset.add.${id}`, form,
+        [`[give|grant|add|allow] (the) (new) (api) (token) (the) [${en}] [access|permissions|rights] (to|on|for) (the) (new) (api) (token)`],
+        [`[donne|donner|accorde|accorder|ajoute|ajouter] (au|sur le) (nouveau) (jeton) [l'accès|les permissions|les droits] [${fr}] (au|sur le) (nouveau) (jeton)`],
+        ctx => ctx.call('settings.tokens.preset', id, true)),
+      c(`tokens.preset.remove.${id}`, form,
+        [`[remove|drop|untick|uncheck] (the) [${en}] [access|permissions|rights] (from|on) (the) (new) (api) (token)`],
+        [`[retire|retirer|enlève|enlever|décoche|décocher] [l'accès|les permissions|les droits] [${fr}] (du|sur le) (nouveau) (jeton)`],
+        ctx => ctx.call('settings.tokens.preset', id, false)),
     ]),
     c('tokens.expiry', form,
       [`${EN_SET} (the) (api) token [expiry|expiration|validity|lifetime] to {n:number} (days|day)`],

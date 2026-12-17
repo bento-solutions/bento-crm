@@ -3184,6 +3184,19 @@ T = [
  ("nx.exa.usual", "Usual expense account", "Compte de charge habituel", "حساب المصروف المعتاد"),
  ("nx.exa.noUsual", "None: choose on each bill", "Aucun : à choisir sur chaque facture", "لا يوجد: يُختار في كل فاتورة"),
  ("nx.exa.defaulted", "Default account, choose one", "Compte par défaut, à choisir", "الحساب الافتراضي، اختر حسابًا"),
+ # api tokens: finance scopes and manager presets
+ ("nx.tok.preset.title", "Quick choice", "Choix rapide", "اختيار سريع"),
+ ("nx.tok.preset.financial", "Financial manager", "Responsable financier", "المدير المالي"),
+ ("nx.tok.preset.financialHint", "Payables, receivables, cash and bank, general ledger. Can book bills, record payments and post entries.", "Fournisseurs, clients, trésorerie et banque, grand livre. Peut saisir des factures, enregistrer des paiements et passer des écritures.", "الموردون، العملاء، الخزينة والبنك، دفتر الأستاذ. يمكنه تسجيل الفواتير والمدفوعات والقيود."),
+ ("nx.tok.preset.hr", "HR manager", "Responsable RH", "مدير الموارد البشرية"),
+ ("nx.tok.preset.hrHint", "Employees and payroll. Can save a month’s payroll.", "Salariés et paie. Peut enregistrer la paie d’un mois.", "الموظفون والرواتب. يمكنه حفظ رواتب الشهر."),
+ ("nx.tok.s.purchasesRead", "Read purchase orders.", "Lire les bons de commande.", "قراءة أوامر الشراء."),
+ ("nx.tok.s.purchasesWrite", "Create and edit purchase orders. Never delete.", "Créer et modifier des bons de commande. Aucune suppression.", "إنشاء وتعديل أوامر الشراء. بلا حذف."),
+ ("nx.tok.s.paymentsRead", "Read payments received and made.", "Lire les paiements reçus et émis.", "قراءة المدفوعات المستلمة والصادرة."),
+ ("nx.tok.s.paymentsWrite", "Record payments from customers and to suppliers, and cash entries. Moves no money. Never delete.", "Enregistrer les paiements clients et fournisseurs, et les mouvements de caisse. Ne déplace aucun argent. Aucune suppression.", "تسجيل مدفوعات العملاء والموردين وحركات الصندوق. لا ينقل أي أموال. بلا حذف."),
+ ("nx.tok.s.bankRead", "Read bank accounts, statements and their lines.", "Lire les comptes bancaires, les relevés et leurs lignes.", "قراءة الحسابات البنكية والكشوف وسطورها."),
+ ("nx.tok.s.bankWrite", "Import statements and match their lines to invoices, payments and expenses. Never delete.", "Importer des relevés et rapprocher leurs lignes des factures, paiements et dépenses. Aucune suppression.", "استيراد الكشوف ومطابقة سطورها مع الفواتير والمدفوعات والمصروفات. بلا حذف."),
+ ("nx.tok.s.ledgerWrite", "Post journal entries, fixed assets and depreciation. Never delete.", "Passer des écritures, des immobilisations et des amortissements. Aucune suppression.", "تسجيل القيود والأصول الثابتة والإهلاك. بلا حذف."),
 ]
 
 def main():

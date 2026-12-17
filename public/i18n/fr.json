@@ -5966,5 +5966,17 @@
   "nx.exa.failed": "Le compte n’a pas pu être changé",
   "nx.exa.usual": "Compte de charge habituel",
   "nx.exa.noUsual": "Aucun : à choisir sur chaque facture",
-  "nx.exa.defaulted": "Compte par défaut, à choisir"
+  "nx.exa.defaulted": "Compte par défaut, à choisir",
+  "nx.tok.preset.title": "Choix rapide",
+  "nx.tok.preset.financial": "Responsable financier",
+  "nx.tok.preset.financialHint": "Fournisseurs, clients, trésorerie et banque, grand livre. Peut saisir des factures, enregistrer des paiements et passer des écritures.",
+  "nx.tok.preset.hr": "Responsable RH",
+  "nx.tok.preset.hrHint": "Salariés et paie. Peut enregistrer la paie d’un mois.",
+  "nx.tok.s.purchasesRead": "Lire les bons de commande.",
+  "nx.tok.s.purchasesWrite": "Créer et modifier des bons de commande. Aucune suppression.",
+  "nx.tok.s.paymentsRead": "Lire les paiements reçus et émis.",
+  "nx.tok.s.paymentsWrite": "Enregistrer les paiements clients et fournisseurs, et les mouvements de caisse. Ne déplace aucun argent. Aucune suppression.",
+  "nx.tok.s.bankRead": "Lire les comptes bancaires, les relevés et leurs lignes.",
+  "nx.tok.s.bankWrite": "Importer des relevés et rapprocher leurs lignes des factures, paiements et dépenses. Aucune suppression.",
+  "nx.tok.s.ledgerWrite": "Passer des écritures, des immobilisations et des amortissements. Aucune suppression."
 }

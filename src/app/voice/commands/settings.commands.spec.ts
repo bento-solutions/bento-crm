@@ -94,6 +94,14 @@ describe('settings voice commands', () => {
     expect(ids('add the invoices write permission to the token')).toEqual(['settings.tokens.scope.add.invoicesWrite']);
     expect(ids('add the payroll permission to the token')).toEqual(['settings.tokens.scope.add.payrollRead']);
     expect(ids('remove the cash plan permission from the token')).toEqual(['settings.tokens.scope.remove.cashplanRead']);
+    expect(ids('add the ledger write permission to the token')).toEqual(['settings.tokens.scope.add.ledgerWrite']);
+    expect(ids('add the bank permission to the token')).toEqual(['settings.tokens.scope.add.bankRead']);
+    expect(ids('add the record payments permission to the token')).toEqual(['settings.tokens.scope.add.paymentsWrite']);
+    expect(ids('give the token financial manager access')).toEqual(['settings.tokens.preset.add.financial']);
+    expect(ids('grant the hr manager permissions to the token')).toEqual(['settings.tokens.preset.add.hr']);
+    expect(ids('remove the financial manager access from the token')).toEqual(['settings.tokens.preset.remove.financial']);
+    expect(ids("donne au jeton l'accès responsable financier", 'fr')).toEqual(['settings.tokens.preset.add.financial']);
+    expect(ids("accorde les permissions responsable rh au jeton", 'fr')).toEqual(['settings.tokens.preset.add.hr']);
     expect(ids('set the token expiry to ninety days')).toEqual(['settings.tokens.expiry']);
     expect(ids('copy the token')).toEqual(['settings.tokens.copy']);
     expect(ids('revoke the token Claude desktop')).toEqual(['settings.tokens.revoke']);

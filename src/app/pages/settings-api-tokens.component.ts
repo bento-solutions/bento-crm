@@ -20,6 +20,14 @@ interface ScopeOption {
   group: ScopeGroup;
   /** Any of these authorities on the user's role makes the scope grantable. */
   needs: string[];
+  /** Translation key of its description, when it is not 'tokens.scope.' + scope. */
+  text?: string;
+}
+
+/** A ready-made choice of scopes for a job. */
+interface Preset {
+  id: 'financial' | 'hr';
+  scopes: ApiScope[];
 }
 
 const SCOPE_GROUPS: ScopeGroup[] = ['whatsapp', 'crm', 'finance', 'payroll'];
@@ -37,10 +45,24 @@ const SCOPES: ScopeOption[] = [
   { scope: 'files:write', group: 'crm', needs: ['FILES_WRITE'] },
   { scope: 'invoices:read', group: 'finance', needs: ['INVOICES_READ'] },
   { scope: 'invoices:write', group: 'finance', needs: ['INVOICES_CREATE', 'INVOICES_WRITE'] },
-  { scope: 'ledger:read', group: 'finance', needs: ['LEDGER_READ'] },
+  { scope: 'purchases:read', group: 'finance', needs: ['PURCHASE_ORDERS_READ'], text: 'nx.tok.s.purchasesRead' },
+  { scope: 'purchases:write', group: 'finance', needs: ['PURCHASE_ORDERS_CREATE', 'PURCHASE_ORDERS_WRITE'], text: 'nx.tok.s.purchasesWrite' },
+  { scope: 'payments:read', group: 'finance', needs: ['PAYMENTS_READ'], text: 'nx.tok.s.paymentsRead' },
+  { scope: 'payments:write', group: 'finance', needs: ['PAYMENTS_CREATE', 'PAYMENTS_WRITE'], text: 'nx.tok.s.paymentsWrite' },
+  { scope: 'bank:read', group: 'finance', needs: ['PAYMENTS_READ'], text: 'nx.tok.s.bankRead' },
+  { scope: 'bank:write', group: 'finance', needs: ['PAYMENTS_WRITE'], text: 'nx.tok.s.bankWrite' },
   { scope: 'cashplan:read', group: 'finance', needs: ['PAYMENTS_READ'] },
+  { scope: 'ledger:read', group: 'finance', needs: ['LEDGER_READ'] },
+  { scope: 'ledger:write', group: 'finance', needs: ['LEDGER_WRITE'], text: 'nx.tok.s.ledgerWrite' },
   { scope: 'payroll:read', group: 'payroll', needs: ['LEDGER_READ'] },
   { scope: 'payroll:write', group: 'payroll', needs: ['LEDGER_WRITE'] },
+];
+
+/** Financial manager: payables, receivables, cash and bank, general ledger. HR manager: employees and payroll. */
+const PRESETS: Preset[] = [
+  { id: 'financial', scopes: ['partners:read', 'partners:write', 'invoices:read', 'invoices:write', 'purchases:read', 'purchases:write',
+    'payments:read', 'payments:write', 'bank:read', 'bank:write', 'cashplan:read', 'ledger:read', 'ledger:write', 'files:read', 'files:write'] },
+  { id: 'hr', scopes: ['payroll:read', 'payroll:write'] },
 ];
 
 /**
@@ -100,6 +122,21 @@ const SCOPES: ScopeOption[] = [
                   <input class="field" [placeholder]="'tokens.namePlaceholder' | translate"
                     [ngModel]="name()" (ngModelChange)="name.set($event)" maxlength="100" />
                 </label>
+                @if (presets().length) {
+                  <div role="group" [attr.aria-label]="'nx.tok.preset.title' | translate">
+                    <span class="field-label">{{ 'nx.tok.preset.title' | translate }}</span>
+                    <div class="grid gap-1 min-[640px]:grid-cols-2">
+                      @for (p of presets(); track p.id) {
+                        <button type="button" class="flex items-start gap-3 rounded-[12px] border-0 px-4 py-3 text-start" [class]="p.on ? 'bg-black text-white' : 'bg-white text-black'"
+                          [attr.aria-pressed]="p.on" (click)="setPreset(p.id, !p.on)">
+                          <app-icon [name]="p.id === 'hr' ? 'badge' : 'account_balance'" [size]="22" />
+                          <span><span class="block text-[13px] font-semibold">{{ ('nx.tok.preset.' + p.id) | translate }}</span>
+                            <span class="block text-[12px] opacity-70">{{ ('nx.tok.preset.' + p.id + 'Hint') | translate }}</span></span>
+                        </button>
+                      }
+                    </div>
+                  </div>
+                }
                 <fieldset class="m-0 grid gap-1 border-0 p-0">
                   <legend class="field-label p-0">{{ 'tokens.scopes' | translate }}</legend>
                   @for (group of grantableGroups(); track group.id) {
@@ -109,7 +146,7 @@ const SCOPES: ScopeOption[] = [
                         <input type="checkbox" class="mt-1 accent-black" [checked]="scopes().has(opt.scope)" (change)="toggleScope(opt.scope)" />
                         <span>
                           <span class="block text-[13px] font-semibold"><code class="font-mono" dir="ltr">{{ opt.scope }}</code></span>
-                          <span class="text-[12px] text-secondary">{{ ('tokens.scope.' + opt.scope) | translate }}</span>
+                          <span class="text-[12px] text-secondary">{{ (opt.text ?? 'tokens.scope.' + opt.scope) | translate }}</span>
                         </span>
                       </label>
                     }
@@ -203,6 +240,22 @@ export class SettingsApiTokensComponent implements OnInit {
   protected grantableGroups = computed(() => SCOPE_GROUPS
     .map(id => ({ id, options: this.grantable().filter(o => o.group === id) }))
     .filter(g => g.options.length > 0));
+
+  /** The ready-made choices this role can grant something of, and whether all of it is ticked. */
+  protected presets = computed(() => PRESETS
+    .map(p => ({ id: p.id, scopes: p.scopes.filter(s => this.grantable().some(g => g.scope === s)) }))
+    .filter(p => p.scopes.length > 0)
+    .map(p => ({ ...p, on: p.scopes.every(s => this.scopes().has(s)) })));
+
+  /** Ticks or unticks everything a ready-made choice holds; the boxes below stay editable. */
+  setPreset(id: string, on: boolean): boolean {
+    const preset = this.presets().find(p => p.id === id);
+    if (!preset) return false;
+    const next = new Set(this.scopes());
+    for (const s of preset.scopes) if (on) next.add(s); else next.delete(s);
+    this.scopes.set(next);
+    return true;
+  }
 
   ngOnInit(): void {
     this.reload();
@@ -310,6 +363,10 @@ export class SettingsApiTokensComponent implements OnInit {
       this.formOpen();
       if (!this.grantable().some(g => g.scope === scope)) throw new VoiceError('nx.stb.voice.tokScopeDenied', { scope: String(scope) });
       if (this.scopes().has(scope as ApiScope) !== (on === true)) this.toggleScope(scope as ApiScope);
+    },
+    'settings.tokens.preset': (id, on) => {
+      this.formOpen();
+      if (!this.setPreset(String(id), on === true)) throw new VoiceError('nx.stb.voice.tokScopeDenied', { scope: this.i18n.t('nx.tok.preset.' + id) });
     },
     'settings.tokens.expiry': days => {
       if (!this.expiryChoices.includes(Number(days))) throw new VoiceError('nx.stb.voice.tokExpiry');

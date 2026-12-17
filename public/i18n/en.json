@@ -5966,5 +5966,17 @@
   "nx.exa.failed": "The account could not be changed",
   "nx.exa.usual": "Usual expense account",
   "nx.exa.noUsual": "None: choose on each bill",
-  "nx.exa.defaulted": "Default account, choose one"
+  "nx.exa.defaulted": "Default account, choose one",
+  "nx.tok.preset.title": "Quick choice",
+  "nx.tok.preset.financial": "Financial manager",
+  "nx.tok.preset.financialHint": "Payables, receivables, cash and bank, general ledger. Can book bills, record payments and post entries.",
+  "nx.tok.preset.hr": "HR manager",
+  "nx.tok.preset.hrHint": "Employees and payroll. Can save a month’s payroll.",
+  "nx.tok.s.purchasesRead": "Read purchase orders.",
+  "nx.tok.s.purchasesWrite": "Create and edit purchase orders. Never delete.",
+  "nx.tok.s.paymentsRead": "Read payments received and made.",
+  "nx.tok.s.paymentsWrite": "Record payments from customers and to suppliers, and cash entries. Moves no money. Never delete.",
+  "nx.tok.s.bankRead": "Read bank accounts, statements and their lines.",
+  "nx.tok.s.bankWrite": "Import statements and match their lines to invoices, payments and expenses. Never delete.",
+  "nx.tok.s.ledgerWrite": "Post journal entries, fixed assets and depreciation. Never delete."
 }

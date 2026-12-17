@@ -1,2 +1,2 @@
 // Written by the i18n-nx script: a fingerprint of public/i18n/*.json, so cached copies are never reused after a change.
-export const I18N_VERSION = 'e9dc1df20827';
+export const I18N_VERSION = 'dc6803854d01';
