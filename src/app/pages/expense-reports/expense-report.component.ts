@@ -94,6 +94,9 @@ function monthBounds(): { from: string; to: string } {
             <button type="button" class="btn btn-black btn-sm" [disabled]="busy() || !headerValid() || !r.lines.length || linesMissingCostCenter()" (click)="post()"
                     [attr.title]="r.lines.length ? (linesMissingCostCenter() ? ('expenseReports.linesMissingCostCenter' | translate) : null) : ('expenseReports.postNeedsLines' | translate)"><app-icon name="task_alt" [size]="16" /> {{ 'expenseReports.post' | translate }}</button>
           }
+          @if (deletable()) {
+            <button type="button" class="btn btn-white btn-sm text-danger" data-testid="delete-report" [disabled]="busy()" (click)="deleteReport()"><app-icon name="delete" [size]="16" /> {{ 'nx.tdoc.rep.delete' | translate }}</button>
+          }
           @if (r.status === 'POSTED' && canWrite()) {
             <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="unpost()"><app-icon name="undo" [size]="16" /> {{ 'expenseReports.unpost' | translate }}</button>
             <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="openReimburse()"><app-icon name="payments" [size]="16" /> {{ 'expenseReports.reimburse' | translate }}</button>
@@ -365,6 +368,8 @@ export class ExpenseReportComponent implements OnInit {
   users = computed(() => this.state.users().filter(u => u.isActive !== false));
   /** Lines and header can change only on a draft (or a report not saved yet). */
   editable = computed(() => this.canWrite() && (!this.report() || this.report()!.status === 'DRAFT'));
+  /** A cancelled report goes only when it never got a number: a numbered one explains its place in the sequence. */
+  deletable = computed(() => { const r = this.report(); return !!r && r.status === 'CANCELLED' && !r.number && this.canWrite(); });
   pageTitle = computed(() => {
     const r = this.report();
     if (!r) return this.i18n.t('expenseReports.new');
@@ -512,6 +517,23 @@ export class ExpenseReportComponent implements OnInit {
     const r = this.report();
     if (!r || !(await this.confirm.ask({ title: this.i18n.t('expenseReports.cancelConfirm'), danger: true, confirmLabel: this.i18n.t('expenseReports.cancelReport') }))) return;
     this.run(this.api.cancel(r.id), 'expenseReports.cancelled');
+  }
+
+  async deleteReport(): Promise<void> {
+    const r = this.report();
+    if (!r || !(await this.confirm.ask({
+      title: this.i18n.t('nx.tdoc.rep.deleteConfirm'), message: this.i18n.t('nx.tdoc.rep.deleteConfirmText'),
+      danger: true, confirmLabel: this.i18n.t('nx.tdoc.rep.delete'),
+    }))) return;
+    this.busy.set(true);
+    this.api.remove(r.id).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.toast.show(this.i18n.t('nx.tdoc.rep.deleted'), { type: 'success' });
+        this.router.navigate(['/finance/expense-reports'], { replaceUrl: true });
+      },
+      error: e => this.fail(e),
+    });
   }
 
   openReimburse(): void {
@@ -718,6 +740,11 @@ export class ExpenseReportComponent implements OnInit {
     },
     'expenseReport.unpost': () => { this.inState('POSTED'); if (!this.canWrite()) return; void this.unpost(); },
     'expenseReport.cancel': () => { this.inState('DRAFT'); this.draft(); void this.cancelReport(); },
+    'expenseReport.delete': () => {
+      this.inState('CANCELLED');
+      if (!this.deletable()) throw new VoiceError('nx.tdoc.voice.notInThisState');
+      void this.deleteReport();
+    },
     'expenseReport.reimburse': () => { this.inState('POSTED'); if (!this.canWrite()) return; this.openReimburse(); },
     'expenseReport.pdf': () => this.downloadPdf(this.inState('POSTED', 'REIMBURSED')),
   }));

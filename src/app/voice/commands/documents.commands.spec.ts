@@ -39,6 +39,7 @@ describe('documents voice commands', () => {
     expect(ids('add an expense to the report')).toEqual(['expenseReport.line.add']);
     expect(ids('submit this expense report')).toEqual(['expenseReport.post']);
     expect(ids('reject the expense report')).toEqual(['expenseReport.cancel']);
+    expect(ids('delete this expense report')).toEqual(['expenseReport.delete']);
     expect(ids('reimburse the employee')).toEqual(['expenseReport.reimburse']);
     expect(ids('open the statement of the customer Atlas Motors')).toEqual(['balances.open.customer']);
     expect(ids('show the supplier account statement for Maroc Telecom')).toEqual(['balances.open.supplier']);
@@ -51,6 +52,7 @@ describe('documents voice commands', () => {
     expect(ids('crée une note de frais', 'fr')).toEqual(['expenseReport.new']);
     expect(ids('affiche les notes de frais remboursées', 'fr')).toEqual(['expenseReport.filter.REIMBURSED']);
     expect(ids('comptabilise la note de frais', 'fr')).toEqual(['expenseReport.post']);
+    expect(ids('supprime cette note de frais', 'fr')).toEqual(['expenseReport.delete']);
     expect(ids('rembourse cette note de frais', 'fr')).toEqual(['expenseReport.reimburse']);
     expect(ids('ouvre le relevé de compte du client Atlas Motors', 'fr')).toEqual(['balances.open.customer']);
     expect(ids('exporte les soldes fournisseurs en excel', 'fr')).toEqual(['balances.export.supplier']);

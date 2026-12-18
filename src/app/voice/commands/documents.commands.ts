@@ -262,6 +262,15 @@ export function documentsCommands(): VoiceCommand[] {
       run: ctx => ctx.call('expenseReport.cancel'),
     },
     {
+      // Only a cancelled report that never got a number; the page asks before deleting.
+      id: 'expenseReport.delete', module: 'documents', authority: 'PAYMENTS_CREATE',
+      phrases: {
+        en: [`[delete|remove|erase] ${EN_THIS} expense report`],
+        fr: [`[supprime|supprimer|supprimez|efface|effacer] ${FR_THIS} note de frais`],
+      },
+      run: ctx => ctx.call('expenseReport.delete'),
+    },
+    {
       id: 'expenseReport.reimburse', module: 'documents', authority: 'PAYMENTS_CREATE',
       phrases: {
         en: [`[reimburse|repay|pay back] ${EN_THIS} expense report`, 'reimburse the employee'],
