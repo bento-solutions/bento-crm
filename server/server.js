@@ -12,6 +12,19 @@ const app = express();
 app.disable('x-powered-by');
 app.use(compression());
 
+// A business app behind a sign-in: none of it belongs in a search index. The header goes on every
+// response, API included, because shared documents are not HTML and cannot carry a robots tag.
+app.use((req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
+
+// Crawling stays allowed on purpose: a crawler that robots.txt turns away never sees the noindex
+// above and may go on listing the address.
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain').set('Cache-Control', 'no-cache').send('User-agent: *\nAllow: /\n');
+});
+
 // Anything under /api/* is a backend concern — proxy it, never fall back to index.html.
 // Mounted at root (not app.use('/api', ...)) so Express doesn't strip the /api
 // prefix from req.url before the proxy sees it — the backend's Spring context-path
