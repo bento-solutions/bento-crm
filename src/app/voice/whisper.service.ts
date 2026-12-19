@@ -69,9 +69,12 @@ export class WhisperService {
     return this.ready;
   }
 
-  /** Opens the microphone and starts recording. Rejects when the user refuses the microphone. */
-  async start(): Promise<void> {
-    void this.load().catch(() => undefined);
+  /**
+   * Opens the microphone and starts recording. Rejects when the user refuses the microphone.
+   * The model loads meanwhile, unless the server transcribes (it then loads only if that fails).
+   */
+  async start(loadModel = true): Promise<void> {
+    if (loadModel) void this.load().catch(() => undefined);
     if (this.closeTimer) { clearTimeout(this.closeTimer); this.closeTimer = null; }
     // Opening the microphone takes a few tenths of a second: a stream kept from the last command starts at once.
     if (!this.stream?.active) this.stream = await openMic();

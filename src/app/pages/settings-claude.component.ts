@@ -82,6 +82,7 @@ import { TalkKeyService, mouseCode, reservedKey, talkKeyName } from '../voice/ta
             }
           }
           <p class="text-[12px] text-secondary">{{ 'nx.claude.settings.privacy' | translate }}</p>
+          @if (claude.transcription()) { <p class="text-[12px] text-secondary">{{ 'nx.claude.settings.speechSent' | translate }}</p> }
         </section>
 
         <section class="card grid gap-3 px-5 py-4">

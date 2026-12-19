@@ -5501,6 +5501,7 @@
   "nx.claude.settings.save": "Save",
   "nx.claude.settings.saved": "Saved",
   "nx.claude.settings.privacy": "Requests and the Bento data needed to answer them are sent to the AI provider chosen by your organization. The assistant never deletes, pays, emails or files taxes, and changes nothing without your confirmation.",
+  "nx.claude.settings.speechSent": "What you say while holding the push-to-talk key is sent to the server, which has it written down by ElevenLabs. Bento does not keep the recording.",
   "nx.claude.health.off": "The AI assistant is switched off for your organization.",
   "nx.claude.health.checking": "Checking…",
   "nx.claude.health.ready": "The AI assistant answers you: hold your push-to-talk key and speak.",

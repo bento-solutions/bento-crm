@@ -7,6 +7,7 @@ import { VoiceSemantics } from './voice-semantics.service';
 import { VoiceRegistry } from './voice-registry.service';
 import { VoiceLang, VoiceStep, VoiceSuggestion, normalize } from './voice-parser';
 import { WhisperService } from './whisper.service';
+import { ServerSpeech } from './server-speech.service';
 import { claudeRequest } from './voice-claude';
 
 export type VoicePhase = 'idle' | 'listening' | 'transcribing' | 'review' | 'running' | 'done' | 'nomatch' | 'error' | 'claude';
@@ -20,10 +21,11 @@ const YES = new Set(['confirm', 'yes', 'ok', 'okay', 'go ahead', 'do it', 'confi
 const NO = new Set(['cancel', 'no', 'stop', 'never mind', 'annule', 'annuler', 'non', 'laisse tomber']);
 const MIN_KEY = 'bento_next_voice_minimized';
 
-/** Push-to-talk voice commands: record, transcribe with Whisper, match against the command list, run. */
+/** Push-to-talk voice commands: record, transcribe (on the server when it is set up, else with Whisper here), match against the command list, run. */
 @Injectable({ providedIn: 'root' })
 export class VoiceService {
   private whisper = inject(WhisperService);
+  private server = inject(ServerSpeech);
   private registry = inject(VoiceRegistry);
   private i18n = inject(TranslationService);
   private semantics = inject(VoiceSemantics);
@@ -101,7 +103,7 @@ export class VoiceService {
     // The similarity model loads while the first sentence is spoken; it is only needed when no phrasing matches.
     void this.semantics.prepare(this.registry.grammar(), this.lang()).catch(() => undefined);
     try {
-      await this.whisper.start();
+      await this.whisper.start(!this.server.available());
       // Released before the microphone opened: nothing to transcribe.
       if (!this.held) { this.whisper.release(); this.phase.set(before === 'review' || before === 'claude' ? before : 'idle'); }
     } catch {
@@ -121,11 +123,19 @@ export class VoiceService {
     try {
       const audio = await this.whisper.stop();
       if (!audio) { this.phase.set(pending ? 'review' : this.claude.phase() !== 'idle' ? 'claude' : 'idle'); return; }
-      const language = this.i18n.currentLang() === 'fr' ? 'french' : this.i18n.currentLang() === 'en' ? 'english' : null;
-      await this.handle(await this.whisper.transcribe(audio, language), pending);
+      await this.handle(await this.recognise(audio), pending);
     } catch {
       this.fail(this.whisper.model() === 'failed' ? 'nx.voice.modelFailed' : 'nx.voice.failed');
     }
+  }
+
+  /** What was said: from the server when it transcribes for this person, from Whisper otherwise or when that fails. */
+  private async recognise(audio: Float32Array): Promise<string> {
+    const lang = this.i18n.currentLang();
+    if (this.server.available()) {
+      try { return await this.server.transcribe(audio, lang); } catch { /* Whisper takes over */ }
+    }
+    return this.whisper.transcribe(audio, lang === 'fr' ? 'french' : lang === 'en' ? 'english' : null);
   }
 
   /** Matches a sentence and runs it, or asks for the confirm when it changes data. */

@@ -91,6 +91,8 @@ export class ClaudeAssistantService {
   private state = inject(CrmStateService);
 
   readonly health = signal<ClaudeHealth>('checking');
+  /** The server transcribes this person's push-to-talk recordings; otherwise the browser does. */
+  readonly transcription = signal(false);
   readonly phase = signal<ClaudePhase>('idle');
   /** What was asked, as sent. */
   readonly asked = signal('');
@@ -124,7 +126,7 @@ export class ClaudeAssistantService {
 
   constructor() {
     // Asked again at every sign-in (another person, another organization).
-    effect(() => { if (this.state.isAuthenticated() && this.state.currentUserId()) void this.check(); else this.health.set('off'); });
+    effect(() => { if (this.state.isAuthenticated() && this.state.currentUserId()) void this.check(); else { this.health.set('off'); this.transcription.set(false); } });
   }
 
   /** The voice bar offers its commands, so the assistant can have them run on screen as if they had been said.
@@ -178,13 +180,16 @@ export class ClaudeAssistantService {
    */
   async check(): Promise<ClaudeHealth> {
     let result: ClaudeHealth;
+    let transcription = false;
     try {
-      const s = await firstValueFrom(this.http.get<{ access: string }>(`${this.base()}/status`));
+      const s = await firstValueFrom(this.http.get<{ access: string; transcription?: boolean }>(`${this.base()}/status`));
       result = ACCESS[s.access] ?? 'off';
+      transcription = s.transcription === true;
     } catch {
       result = 'offline';
     }
     this.health.set(result);
+    this.transcription.set(transcription);
     return result;
   }
 

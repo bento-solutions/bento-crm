@@ -5501,6 +5501,7 @@
   "nx.claude.settings.save": "Enregistrer",
   "nx.claude.settings.saved": "Enregistré",
   "nx.claude.settings.privacy": "Les demandes et les données de Bento nécessaires pour y répondre sont envoyées au fournisseur d'IA choisi par votre organisation. L'assistant ne supprime, ne paie, n'envoie d'e-mail ni ne déclare d'impôts, et ne modifie rien sans votre confirmation.",
+  "nx.claude.settings.speechSent": "Ce que vous dites en maintenant la touche pour parler est envoyé au serveur, qui le fait transcrire par ElevenLabs. Bento ne conserve pas l'enregistrement.",
   "nx.claude.health.off": "L'assistant IA est désactivé pour votre organisation.",
   "nx.claude.health.checking": "Vérification…",
   "nx.claude.health.ready": "L'assistant IA vous répond : maintenez votre touche pour parler et parlez.",
