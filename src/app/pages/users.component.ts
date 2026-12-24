@@ -113,9 +113,12 @@ const ROLE_IDS: RoleId[] = ['admin', 'manager', 'salesperson', 'support', 'viewe
                       <td class="whitespace-nowrap text-end">
                         @if (canWrite() && isOutstanding(invite)) {
                           <div class="flex items-center justify-end gap-1">
-                            <button type="button" class="btn btn-white btn-sm" (click)="copyInvitationLink(invite)" [attr.title]="'nx.sta.users.copyLinkTitle' | translate">
-                              <app-icon name="content_copy" [size]="14" />{{ (copiedInviteId() === invite.id ? 'nx.sta.users.copied' : 'nx.sta.users.copyLink') | translate }}
-                            </button>
+                            <!-- The server only sends the link to someone who could have sent this invitation. -->
+                            @if (invitationLink(invite)) {
+                              <button type="button" class="btn btn-white btn-sm" (click)="copyInvitationLink(invite)" [attr.title]="'nx.sta.users.copyLinkTitle' | translate">
+                                <app-icon name="content_copy" [size]="14" />{{ (copiedInviteId() === invite.id ? 'nx.sta.users.copied' : 'nx.sta.users.copyLink') | translate }}
+                              </button>
+                            }
                             <button type="button" class="btn btn-white btn-sm" (click)="editInvitation(invite)">{{ 'nx.sta.edit' | translate }}</button>
                             <button type="button" class="btn btn-white btn-sm" (click)="resendInvitation(invite.id)">{{ 'nx.sta.users.resend' | translate }}</button>
                             @if (revokeConfirmId() === invite.id) {
@@ -544,8 +547,13 @@ export class UsersComponent {
     return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
+  /** The link to pass on, or null when the server kept it from this user. */
+  invitationLink(invite: InvitationDto): string | null {
+    return invite.invitation_url || (invite.token ? `${window.location.origin}/invite/accept?token=${invite.token}` : null);
+  }
+
   copyInvitationLink(invite: InvitationDto) {
-    const link = invite.invitation_url || (invite.token ? `${window.location.origin}/invite/accept?token=${invite.token}` : null);
+    const link = this.invitationLink(invite);
     if (link) {
       navigator.clipboard.writeText(link).then(() => {
         this.copiedInviteId.set(invite.id);
@@ -558,9 +566,6 @@ export class UsersComponent {
       }).catch(() => {
         this.toast.show(this.i18n.t('nx.sta.users.linkCopyFailed'), { type: 'error' });
       });
-    } else {
-      this.resendInvitation(invite.id);
-      this.toast.show(this.i18n.t('nx.sta.users.linkFresh'), { type: 'info' });
     }
   }
 
@@ -751,7 +756,12 @@ export class UsersComponent {
     'users.invitation.edit': async name => { this.needWrite(); this.editInvitation(await this.invitationNamed(name)); },
     'users.invitation.resend': async name => { this.needWrite(); this.resendInvitation((await this.invitationNamed(name)).id); },
     'users.invitation.revoke': async name => { this.needWrite(); this.executeRevoke((await this.invitationNamed(name)).id); },
-    'users.invitation.copy': async name => { this.needWrite(); this.copyInvitationLink(await this.invitationNamed(name)); },
+    'users.invitation.copy': async name => {
+      this.needWrite();
+      const invite = await this.invitationNamed(name);
+      if (!this.invitationLink(invite)) throw new VoiceError('nx.sta.voice.notAllowed');
+      this.copyInvitationLink(invite);
+    },
     'users.invitations.resolved': show => this.showResolvedInvitations.set(show === true),
   }));
 }

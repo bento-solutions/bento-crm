@@ -4505,7 +4505,6 @@
   "nx.sta.users.inv.sent": "sent {{n}}×",
   "nx.sta.users.linkCopied": "Invitation link copied to clipboard",
   "nx.sta.users.linkCopyFailed": "Failed to copy link to clipboard",
-  "nx.sta.users.linkFresh": "Fresh invitation link generated. You can now copy it.",
   "nx.sta.users.searchPlaceholder": "Search by name or email…",
   "nx.sta.users.searchLabel": "Search users",
   "nx.sta.users.filterRole": "Filter by role",

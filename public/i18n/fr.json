@@ -4505,7 +4505,6 @@
   "nx.sta.users.inv.sent": "envoyée {{n}}×",
   "nx.sta.users.linkCopied": "Lien d'invitation copié dans le presse-papiers",
   "nx.sta.users.linkCopyFailed": "Impossible de copier le lien dans le presse-papiers",
-  "nx.sta.users.linkFresh": "Nouveau lien d'invitation généré. Vous pouvez maintenant le copier.",
   "nx.sta.users.searchPlaceholder": "Rechercher par nom ou e-mail…",
   "nx.sta.users.searchLabel": "Rechercher des utilisateurs",
   "nx.sta.users.filterRole": "Filtrer par rôle",

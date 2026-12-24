@@ -1710,7 +1710,6 @@ T = [
  ("nx.sta.users.inv.sent", "sent {{n}}×", "envoyée {{n}}×", "أُرسلت {{n}}×"),
  ("nx.sta.users.linkCopied", "Invitation link copied to clipboard", "Lien d'invitation copié dans le presse-papiers", "تم نسخ رابط الدعوة إلى الحافظة"),
  ("nx.sta.users.linkCopyFailed", "Failed to copy link to clipboard", "Impossible de copier le lien dans le presse-papiers", "تعذّر نسخ الرابط إلى الحافظة"),
- ("nx.sta.users.linkFresh", "Fresh invitation link generated. You can now copy it.", "Nouveau lien d'invitation généré. Vous pouvez maintenant le copier.", "تم إنشاء رابط دعوة جديد. يمكنك نسخه الآن."),
  ("nx.sta.users.searchPlaceholder", "Search by name or email…", "Rechercher par nom ou e-mail…", "ابحث بالاسم أو البريد الإلكتروني…"),
  ("nx.sta.users.searchLabel", "Search users", "Rechercher des utilisateurs", "البحث عن مستخدمين"),
  ("nx.sta.users.filterRole", "Filter by role", "Filtrer par rôle", "تصفية حسب الدور"),
