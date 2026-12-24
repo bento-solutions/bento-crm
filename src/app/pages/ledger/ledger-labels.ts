@@ -26,8 +26,11 @@ export function sourceLabel(i18n: TranslationService, s: string | null | undefin
 
 export const ACCOUNT_CLASSES = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/** Where the document behind an automatic entry lives, for the source link; null when it has no screen. */
-export function sourceRoute(s: string | null | undefined, id?: string | null): { path: string; query: Record<string, string> } | null {
+/**
+ * Where the document behind an automatic entry lives, for the source link; null when it has no screen. readsPayroll:
+ * whether the user holds PAYROLL_READ; without it the Payroll page would send them home, so the link stays in the ledger.
+ */
+export function sourceRoute(s: string | null | undefined, id: string | null | undefined, readsPayroll: boolean): { path: string; query: Record<string, string> } | null {
   switch (s) {
     case 'EXPENSE_REPORT':
     case 'EXPENSE_REPORT_REIMB': return { path: id ? `/finance/expense-reports/${id}` : '/finance/expense-reports', query: {} };
@@ -44,7 +47,8 @@ export function sourceRoute(s: string | null | undefined, id?: string | null): {
     case 'VAT_SETTLEMENT': return { path: '/ledger', query: { tab: 'vat' } };
     case 'STOCK_CHANGE':
     case 'YEAR_END': return { path: '/ledger', query: { tab: 'closing' } };
-    case 'PAYROLL': return { path: '/ledger', query: { tab: 'payroll' } };
+    // A calculated month opens on its breakdown (the payroll page resolves the run); a typed run shows the runs.
+    case 'PAYROLL': return !readsPayroll ? { path: '/ledger', query: { tab: 'payroll' } } : { path: '/payroll', query: id ? { tab: 'runs', payrollRun: id } : { tab: 'runs' } };
     case 'DELIVERY_NOTE': return { path: '/finance/delivery-notes', query: {} };
     case 'CUTOFF':
     case 'CUTOFF_REVERSAL': return { path: '/ledger', query: { tab: 'cutoff' } };

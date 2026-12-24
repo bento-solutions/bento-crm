@@ -16,7 +16,7 @@ describe('heard wrong', () => {
     const found = soundAlike('The leads customer, which name is ABC consulting.', grammar, 'en');
     expect(found?.parsed.steps.map(s => s.command.id)).toEqual(['partners.delete']);
     expect(found?.parsed.steps[0].slots['name']).toBe('ABC consulting');
-  });
+  }, 30000); // the sound-alike search tries every command: slow when the whole suite runs in parallel
 
   it('accepts ways of introducing a name without any rescue', () => {
     for (const said of ['delete the customer whose name is ABC consulting', 'delete customer named ABC consulting', 'delete the customer called ABC consulting']) {

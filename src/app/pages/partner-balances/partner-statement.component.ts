@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
+import { CrmStateService } from '../../services/crm-state.service';
 import { ApiService } from '../../services/api.service';
 import {
   AGING_KEYS, PartnerSide, PartnerStatement, StatementLine, StatementsApi, agingBucket,
@@ -221,6 +222,7 @@ export class PartnerStatementComponent {
   private files = inject(ApiService);
   private toast = inject(ToastService);
   private i18n = inject(TranslationService);
+  private state = inject(CrmStateService);
 
   partnerId = input.required<string>();
   type = input.required<PartnerSide>();
@@ -314,11 +316,11 @@ export class PartnerStatementComponent {
   }
 
   docRoute(l: StatementLine): { path: string; query: Record<string, string> } | null {
-    return sourceRoute(l.sourceType);
+    return sourceRoute(l.sourceType, null, this.state.hasAuthority('PAYROLL_READ'));
   }
 
   docTypeRoute(type: string): { path: string; query: Record<string, string> } | null {
-    return sourceRoute((type ?? '').toUpperCase());
+    return sourceRoute((type ?? '').toUpperCase(), null, this.state.hasAuthority('PAYROLL_READ'));
   }
 
   bucket(days: number): string { return agingBucket(days); }

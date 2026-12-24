@@ -36,7 +36,7 @@ export const routes: Routes = [
   { path: 'inbox-documents', canActivate: [authGuard, authorityGuard('INVOICES_READ', 'PAYMENTS_READ')], loadComponent: () => import('./pages/inbound-documents.component').then(m => m.InboundDocumentsComponent) },
   { path: 'm/:key', canActivate: [authGuard], loadComponent: () => import('./pages/module-hub.component').then(m => m.ModuleHubComponent) },
   { path: 'bank', canActivate: [authGuard, authorityGuard('PAYMENTS_READ')], loadComponent: () => import('./pages/bank.component').then(m => m.BankComponent) },
-  { path: 'payroll', canActivate: [authGuard, authorityGuard('LEDGER_READ')], loadComponent: () => import('./pages/payroll.component').then(m => m.PayrollComponent) },
+  { path: 'payroll', canActivate: [authGuard, authorityGuard('HR_READ', 'PAYROLL_READ', 'SELF_SERVICE')], loadComponent: () => import('./pages/payroll.component').then(m => m.PayrollComponent) },
   { path: 'cash-plan', canActivate: [authGuard, authorityGuard('PAYMENTS_READ')], loadComponent: () => import('./pages/cash-plan.component').then(m => m.CashPlanComponent) },
   { path: 'ledger', canActivate: [authGuard, authorityGuard('LEDGER_READ')], loadComponent: () => import('./pages/ledger.component').then(m => m.LedgerComponent) },
   // General ledger phase 4: customer and supplier balances (Accounts Receivable / Payable) and a partner's statement.
@@ -76,6 +76,7 @@ export const routes: Routes = [
       { path: 'stock', loadComponent: () => import('./pages/settings-stock.component').then(m => m.SettingsStockComponent) },
       { path: 'invoice-template', loadComponent: () => import('./pages/settings-invoice-template.component').then(m => m.SettingsInvoiceTemplateComponent) },
       { path: 'claude-assistant', loadComponent: () => import('./pages/settings-claude.component').then(m => m.SettingsClaudeComponent) },
+      { path: 'access', canActivate: [authorityGuard('ACCESS_MANAGE')], loadComponent: () => import('./pages/settings-access.component').then(m => m.SettingsAccessComponent) },
       { path: 'api-tokens', canActivate: [authorityGuard('API_TOKENS_MANAGE')], loadComponent: () => import('./pages/settings-api-tokens.component').then(m => m.SettingsApiTokensComponent) },
       { path: 'brands', canActivate: [authorityGuard('PARTNERS_WRITE')], loadComponent: () => import('./pages/settings-brands.component').then(m => m.SettingsBrandsComponent) },
       { path: 'categories', canActivate: [authorityGuard('TICKETS_WRITE', 'TASKS_WRITE')], loadComponent: () => import('./pages/settings-categories.component').then(m => m.SettingsCategoriesComponent) }

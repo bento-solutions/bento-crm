@@ -182,6 +182,11 @@ export const CRM_ROLES: CrmRole[] = [
   }
 ];
 
+/** Pseudo-right for hasAuthority(): the user manages someone in Hierarchies (/auth/me team_manager). */
+export const TEAM_MANAGER = 'TEAM_MANAGER';
+/** Pseudo-right for hasAuthority(): the user follows an opening as hiring manager (/auth/me hiring_manager). */
+export const HIRING_MANAGER = 'HIRING_MANAGER';
+
 // Mirrors the backend's Permission.forRole() (com.bento.crm.common.model.Permission) exactly,
 // authority name for authority name, so the UI can proactively hide/disable actions the backend
 // would 403 on instead of only finding out after the request round-trips. There is no endpoint
@@ -207,7 +212,8 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'WHATSAPP_ADMIN',
     'API_TOKENS_MANAGE',
-    'LEDGER_READ', 'LEDGER_WRITE', 'LEDGER_CLOSE',
+    'LEDGER_READ', 'LEDGER_WRITE', 'LEDGER_CLOSE', 'PAYROLL_SETTINGS_WRITE',
+    'HR_READ', 'HR_WRITE', 'PAYROLL_READ', 'PAYROLL_WRITE', 'SELF_SERVICE', 'ACCESS_MANAGE',
     'ADMIN_ACCESS'
   ]),
   manager: new Set([
@@ -228,7 +234,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
     'API_TOKENS_MANAGE',
-    'LEDGER_READ', 'LEDGER_WRITE'
+    'LEDGER_READ', 'LEDGER_WRITE', 'SELF_SERVICE'
   ]),
   salesperson: new Set([
     'PARTNERS_READ', 'PARTNERS_CREATE', 'PARTNERS_WRITE',
@@ -239,7 +245,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'GROUPS_READ',
     'FILES_READ', 'FILES_WRITE',
     'ANALYTICS_READ',
-    'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
+    'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'SELF_SERVICE',
     'API_TOKENS_MANAGE'
   ]),
   support: new Set([
@@ -249,7 +255,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'GROUPS_READ',
     'FILES_READ', 'FILES_WRITE',
     'ANALYTICS_READ',
-    'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
+    'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'SELF_SERVICE',
     'API_TOKENS_MANAGE'
   ]),
   viewer: new Set([
@@ -257,7 +263,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'TICKETS_READ', 'TASKS_READ', 'GROUPS_READ',
     'FILES_READ',
     'ANALYTICS_READ',
-    'WHATSAPP_READ'
+    'WHATSAPP_READ', 'SELF_SERVICE'
   ])
 };
 
@@ -1254,7 +1260,12 @@ export class CrmStateService {
 
   currentUserPermissions = computed(() => {
     const user = this.users().find(u => u.id === this.currentUserId());
-    return CRM_ROLES.find(r => r.id === user?.roleId)?.permissions ?? {
+    const perms = CRM_ROLES.find(r => r.id === user?.roleId)?.permissions;
+    const server = this.serverAuthorities();
+    // With a job role the server's rights decide: users and teams follow their access roles, not the Bento role.
+    // canManageUsers opens the Users page, which USERS_READ may read (managers); its edit actions check USERS_WRITE.
+    if (perms && server) return { ...perms, canManageUsers: server.has('USERS_READ'), canManageTeams: server.has('TEAMS_WRITE') };
+    return perms ?? {
       canManageUsers: false,
       canManageTeams: false,
       canManageRoles: false,
@@ -1272,13 +1283,33 @@ export class CrmStateService {
    */
   currentUserStatus = signal<'pending' | 'loaded' | 'failed'>('pending');
 
+  /**
+   * The rights the server says this session carries (/auth/me): a job role's access roles when an admin gave one in
+   * Settings → Access management. Null until /auth/me answers; then the role table below is only the fallback.
+   */
+  serverAuthorities = signal<ReadonlySet<string> | null>(null);
+
+  /** Someone reports to the signed-in user in Hierarchies (/auth/me): only they see Payroll → Validation. */
+  teamManager = signal(false);
+
+  /** The signed-in user follows an opening as hiring manager (/auth/me): they see Recruitment, for their openings only. */
+  hiringManager = signal(false);
+
+  /** The signed-in user's job role code, or null while they keep their Bento role's rights. */
+  currentJobRole = signal<string | null>(null);
+
   currentUserAuthorities = computed(() => {
+    const server = this.serverAuthorities();
+    if (server) return server;
     const user = this.users().find(u => u.id === this.currentUserId());
     return AUTHORITIES_BY_ROLE[user?.roleId ?? 'viewer'] ?? AUTHORITIES_BY_ROLE['viewer'];
   });
 
   /** Mirrors the backend's @PreAuthorize("hasAuthority('X')") checks -- see AUTHORITIES_BY_ROLE. */
   hasAuthority(authority: string): boolean {
+    // Not a right but a fact the server answers: whether anyone reports to this user (pills, tabs, voice of Validation).
+    if (authority === TEAM_MANAGER) return this.teamManager() && this.currentUserAuthorities().has('SELF_SERVICE');
+    if (authority === HIRING_MANAGER) return this.hiringManager() && this.currentUserAuthorities().has('SELF_SERVICE');
     return this.currentUserAuthorities().has(authority);
   }
 
@@ -2623,6 +2654,10 @@ export class CrmStateService {
     // never point the profile at the wrong user after a refresh.
     this.reconnectRequired.set(false);
     this.setCurrentUser(user.id);
+    this.serverAuthorities.set(Array.isArray(user.authorities) ? new Set(user.authorities) : null);
+    this.currentJobRole.set(user.job_role ?? null);
+    this.teamManager.set(user.team_manager === true);
+    this.hiringManager.set(user.hiring_manager === true);
 
     // Update the current user in the users list. This MUST produce a new
     // array reference: signals skip notification on Object.is-equal
@@ -2644,6 +2679,8 @@ export class CrmStateService {
   logout(options?: { reason?: 'reconnect' }): void {
     this.isAuthenticated.set(false);
     this.currentUserStatus.set('pending');
+    this.serverAuthorities.set(null);
+    this.currentJobRole.set(null);
     this.currentUserId.set('');
     this.userSyncPromise = null;
     this.reconnectRequired.set(options?.reason === 'reconnect');

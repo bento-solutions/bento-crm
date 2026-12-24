@@ -140,8 +140,15 @@ export const MAIN_TABS: MainTab[] = [
   {
     key: 'hr', label: 'nx.tab.hr',
     pills: [
-      { key: 'employees', label: 'nx.pr.tab.employees', route: '/payroll', tab: 'employees', defaultTab: true, authority: 'LEDGER_READ' },
-      { key: 'runs', label: 'nx.pr.tab.runs', route: '/payroll', tab: 'runs', authority: 'LEDGER_READ' },
+      { key: 'employees', label: 'nx.pr.tab.employees', route: '/payroll', tab: 'employees', defaultTab: true, authority: ['HR_READ', 'PAYROLL_READ'] },
+      { key: 'runs', label: 'nx.pr.tab.runs', route: '/payroll', tab: 'runs', authority: 'PAYROLL_READ' },
+      { key: 'hierarchies', label: 'nx.pr.tab.hierarchies', route: '/payroll', tab: 'hierarchies', authority: 'HR_READ' },
+      { key: 'hr', label: 'nx.pr.tab.hr', route: '/payroll', tab: 'hr', authority: 'HR_READ' },
+      { key: 'pointage', label: 'nx.pr.tab.pointage', route: '/payroll', tab: 'pointage', authority: 'SELF_SERVICE' },
+      { key: 'validation', label: 'nx.pr.tab.validation', route: '/payroll', tab: 'validation', authority: 'TEAM_MANAGER' },
+      { key: 'declarations', label: 'nx.pr.tab.declarations', route: '/payroll', tab: 'declarations', authority: 'PAYROLL_READ' },
+      { key: 'recruitment', label: 'nx.pr.tab.recruitment', route: '/payroll', tab: 'recruitment', authority: ['HR_READ', 'HIRING_MANAGER'] },
+      { key: 'compliance', label: 'nx.pr.tab.compliance', route: '/payroll', tab: 'compliance', authority: ['HR_READ', 'PAYROLL_READ'] },
     ],
   },
 ];
@@ -158,6 +165,7 @@ export const SETTINGS_PILLS: SubPill[] = [
   { key: 'inboxes', label: 'nx.set.inboxes', route: '/settings/inboxes', authority: ['INVOICES_READ', 'PAYMENTS_READ', 'ADMIN_ACCESS'] },
   { key: 'stock', label: 'nx.set.stock', route: '/settings/stock' },
   { key: 'invoiceTemplate', label: 'nx.set.invoiceTemplate', route: '/settings/invoice-template' },
+  { key: 'access', label: 'nx.set.access', route: '/settings/access', authority: 'ACCESS_MANAGE' },
   { key: 'apiTokens', label: 'nx.set.apiTokens', route: '/settings/api-tokens', authority: 'API_TOKENS_MANAGE' },
   { key: 'claudeAssistant', label: 'nx.set.claudeAssistant', route: '/settings/claude-assistant' },
   { key: 'brands', label: 'nx.set.brands', route: '/settings/brands', authority: 'PARTNERS_WRITE' },

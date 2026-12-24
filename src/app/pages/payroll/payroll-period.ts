@@ -1,3 +1,16 @@
+import { PayrollMode } from '../../services/domains/payroll.service';
+
+/** Why a voice command of one payroll mode can't run in the other (a translation key); null when it can, or before the mode is known. */
+export function modeNotice(needs: PayrollMode, mode: PayrollMode | null): string | null {
+  if (!mode || mode === needs) return null;
+  return needs === 'CALCULATED' ? 'nx.pe.voice.needsCalculated' : 'nx.pe.voice.needsManual';
+}
+
+/** The latest month of a list (the API lists them oldest first). */
+export function latestRun<T extends { period: string }>(runs: T[]): T | undefined {
+  return runs.reduce<T | undefined>((last, r) => !last || r.period > last.period ? r : last, undefined);
+}
+
 /** YYYY-MM of a spoken month (1–12; 0: this month) near today: one more than 6 months back is next year's. */
 export function periodFor(month: number, today: Date): string {
   const y = today.getFullYear();

@@ -53,6 +53,9 @@ function currentPeriod(): string {
   host: { class: 'grid gap-2' },
   imports: [FormsModule, RouterLink, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent],
   template: `
+    @if (!canRead()) {
+      <p class="tile flex items-start gap-2 px-4 py-3 text-[13px]" role="status"><app-icon name="lock" [size]="18" /><span>{{ 'nx.pr.runs.noAccess' | translate }}</span></p>
+    } @else {
     <section class="card flex flex-wrap items-end gap-2 px-5 py-4">
       <label class="w-full min-w-0 min-[640px]:w-36"><span class="field-label">{{ 'ledger.vat.year' | translate }}</span>
         <select class="field num" [ngModel]="year()" (ngModelChange)="year.set(+$event); load()">
@@ -122,6 +125,7 @@ function currentPeriod(): string {
         </table>
       </div>
     </section>
+    }
 
     @if (form(); as f) {
       <app-dialog [open]="true" [title]="(f.id ? 'ledger.payroll.editTitle' : 'ledger.payroll.new') | translate" [width]="760"
@@ -356,11 +360,16 @@ export class LedgerPayrollComponent implements OnInit {
   previewTotals = computed(() => this.preview().reduce((t, l) => ({ debit: round2(t.debit + l.debit), credit: round2(t.credit + l.credit) }), { debit: 0, credit: 0 }));
 
   ngOnInit(): void {
+    if (!this.canRead()) return;
     this.groups.ensure(true);
     this.load();
   }
 
-  canWrite(): boolean { return this.state.hasAuthority('LEDGER_WRITE'); }
+  /** The ledger opens this tab to its readers too; the runs themselves need the payroll right. */
+  canRead(): boolean { return this.state.hasAuthority('PAYROLL_READ'); }
+
+  /** As the API: payroll rights save a run and post its entry; the ledger right alone doesn't. */
+  canWrite(): boolean { return this.state.hasAuthority('PAYROLL_WRITE'); }
 
   load(): void {
     const year = this.year();

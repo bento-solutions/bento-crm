@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { allCommands } from './index';
 import { VOICE_LANGS, VoiceGrammar } from '../voice-parser';
-import { periodFor } from '../../pages/payroll/payroll-period';
+import { latestRun, modeNotice, periodFor } from '../../pages/payroll/payroll-period';
 
 const commands = allCommands();
 const grammar = new VoiceGrammar(commands);
@@ -44,6 +44,42 @@ describe('payroll voice commands', () => {
     expect(ids('work out the january payroll')).toEqual(['payroll.run.compute.1']);
     expect(ids('calcule la paie de décembre', 'fr')).toEqual(['payroll.run.compute.12']);
     expect(ids('prépare les salaires d août', 'fr')).toEqual(['payroll.run.compute.8']);
+    expect(ids('open the payroll settings')).toEqual(['payroll.settings.open']);
+    expect(ids('affiche les paramètres de la paie', 'fr')).toEqual(['payroll.settings.open']);
+    expect(ids('show the pay elements')).toEqual(['payroll.elements.open']);
+    expect(ids('affiche les rubriques de paie', 'fr')).toEqual(['payroll.elements.open']);
+    expect(ids('simulate a salary')).toEqual(['payroll.simulation.open']);
+    expect(ids('simule un salaire', 'fr')).toEqual(['payroll.simulation.open']);
+    expect(ids('show the payroll breakdown')).toEqual(['payroll.breakdown.open']);
+    expect(ids('affiche la ventilation de la paie', 'fr')).toEqual(['payroll.breakdown.open']);
+    expect(ids('show the org chart')).toEqual(['hr.orgchart.open']);
+    expect(ids("affiche l'organigramme", 'fr')).toEqual(['hr.orgchart.open']);
+    expect(ids('show the salary grades')).toEqual(['hr.grades.open']);
+    expect(ids('affiche la grille de promotion', 'fr')).toEqual(['hr.grid.open']);
+    expect(ids('who is outside their bracket')).toEqual(['hr.brackets.open']);
+    expect(ids('promote Salma Berrada')).toEqual(['hr.promotion.new']);
+    // HR step 3
+    expect(ids('show the leave requests')).toEqual(['hr.leave.open']);
+    expect(ids('affiche les demandes de congé', 'fr')).toEqual(['hr.leave.open']);
+    const leave = parse('record a leave for Karim Alaoui');
+    expect(leave.map(s => s.command.id)).toEqual(['hr.leave.new']);
+    expect(leave[0].slots['name']).toBe('Karim Alaoui');
+    expect(ids('pose un congé pour Karim Alaoui', 'fr')).toEqual(['hr.leave.new']);
+    expect(ids('show the team calendar')).toEqual(['hr.leave.calendar']);
+    expect(ids('qui est absent ce mois', 'fr')).toEqual(['hr.leave.calendar']);
+    expect(ids('show the leave balances')).toEqual(['hr.balances.open']);
+    expect(ids('affiche les soldes de congés', 'fr')).toEqual(['hr.balances.open']);
+    expect(ids('record a sick leave for Omar Kettani')).toEqual(['hr.sick.new']);
+    expect(ids('saisis un arrêt maladie pour Omar Kettani', 'fr')).toEqual(['hr.sick.new']);
+    expect(ids('show the documents of Omar Kettani')).toEqual(['hr.documents.open']);
+    expect(ids('ouvre le dossier de Omar Kettani', 'fr')).toEqual(['hr.documents.open']);
+    expect(ids('open hr management')).toEqual(['nav.hr.hr']);
+    expect(ids('promouvoir Salma Berrada', 'fr')).toEqual(['hr.promotion.new']);
+    expect(ids('show the career of Salma Berrada')).toEqual(['hr.profile.history']);
+    expect(ids('affiche la carrière de Salma Berrada', 'fr')).toEqual(['hr.profile.history']);
+    expect(ids('open the org chart')).toEqual(['hr.orgchart.open']);
+    expect(ids('enter the payroll variables')).toEqual(['payroll.variables.new']);
+    expect(ids('saisis les variables du mois', 'fr')).toEqual(['payroll.variables.new']);
   });
 
   it('places a spoken month in the nearest year', () => {
@@ -57,10 +93,24 @@ describe('payroll voice commands', () => {
     expect(periodFor(3, jan)).toBe('2027-03');
   });
 
-  it('needs the ledger rights, the write right for forms', () => {
+  it('takes the latest month, whatever the order of the list', () => {
+    const runs = ['2026-01', '2026-11', '2026-03'].map(period => ({ period }));
+    expect(latestRun(runs)?.period).toBe('2026-11');
+    expect(latestRun([])).toBeUndefined();
+  });
+
+  it('says why a command of the other payroll mode cannot run', () => {
+    expect(modeNotice('CALCULATED', 'MANUAL')).toBe('nx.pe.voice.needsCalculated');
+    expect(modeNotice('MANUAL', 'CALCULATED')).toBe('nx.pe.voice.needsManual');
+    expect(modeNotice('MANUAL', 'MANUAL')).toBeNull();
+    expect(modeNotice('CALCULATED', null)).toBeNull();
+  });
+
+  it('needs the HR rights for employees and HR, the payroll rights for the payroll, the write right for forms', () => {
     for (const c of commands.filter(x => x.module === 'payroll')) {
       const opensForm = c.id.endsWith('.new') || c.id.startsWith('payroll.run.compute');
-      expect(c.authority, c.id).toBe(opensForm ? 'LEDGER_WRITE' : 'LEDGER_READ');
+      const area = c.id.startsWith('hr.') || c.id.startsWith('payroll.employee') ? 'HR' : 'PAYROLL';
+      expect(c.authority, c.id).toBe(`${area}_${opensForm ? 'WRITE' : 'READ'}`);
       expect(!!c.writes, c.id).toBe(false);
     }
   });

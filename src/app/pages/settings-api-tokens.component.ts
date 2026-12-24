@@ -54,14 +54,15 @@ const SCOPES: ScopeOption[] = [
   { scope: 'cashplan:read', group: 'finance', needs: ['PAYMENTS_READ'] },
   { scope: 'ledger:read', group: 'finance', needs: ['LEDGER_READ'] },
   { scope: 'ledger:write', group: 'finance', needs: ['LEDGER_WRITE'], text: 'nx.tok.s.ledgerWrite' },
-  { scope: 'payroll:read', group: 'payroll', needs: ['LEDGER_READ'] },
-  { scope: 'payroll:write', group: 'payroll', needs: ['LEDGER_WRITE'] },
+  // The payroll scopes also read the ledger, but only payroll or HR rights grant them (the server's ApiScope.grantedBy).
+  { scope: 'payroll:read', group: 'payroll', needs: ['PAYROLL_READ', 'HR_READ'] },
+  { scope: 'payroll:write', group: 'payroll', needs: ['PAYROLL_WRITE', 'HR_WRITE'] },
 ];
 
-/** Financial manager: payables, receivables, cash and bank, general ledger. HR manager: employees and payroll. */
+/** Financial manager: payables, receivables, cash and bank, general ledger, and the payroll read-only. HR manager: employees and payroll (with the ledger read-only). */
 const PRESETS: Preset[] = [
   { id: 'financial', scopes: ['partners:read', 'partners:write', 'invoices:read', 'invoices:write', 'purchases:read', 'purchases:write',
-    'payments:read', 'payments:write', 'bank:read', 'bank:write', 'cashplan:read', 'ledger:read', 'ledger:write', 'files:read', 'files:write'] },
+    'payments:read', 'payments:write', 'bank:read', 'bank:write', 'cashplan:read', 'ledger:read', 'ledger:write', 'payroll:read', 'files:read', 'files:write'] },
   { id: 'hr', scopes: ['payroll:read', 'payroll:write'] },
 ];
 

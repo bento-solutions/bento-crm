@@ -41,6 +41,14 @@ export interface CurrentUser {
   job_title: string | null;
   language: string;
   last_active_at: string | null;
+  /** The rights this session carries (login and /auth/me): the job role's access roles, or the Bento role's. */
+  authorities?: string[];
+  /** Someone reports to this user's employee record in Hierarchies (they see Payroll → Validation). */
+  team_manager?: boolean;
+  /** HR step 6: this user's employee record follows an opening as hiring manager. */
+  hiring_manager?: boolean;
+  /** The job role code (Settings → Access management); absent while the user keeps their Bento role's rights. */
+  job_role?: string;
 }
 
 @Injectable({ providedIn: 'root' })

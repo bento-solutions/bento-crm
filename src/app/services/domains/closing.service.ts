@@ -65,7 +65,8 @@ export interface StockChange {
   entryId?: string | null;
 }
 
-export type CutoffType = 'FNP' | 'FAE' | 'CCA' | 'PCA';
+/** PAY / SOC: the payroll's accrued expenses (paid leave, 13th month) and their charges, credited to 4437 / 4447. */
+export type CutoffType = 'FNP' | 'FAE' | 'CCA' | 'PCA' | 'PAY' | 'SOC';
 
 export interface CutoffItem {
   key: string;
@@ -87,6 +88,8 @@ export interface CutoffProposals {
   fae?: CutoffItem[] | null;
   cca?: CutoffItem[] | null;
   pca?: CutoffItem[] | null;
+  pay?: CutoffItem[] | null;
+  soc?: CutoffItem[] | null;
 }
 
 export interface CutoffLineRequest {

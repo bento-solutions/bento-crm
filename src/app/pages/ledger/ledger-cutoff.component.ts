@@ -35,7 +35,7 @@ interface Row {
   sourceId?: string | null;
 }
 
-const TYPES: CutoffType[] = ['FNP', 'FAE', 'CCA', 'PCA'];
+const TYPES: CutoffType[] = ['FNP', 'FAE', 'CCA', 'PCA', 'PAY', 'SOC'];
 /** FNP and FAE carry VAT (3458 / 4458); CCA and PCA do not. */
 const WITH_VAT = new Set<CutoffType>(['FNP', 'FAE']);
 let nextUid = 0;
@@ -222,7 +222,8 @@ export class LedgerCutoffComponent implements OnInit {
           label: i.label ?? '', base, vatCode, sourceType: i.sourceType, sourceId: i.sourceId,
         };
       });
-      this.rows.set(p ? [...toRows('FNP', p.fnp), ...toRows('FAE', p.fae), ...toRows('CCA', p.cca), ...toRows('PCA', p.pca)] : []);
+      this.rows.set(p ? [...toRows('FNP', p.fnp), ...toRows('FAE', p.fae), ...toRows('CCA', p.cca), ...toRows('PCA', p.pca),
+        ...toRows('PAY', p.pay), ...toRows('SOC', p.soc)] : []);
     });
   }
 

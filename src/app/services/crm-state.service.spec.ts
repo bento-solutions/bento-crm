@@ -179,8 +179,22 @@ describe('CrmStateService eager session bootstrap', () => {
     expect(service.currentUser()?.displayName).toBe('Achraf Admin');
     expect(service.currentUser()?.roleId).toBe('admin');
     expect(service.currentUserPermissions().canManageUsers).toBe(true);
+    // The Users page opens with USERS_READ (a manager reads it); without it, it doesn't.
+    const rights = service.serverAuthorities();
+    service.serverAuthorities.set(new Set(['USERS_READ', 'TEAMS_WRITE']));
+    expect(service.currentUserPermissions().canManageUsers).toBe(true);
+    expect(service.hasAuthority('USERS_WRITE')).toBe(false);
+    service.serverAuthorities.set(new Set(['SELF_SERVICE']));
+    expect(service.currentUserPermissions().canManageUsers).toBe(false);
+    service.serverAuthorities.set(rights);
     expect(service.hasAuthority('LEDGER_READ')).toBe(true);
     expect(service.reconnectRequired()).toBe(false);
+    // Validation is for managers: /auth/me said no one reports to this user.
+    expect(service.teamManager()).toBe(false);
+    expect(service.hasAuthority('TEAM_MANAGER')).toBe(false);
+    service.teamManager.set(true);
+    expect(service.hasAuthority('TEAM_MANAGER')).toBe(service.hasAuthority('SELF_SERVICE'));
+    service.teamManager.set(false);
 
     // Flush the eager calls that now trigger after currentUserStatus becomes 'loaded'.
     TestBed.tick();

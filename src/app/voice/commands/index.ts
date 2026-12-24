@@ -7,6 +7,11 @@ import { automationCommands } from './automation.commands';
 import { bankCommands } from './bank.commands';
 import { cashPlanCommands } from './cashplan.commands';
 import { payrollCommands } from './payroll.commands';
+import { accessCommands } from './access.commands';
+import { timeCommands } from './time.commands';
+import { declarationsCommands } from './declarations.commands';
+import { recruitmentCommands } from './recruitment.commands';
+import { complianceCommands } from './compliance.commands';
 import { brandsCommands } from './brands.commands';
 import { dealCommands } from './deals.commands';
 import { documentsCommands } from './documents.commands';
@@ -35,5 +40,5 @@ import { ticketsCommands } from './tickets.commands';
  * in the same change that builds the module. voice-coverage.spec.ts fails when a page has no command.
  */
 export function allCommands(): VoiceCommand[] {
-  return [...navigationCommands(), ...shellCommands(), ...analyticsCommands(), ...partnersCommands(), ...groupsCommands(), ...portalCommands(), ...brandsCommands(), ...marketingCommands(), ...salesCommands(), ...dealCommands(), ...financeCommands(), ...documentsCommands(), ...bankCommands(), ...cashPlanCommands(), ...payrollCommands(), ...ledgerCommands(), ...ledgerClosingCommands(), ...assetsCommands(), ...inboxCommands(), ...inboundCommands(), ...driveCommands(), ...automationCommands(), ...missionsCommands(), ...adminCommands(), ...tasksCommands(), ...ticketsCommands(), ...settingsCommands(), ...miscCommands(), ...trashCommands()];
+  return [...navigationCommands(), ...shellCommands(), ...analyticsCommands(), ...partnersCommands(), ...groupsCommands(), ...portalCommands(), ...brandsCommands(), ...marketingCommands(), ...salesCommands(), ...dealCommands(), ...financeCommands(), ...documentsCommands(), ...bankCommands(), ...cashPlanCommands(), ...payrollCommands(), ...ledgerCommands(), ...ledgerClosingCommands(), ...assetsCommands(), ...inboxCommands(), ...inboundCommands(), ...driveCommands(), ...automationCommands(), ...missionsCommands(), ...adminCommands(), ...tasksCommands(), ...ticketsCommands(), ...settingsCommands(), ...accessCommands(), ...timeCommands(), ...declarationsCommands(), ...recruitmentCommands(), ...complianceCommands(), ...miscCommands(), ...trashCommands()];
 }

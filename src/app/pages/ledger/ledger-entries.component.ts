@@ -516,7 +516,7 @@ export class LedgerEntriesComponent implements OnInit {
   side(v: number | null | undefined): string { return sideAmount(v); }
   date(iso: string | null | undefined): string { return shortDate(iso); }
   source(s: string | null | undefined): string { return sourceLabel(this.i18n, s); }
-  link(s: string | null | undefined, id?: string | null) { return sourceRoute(s, id); }
+  link(s: string | null | undefined, id?: string | null) { return sourceRoute(s, id, this.state.hasAuthority('PAYROLL_READ')); }
 
   private fail(e: unknown): void {
     this.busy.set(false);
