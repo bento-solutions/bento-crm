@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, catchError, timeout } from 'rxjs';
 import { BaseApiService } from '../../core/services/base-api.service';
 
 /**
@@ -75,6 +75,60 @@ export interface Opening {
   counts: Record<Stage, number>;
   canEdit: boolean;
   createdAt: string;
+  /** V75: the public application form's address, while it takes applications. */
+  applicationUrl?: string | null;
+  /** Applications received through it that nobody has moved yet. */
+  toReview?: number;
+}
+
+export interface Experience { title: string | null; company: string | null; start: string | null; end: string | null; description: string | null }
+export interface Education { degree: string | null; school: string | null; year: string | null }
+
+/** What a CV says (V75): typed, or read from the PDF and confirmed. */
+export interface CandidateProfile {
+  city: string | null;
+  currentTitle: string | null;
+  experience: Experience[];
+  education: Education[];
+  languages: string[];
+  skills: string[];
+}
+
+/** READ; NOT_SET_UP: no AI on the server; OVER_BUDGET; NOT_READABLE: not a PDF, or a scan; FAILED. Nothing is saved by reading. */
+export type CvStatus = 'READ' | 'NOT_SET_UP' | 'OVER_BUDGET' | 'NOT_READABLE' | 'FAILED';
+
+export interface CvReading {
+  status: CvStatus;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  profile?: Partial<CandidateProfile> | null;
+}
+
+export type QuestionKind = 'TEXT' | 'LONG_TEXT' | 'YES_NO' | 'NUMBER' | 'DATE' | 'CHOICE';
+export const QUESTION_KINDS: QuestionKind[] = ['TEXT', 'LONG_TEXT', 'YES_NO', 'NUMBER', 'DATE', 'CHOICE'];
+export type ProofKind = 'CIN' | 'RIB' | 'DIPLOMA' | 'CERTIFICATE' | 'OTHER';
+export const PROOF_KINDS: ProofKind[] = ['CIN', 'RIB', 'DIPLOMA', 'CERTIFICATE', 'OTHER'];
+
+export interface ApplicationQuestion { id?: string | null; label: string; kind: QuestionKind; options: string[]; required: boolean }
+export interface ProofDocument { id?: string | null; label: string; kind: ProofKind; required: boolean }
+
+/** closed: HR closed the link by hand. */
+export interface ApplicationForm { url?: string | null; closed: boolean; questions: ApplicationQuestion[]; documents: ProofDocument[] }
+
+/** The notice accepted before applying. custom: the languages the organization wrote its own text in. */
+export interface ConsentTexts { en: string; fr: string; ar: string; custom: string[] }
+
+export interface CandidateAnswer { label: string; kind: QuestionKind; answer: string }
+export interface CandidateDocument {
+  id: string;
+  label: string;
+  kind: ProofKind;
+  fileName?: string | null;
+  size?: number | null;
+  checkedAt?: string | null;
+  checkedBy?: string | null;
 }
 
 export interface OpeningRequest {
@@ -132,6 +186,18 @@ export interface Candidate {
   hiredAt: string | null;
   notes: number;
   createdAt: string;
+  profile?: CandidateProfile | null;
+  /** Sent through the public form, and when the notice was accepted. */
+  appliedAt?: string | null;
+  consentAt?: string | null;
+  toReview?: boolean;
+  /** Someone with the same email is already on this opening. */
+  duplicate?: boolean;
+  documentCount?: number;
+  documentsChecked?: number;
+  /** Only on a single candidate; the documents only for HR. */
+  answers?: CandidateAnswer[];
+  documents?: CandidateDocument[];
   /** Only on a single candidate: notes and stage changes, newest first. */
   events: CandidateEvent[];
 }
@@ -145,6 +211,8 @@ export interface CandidateRequest {
   expectedSalary: number | null;
   offeredSalary: number | null;
   interviewAt: string | null;
+  /** Left out: kept as it is. */
+  profile?: CandidateProfile;
 }
 
 /** HR step 7 (V71), loi 09-08: a candidate not hired whose last activity is older than the retention period. */
@@ -234,5 +302,31 @@ export class RecruitmentApi extends BaseApiService {
   addNote(id: string, note: string): Observable<Candidate> { return this.post(`/recruitment/candidates/${id}/notes`, { note }); }
   uploadCv(id: string, file: File): Observable<Candidate> { return this.post(`/recruitment/candidates/${id}/cv`, upload(file)); }
   cv(id: string): Observable<Blob> { return this.getBlob(`/recruitment/candidates/${id}/cv?download=true`); }
+
+  /** Proposes what the PDF says; nothing is stored. */
+  readCv(file: File): Observable<CvReading> { return this.slowPost('/recruitment/cv/read', upload(file)); }
+  readAttachedCv(candidateId: string): Observable<CvReading> { return this.slowPost(`/recruitment/candidates/${candidateId}/cv/read`, {}); }
+
+  applicationForm(openingId: string): Observable<ApplicationForm> { return this.get(`/recruitment/openings/${openingId}/application`); }
+  saveApplicationForm(openingId: string, questions: ApplicationQuestion[], documents: ProofDocument[]): Observable<ApplicationForm> {
+    return this.put(`/recruitment/openings/${openingId}/application`, { questions, documents });
+  }
+  newApplicationLink(openingId: string): Observable<ApplicationForm> { return this.post(`/recruitment/openings/${openingId}/application/link`, {}); }
+  closeApplicationLink(openingId: string): Observable<ApplicationForm> { return this.delete(`/recruitment/openings/${openingId}/application/link`); }
+  consent(): Observable<ConsentTexts> { return this.get('/recruitment/consent'); }
+  saveConsent(texts: Pick<ConsentTexts, 'en' | 'fr' | 'ar'>): Observable<ConsentTexts> { return this.put('/recruitment/consent', texts); }
+
+  document(candidateId: string, documentId: string): Observable<Blob> {
+    return this.getBlob(`/recruitment/candidates/${candidateId}/documents/${documentId}?download=true`);
+  }
+  checkDocument(candidateId: string, documentId: string, checked: boolean): Observable<Candidate> {
+    return this.put(`/recruitment/candidates/${candidateId}/documents/${documentId}/checked`, { checked });
+  }
+
+  /** Reading a CV can outlast the usual timeout; never retried. */
+  private slowPost<T>(endpoint: string, body: unknown): Observable<T> {
+    return this.http.post<T>(this.buildUrl(endpoint), body).pipe(timeout(120_000), catchError(e => this.handleError(e)));
+  }
+
   hire(id: string, r: HireRequest): Observable<HireResult> { return this.post(`/recruitment/candidates/${id}/hire`, r); }
 }

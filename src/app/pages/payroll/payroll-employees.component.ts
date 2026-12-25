@@ -1,5 +1,6 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
@@ -402,6 +403,8 @@ export class PayrollEmployeesComponent implements OnInit {
   private toast = inject(ToastService);
   private i18n = inject(TranslationService);
   private confirm = inject(ConfirmService);
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
   readonly groups = inject(LedgerGroupsStore);
 
   protected readonly contracts = CONTRACT_TYPES;
@@ -467,6 +470,10 @@ export class PayrollEmployeesComponent implements OnInit {
   ngOnInit(): void {
     this.groups.ensure(true);
     this.load();
+    // From Recruitment (?employee=): the person just hired, to complete what the payroll needs.
+    const id = this.route.snapshot.queryParamMap.get('employee');
+    if (id && this.canWrite()) this.openForm({ id } as Employee);
+    if (id) this.router.navigate([], { queryParams: { employee: null }, queryParamsHandling: 'merge', replaceUrl: true });
   }
 
   canWrite(): boolean { return this.state.hasAuthority('HR_WRITE'); }

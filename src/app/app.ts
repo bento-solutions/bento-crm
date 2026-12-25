@@ -39,8 +39,8 @@ import { VoiceError } from './voice/voice.service';
     SegmentedComponent, AlertRowsComponent, ToastsComponent, ConfirmDialogComponent, SearchPaletteComponent, VoiceBarComponent,
     SupportModalComponent, NotificationInboxDrawerComponent, AssistantPanelComponent, ChatPanelComponent],
   template: `
-    <!-- Pay-by-Link and shared-file pages are for outsiders: always bare, even when a signed-in user opens one. -->
-    @if (route().startsWith('/pay/') || route().startsWith('/f/')) {
+    <!-- Pay-by-Link, shared-file and job application pages are for outsiders: always bare, even when a signed-in user opens one. -->
+    @if (route().startsWith('/pay/') || route().startsWith('/f/') || route().startsWith('/apply/')) {
       <router-outlet />
     } @else if (isPortal()) {
       <!-- The client portal has its own frame and session, whoever else is signed in. -->

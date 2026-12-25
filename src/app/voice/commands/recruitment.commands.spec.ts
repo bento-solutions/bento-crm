@@ -12,12 +12,12 @@ describe('Recruitment voice commands', () => {
   it('keeps ids unique across the product', () => expect(new Set(commands.map(c => c.id)).size).toBe(commands.length));
 
   it('lets HR write, hiring managers read, and never moves or hires by itself', () => {
-    expect(mine.length).toBe(9);
+    expect(mine.length).toBe(14);
     for (const c of mine) {
       expect(!!c.writes, c.id).toBe(false);
-      if (c.id === 'recruitment.opening.new' || c.id === 'recruitment.candidate.new') expect(c.authority, c.id).toBe('HR_WRITE');
+      if (['recruitment.opening.new', 'recruitment.candidate.new', 'recruitment.application.form', 'recruitment.cv.read', 'recruitment.candidate.hire'].includes(c.id)) expect(c.authority, c.id).toBe('HR_WRITE');
       else if (c.id === 'recruitment.simulate') expect(c.authority).toBe('PAYROLL_READ');
-      else if (c.id === 'recruitment.retention') expect(c.authority).toBe('HR_READ');
+      else if (c.id === 'recruitment.retention' || c.id === 'recruitment.application.link') expect(c.authority).toBe('HR_READ');
       else expect(c.authority, c.id).toEqual(['HR_READ', 'HIRING_MANAGER']);
     }
   });
@@ -46,5 +46,28 @@ describe('Recruitment voice commands', () => {
     const show = parse('ouvre le poste commercial terrain', 'fr');
     expect(show.map(s => s.command.id)).toEqual(['recruitment.opening.show']);
     expect(String(show[0].slots['name'])).toBe('commercial terrain');
+  });
+
+  it('reads the application form sentences (V75)', () => {
+    const said: [string, 'en' | 'fr', string, string | null][] = [
+      ['show the applications for accountant', 'en', 'recruitment.applications.show', 'accountant'],
+      ['affiche les candidatures du poste comptable', 'fr', 'recruitment.applications.show', 'comptable'],
+      ['show the new applications', 'en', 'recruitment.applications.show', null],
+      ['copy the application link', 'en', 'recruitment.application.link', null],
+      ['copie le lien de candidature du poste comptable', 'fr', 'recruitment.application.link', 'comptable'],
+      ['set up the application form', 'en', 'recruitment.application.form', null],
+      ['configure le formulaire de candidature', 'fr', 'recruitment.application.form', null],
+      ['read the cv of sara alami', 'en', 'recruitment.cv.read', 'sara alami'],
+      ['lis ce cv', 'fr', 'recruitment.cv.read', null],
+      ['hire this candidate', 'en', 'recruitment.candidate.hire', null],
+      ['hire the candidate sara alami', 'en', 'recruitment.candidate.hire', 'sara alami'],
+      ['embauche le candidat sara alami', 'fr', 'recruitment.candidate.hire', 'sara alami'],
+      ['ajoute une candidature', 'fr', 'recruitment.candidate.new', null],
+    ];
+    for (const [text, lang, id, name] of said) {
+      const got = parse(text, lang);
+      expect(got.map(x => x.command.id), text).toEqual([id]);
+      expect(got[0].slots['name'] ?? null, text).toBe(name);
+    }
   });
 });

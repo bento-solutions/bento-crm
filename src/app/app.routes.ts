@@ -13,6 +13,8 @@ export const routes: Routes = [
   { path: 'pay/:token', loadComponent: () => import('./pages/pay.component').then(m => m.PayComponent) },
   // Drive share links: public, for whoever was sent the link; the token is the credential.
   { path: 'f/:token', loadComponent: () => import('./pages/shared-file.component').then(m => m.SharedFileComponent) },
+  // Job application form of an opening: public, for candidates; the token is the credential, and HR can close it.
+  { path: 'apply/:token', loadComponent: () => import('./pages/apply.component').then(m => m.ApplyComponent) },
   // Client portal: its own session and guard, and no staff shell (see App).
   { path: 'portal', loadChildren: () => import('./portal/portal.routes').then(m => m.PORTAL_ROUTES) },
   { path: 'invite/accept', loadComponent: () => import('./pages/invite-accept.component').then(m => m.InviteAcceptComponent) },
