@@ -24,6 +24,9 @@ import { EmptyStateComponent } from '../../kit/empty-state.component';
 import { IconComponent } from '../../kit/icon.component';
 import { KpiCardComponent } from '../../kit/kpi-card.component';
 import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { EmployeeFamilyComponent } from './employee-family.component';
+import { EmployeeQualificationsComponent } from './employee-qualifications.component';
+import { Family } from '../../services/domains/employee-record.service';
 import { PaginatorComponent } from '../../kit/paginator.component';
 import { integer } from '../../kit/money';
 import { todayIso } from './time-core';
@@ -35,6 +38,8 @@ interface EmployeeForm {
   firstName: string; lastName: string; cin: string; cnssNumber: string; jobTitle: string; department: string;
   contractType: ContractType; hireDate: string; exitDate: string; monthlyGross: number | null;
   costCenterId: string | null; email: string; phone: string; notes: string; dependents: number | null;
+  /** Worked out from the family records (Family tab), not typed. */
+  dependentsFromFamily: boolean; maritalFromFamily: boolean;
   maritalStatus: MaritalStatus | null; seniorityDate: string; allowances: EmployeeAllowance[];
   /** CIMR rates in % on screen; IR deductions are monthly amounts. */
   cimrNumber: string; cimrEmployeeRate: number | null; cimrEmployerRate: number | null;
@@ -47,8 +52,10 @@ interface EmployeeForm {
   initialGradeId: string | null; initialGross: number | null;
 }
 
-export type ProfileTab = 'identity' | 'contract' | 'organisation' | 'pay' | 'history' | 'leave';
-const PROFILE_TABS: ProfileTab[] = ['identity', 'contract', 'organisation', 'pay', 'history', 'leave'];
+export type ProfileTab = 'identity' | 'family' | 'qualifications' | 'contract' | 'organisation' | 'pay' | 'history' | 'leave';
+const PROFILE_TABS: ProfileTab[] = ['identity', 'family', 'qualifications', 'contract', 'organisation', 'pay', 'history', 'leave'];
+/** The tabs that need the employee to exist first. */
+const SAVED_ONLY: ProfileTab[] = ['family', 'qualifications', 'history', 'leave'];
 
 const today = () => todayIso();
 
@@ -59,7 +66,7 @@ const today = () => todayIso();
 @Component({
   selector: 'app-payroll-employees',
   host: { class: 'grid gap-2' },
-  imports: [FormsModule, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, SegmentedComponent, PaginatorComponent],
+  imports: [FormsModule, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, SegmentedComponent, PaginatorComponent, EmployeeFamilyComponent, EmployeeQualificationsComponent],
   styles: [`.bar { position: relative; height: 8px; border-radius: 4px; background: var(--color-tile); }
     .bar > i { position: absolute; top: -3px; width: 3px; height: 14px; border-radius: 2px; background: var(--color-black); margin-inline-start: -1.5px; }
     .bar > b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--color-faint); inset-inline-start: 50%; }`],
@@ -130,8 +137,13 @@ const today = () => todayIso();
     </section>
 
     @if (form(); as f) {
-      <app-dialog [open]="true" [title]="(f.id ? 'nx.pr.editTitle' : 'nx.pr.new') | translate" [width]="profileTab() === 'history' ? 820 : 760" [closeLabel]="'nx.pr.cancel' | translate" (closed)="form.set(null)">
-        <app-segmented class="mb-2 block" [onWhite]="false" [options]="profileTabs(f)" [value]="profileTab()" (valueChange)="profileTab.set($any($event))" />
+      <app-dialog [open]="true" [title]="(f.id ? 'nx.pr.editTitle' : 'nx.pr.new') | translate" [width]="860" [closeLabel]="'nx.pr.cancel' | translate" (closed)="form.set(null)">
+        <app-segmented class="mb-2 block [contain:inline-size]" [onWhite]="false" [options]="profileTabs(f)" [value]="profileTab()" (valueChange)="openTab($any($event))" />
+        @if (f.id && profileTab() === 'family') {
+          <app-employee-family [employeeId]="f.id" [name]="f.firstName + ' ' + f.lastName" [canWrite]="canWrite()" [startNew]="startNew()" (changed)="familyChanged(f, $event)" (editing)="subForm.set($event)" />
+        } @else if (f.id && profileTab() === 'qualifications') {
+          <app-employee-qualifications [employeeId]="f.id" [canWrite]="canWrite()" [documents]="documents()" [startNew]="startNew()" (download)="downloadDocument($event)" (editing)="subForm.set($event)" />
+        } @else {
         <fieldset class="card m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-4 min-[640px]:grid-cols-2" [disabled]="busy()">
           @switch (profileTab()) {
             @case ('identity') {
@@ -142,13 +154,14 @@ const today = () => todayIso();
               <label class="block"><span class="field-label">{{ 'nx.pr.f.cin' | translate }}</span>
                 <input class="field num uppercase" name="emp-cin" maxlength="20" [(ngModel)]="f.cin" /></label>
               <label class="block"><span class="field-label">{{ 'nx.pe.f.marital' | translate }}</span>
-                <select class="field" name="emp-marital" [(ngModel)]="f.maritalStatus">
+                <select class="field" name="emp-marital" [disabled]="f.maritalFromFamily" [(ngModel)]="f.maritalStatus">
                   <option [ngValue]="null">—</option>
                   @for (m of maritals; track m) { <option [ngValue]="m">{{ ('nx.pe.marital.' + m) | translate }}</option> }
-                </select></label>
+                </select>
+                @if (f.maritalFromFamily) { <span class="mt-1.5 block text-[12px] text-secondary">{{ 'nx.fm.fromFamily' | translate }}</span> }</label>
               <label class="block"><span class="field-label">{{ 'nx.pr.f.dependents' | translate }}</span>
-                <input type="number" min="0" max="6" step="1" class="field num" name="emp-dependents" [(ngModel)]="f.dependents" />
-                <span class="mt-1.5 block text-[12px] text-secondary">{{ 'nx.pr.f.dependentsHint' | translate }}</span></label>
+                <input type="number" min="0" max="6" step="1" class="field num" name="emp-dependents" [disabled]="f.dependentsFromFamily" [(ngModel)]="f.dependents" />
+                <span class="mt-1.5 block text-[12px] text-secondary">{{ (f.dependentsFromFamily ? 'nx.fm.fromFamily' : 'nx.pr.f.dependentsHint') | translate }}</span></label>
               <label class="block"><span class="field-label">{{ 'nx.pr.f.email' | translate }}</span>
                 <input type="email" class="field" name="emp-email" maxlength="255" [(ngModel)]="f.email" /></label>
               <label class="block"><span class="field-label">{{ 'nx.pr.f.phone' | translate }}</span>
@@ -388,10 +401,14 @@ const today = () => todayIso();
             }
           }
         </fieldset>
-        <div class="mt-4 flex justify-end gap-1">
-          <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'nx.pr.cancel' | translate }}</button>
-          <button type="button" class="btn btn-black" [disabled]="busy() || !valid(f)" (click)="save(f)">{{ 'nx.pr.save' | translate }}</button>
-        </div>
+        }
+        <!-- A relative or qualification being typed has its own Save. -->
+        @if (!subForm()) {
+          <div class="mt-4 flex justify-end gap-1">
+            <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'nx.pr.cancel' | translate }}</button>
+            <button type="button" class="btn btn-black" [disabled]="busy() || !valid(f)" (click)="save(f)">{{ 'nx.pr.save' | translate }}</button>
+          </div>
+        }
       </app-dialog>
     }
   `,
@@ -418,6 +435,9 @@ export class PayrollEmployeesComponent implements OnInit {
   units = signal<OrgUnit[]>([]);
   grades = signal<Grade[]>([]);
   profileTab = signal<ProfileTab>('identity');
+  /** The Family or Qualifications tab opens on a new entry (voice), and whether one is being typed there. */
+  startNew = signal(false);
+  subForm = signal(false);
   career = signal<CareerEvent[]>([]);
   history = signal<PayrollHistory | null>(null);
   /** HR step 3: the paid-leave balance with the leave, and the documents, of the employee open. */
@@ -497,25 +517,25 @@ export class PayrollEmployeesComponent implements OnInit {
    * A new employee, or an existing one read again first: the list leaves out the bank details, address and insurance
    * number, and saving a form filled from it would erase them.
    */
-  openForm(e?: Employee, tab?: ProfileTab): void {
+  openForm(e?: Employee, tab?: ProfileTab, startNew = false): void {
     this.opening = e?.id ?? null;
     if (!e) { this.fillForm(undefined, tab); return; }
     this.api.employee(e.id).subscribe({
-      next: full => { if (this.opening === e.id) this.fillForm(full, tab); },
+      next: full => { if (this.opening === e.id) this.fillForm(full, tab, startNew); },
       error: err => this.fail(err),
     });
   }
   /** The employee asked for last: a slower answer for another one is ignored. */
   private opening: string | null = null;
 
-  private fillForm(e?: Employee, tab?: ProfileTab): void {
+  private fillForm(e?: Employee, tab?: ProfileTab, startNew = false): void {
     const p = e?.profile;
     this.form.set({
       id: e?.id, firstName: e?.firstName ?? '', lastName: e?.lastName ?? '', cin: e?.cin ?? '', cnssNumber: e?.cnssNumber ?? '',
       jobTitle: e?.jobTitle ?? '', department: e?.department ?? '', contractType: e?.contractType ?? 'CDI',
       hireDate: e?.hireDate ?? today(), exitDate: e?.exitDate ?? '', monthlyGross: e?.monthlyGross ?? null,
       costCenterId: e?.costCenterId ?? null, email: e?.email ?? '', phone: e?.phone ?? '', notes: e?.notes ?? '',
-      dependents: e?.dependents ?? 0, maritalStatus: e?.maritalStatus ?? null, seniorityDate: e?.seniorityDate ?? '',
+      dependents: e?.dependents ?? 0, dependentsFromFamily: !!e?.dependentsFromFamily, maritalFromFamily: !!e?.maritalFromFamily, maritalStatus: e?.maritalStatus ?? null, seniorityDate: e?.seniorityDate ?? '',
       allowances: (e?.allowances ?? []).map(a => ({ ...a })),
       cimrNumber: e?.cimrNumber ?? '', cimrEmployeeRate: toPercent(e?.cimrEmployeeRate), cimrEmployerRate: toPercent(e?.cimrEmployerRate),
       irHomeLoanInterest: e?.irHomeLoanInterest ?? null, irVoluntaryPension: e?.irVoluntaryPension ?? null,
@@ -526,7 +546,8 @@ export class PayrollEmployeesComponent implements OnInit {
       bracketOverrideReason: '', changeNote: '',
       initialGradeId: p?.gradeId ?? null, initialGross: e?.monthlyGross ?? null,
     });
-    this.profileTab.set(tab && ((tab !== 'history' && tab !== 'leave') || e) ? tab : 'identity');
+    this.openTab(tab && (!SAVED_ONLY.includes(tab) || e) ? tab : 'identity');
+    this.startNew.set(startNew);
     this.career.set([]);
     this.history.set(null);
     this.leave.set(null);
@@ -545,7 +566,23 @@ export class PayrollEmployeesComponent implements OnInit {
   }
 
   profileTabs(f: EmployeeForm): SegOption[] {
-    return PROFILE_TABS.filter(t => (t !== 'history' && t !== 'leave') || !!f.id).map(t => ({ value: t, label: this.i18n.t('nx.hr.tab.' + t) }));
+    return PROFILE_TABS.filter(t => !SAVED_ONLY.includes(t) || !!f.id).map(t => ({ value: t, label: this.i18n.t('nx.hr.tab.' + t) }));
+  }
+
+  openTab(t: ProfileTab): void {
+    this.startNew.set(false);
+    this.subForm.set(false);
+    this.profileTab.set(t);
+  }
+
+  /** The Family tab saved something: the marital status and dependants worked out from it replace the typed ones. */
+  familyChanged(f: EmployeeForm, fam: Family): void {
+    if (fam.dependentsFromFamily || f.dependentsFromFamily) f.dependents = fam.dependents;
+    if (fam.maritalFromFamily || f.maritalFromFamily) f.maritalStatus = fam.maritalStatus ?? null;
+    f.dependentsFromFamily = fam.dependentsFromFamily;
+    f.maritalFromFamily = fam.maritalFromFamily;
+    this.employees.update(list => list.map(e => e.id === f.id ? { ...e, dependents: fam.dependents, maritalStatus: fam.maritalStatus ?? null,
+      dependentsFromFamily: fam.dependentsFromFamily, maritalFromFamily: fam.maritalFromFamily } : e));
   }
 
   indent(depth: number): string { return '\u2003'.repeat(depth); }
@@ -687,11 +724,11 @@ export class PayrollEmployeesComponent implements OnInit {
       const found = this.findByName(String(name ?? ''));
       if (found.length === 1 && this.canWrite()) this.openForm(found[0]);
     },
-    /** Opens the employee's profile on a tab (identity, contract, organisation, pay, history). */
-    'hr.profile.open': (name: unknown, tab: unknown) => {
+    /** Opens the employee's profile on a tab (see PROFILE_TABS); 'new' starts a relative or qualification there. */
+    'hr.profile.open': (name: unknown, tab: unknown, start: unknown) => {
       const found = this.findByName(String(name ?? ''));
       const t = (PROFILE_TABS.includes(String(tab) as ProfileTab) ? tab : 'identity') as ProfileTab;
-      if (found.length === 1) this.openForm(found[0], t);
+      if (found.length === 1) this.openForm(found[0], t, start === 'new');
       else { this.filter.set('all'); this.query.set(String(name ?? '')); this.page.set(0); }
     },
     'payroll.employees.filter': (f: unknown) => this.setFilter((['active', 'left', 'all'].includes(String(f)) ? f : 'active') as EmployeeFilter),

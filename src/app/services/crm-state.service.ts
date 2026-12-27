@@ -751,6 +751,8 @@ export interface Proposal {
   proposalNumber?: string;
   /** Printed under the title on the devis PDF. */
   introduction?: string;
+  /** False: sent without VAT, so its total is the amount before tax. Missing means with VAT. */
+  withVat?: boolean;
   lines: ProposalLine[];
   createdBy?: string;
   createdAt: string;
@@ -761,6 +763,8 @@ export interface Proposal {
   competitors?: string[];
   stage?: ProposalStage;
   confirmationMethod?: 'Email' | 'WhatsApp' | 'Call';
+  /** The proof of confirmation among the devis's stored files. */
+  confirmationAttachmentFileId?: string;
   confirmationAttachmentName?: string;
   confirmationAttachmentData?: string;
   confirmationNote?: string;

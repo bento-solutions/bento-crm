@@ -30,6 +30,15 @@ describe('devis totals', () => {
     expect(devisTotals(undefined)).toEqual({ ht: 0, vat: 0, ttc: 0 });
   });
 
+  it('adds no VAT to a devis without VAT, even on a line with its own rate', () => {
+    const lines = [
+      { product: 'A', qty: 1, unitPrice: 1000 },
+      { product: 'B', qty: 2, unitPrice: 500, vatRate: 0.1 },
+    ];
+    expect(devisTotals(lines, 0, false)).toEqual({ ht: 2000, vat: 0, ttc: 2000 });
+    expect(devisTotals([], 1000, false)).toEqual({ ht: 1000, vat: 0, ttc: 1000 });
+  });
+
   it('rounds each line to the centime before summing', () => {
     expect(devisTotals([{ product: 'x', qty: 3, unitPrice: 0.335 }])).toEqual({ ht: 1.01, vat: 0.2, ttc: 1.21 });
   });

@@ -4,6 +4,7 @@ import { TranslatePipe } from '../../pipes/translate.pipe';
 import { DrawerComponent } from '../../kit/drawer.component';
 import { DialogComponent } from '../../kit/dialog.component';
 import { IconComponent } from '../../kit/icon.component';
+import { ToggleComponent } from '../../kit/toggle.component';
 import { AttachmentsComponent } from '../../shared/attachments.component';
 import { AdvancesPanelComponent } from '../advances/advances-panel.component';
 import { SalesProposalSummaryComponent } from './sales-proposal-summary.component';
@@ -12,7 +13,7 @@ import type { SalesComponent } from '../sales.component';
 /** Proposal drawer and the proposal dialogs of /sales: create/edit, send, confirm, convert to customer and deal, delete. State and actions live in SalesComponent. */
 @Component({
   selector: 'app-sales-proposal-dialogs',
-  imports: [FormsModule, TranslatePipe, DrawerComponent, DialogComponent, IconComponent, AttachmentsComponent, AdvancesPanelComponent, SalesProposalSummaryComponent],
+  imports: [FormsModule, TranslatePipe, DrawerComponent, DialogComponent, IconComponent, ToggleComponent, AttachmentsComponent, AdvancesPanelComponent, SalesProposalSummaryComponent],
   template: `
     <!-- Proposal details -->
     <app-drawer [open]="!!s.selectedProposal()" [title]="s.selectedProposal()?.title || ''" [closeLabel]="'nx.common.close' | translate" (closed)="s.closeProposalDrawer()">
@@ -85,6 +86,10 @@ import type { SalesComponent } from '../sales.component';
             <div><button type="button" class="btn btn-white btn-sm" (click)="s.addLineItem()"><app-icon name="add_circle" [size]="16" /> {{ 'nx.tsl.addLine' | translate }}</button></div>
           </fieldset>
 
+          <div class="flex items-center justify-between gap-3 border-t border-line pt-3">
+            <div class="min-w-0"><p class="text-[13px] font-medium">{{ 'nx.tsl.pf.withVat' | translate }}</p><p class="text-[12px] text-secondary">{{ (s.newProposal.withVat ? 'nx.tsl.pf.withVatOn' : 'nx.tsl.pf.withVatOff') | translate }}</p></div>
+            <app-toggle [(checked)]="s.newProposal.withVat" [label]="'nx.tsl.pf.withVat' | translate" />
+          </div>
           <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
             <p class="text-[13px] text-secondary">{{ 'nx.tsl.totalAmount' | translate }}: <strong class="num text-black">{{ s.formatCurrency(s.getNewProposalTotalTtc()) }}</strong></p>
             <div class="flex flex-wrap gap-1">
@@ -172,7 +177,7 @@ import type { SalesComponent } from '../sales.component';
             @if (s.confirmAttachmentName()) {
               <div class="tile flex items-center gap-2 p-2.5 text-[12px]">
                 <app-icon name="task_alt" [size]="16" /><span class="min-w-0 flex-1 truncate font-semibold">{{ s.confirmAttachmentName() }}</span>
-                <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="s.confirmAttachmentName.set(''); s.confirmAttachmentData.set('')" [attr.aria-label]="'nx.tsl.pc.removeFile' | translate"><app-icon name="close" [size]="16" /></button>
+                <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="s.confirmAttachmentName.set(''); s.confirmAttachment.set(null)" [attr.aria-label]="'nx.tsl.pc.removeFile' | translate"><app-icon name="close" [size]="16" /></button>
               </div>
             }
             <label><span class="field-label">{{ 'nx.col.note' | translate }}</span><textarea class="field h-auto py-2.5" rows="3" name="confirmNote" [ngModel]="s.confirmNote()" (ngModelChange)="s.confirmNote.set($event)" [placeholder]="'nx.tsl.pc.notePh' | translate"></textarea></label>

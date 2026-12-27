@@ -77,6 +77,14 @@ describe('payroll voice commands', () => {
     expect(ids('promouvoir Salma Berrada', 'fr')).toEqual(['hr.promotion.new']);
     expect(ids('show the career of Salma Berrada')).toEqual(['hr.profile.history']);
     expect(ids('affiche la carrière de Salma Berrada', 'fr')).toEqual(['hr.profile.history']);
+    expect(ids('show the family of Salma Berrada')).toEqual(['hr.family.open']);
+    expect(ids('affiche la situation familiale de Salma Berrada', 'fr')).toEqual(['hr.family.open']);
+    expect(ids('add a relative for Salma Berrada')).toEqual(['hr.family.new']);
+    expect(ids('ajoute un proche à Salma Berrada', 'fr')).toEqual(['hr.family.new']);
+    expect(ids('show the qualifications of Salma Berrada')).toEqual(['hr.qualifications.open']);
+    expect(ids('affiche les diplômes de Salma Berrada', 'fr')).toEqual(['hr.qualifications.open']);
+    expect(ids('add a diploma for Salma Berrada')).toEqual(['hr.qualifications.new']);
+    expect(ids('ajoute une qualification à Salma Berrada', 'fr')).toEqual(['hr.qualifications.new']);
     expect(ids('open the org chart')).toEqual(['hr.orgchart.open']);
     expect(ids('enter the payroll variables')).toEqual(['payroll.variables.new']);
     expect(ids('saisis les variables du mois', 'fr')).toEqual(['payroll.variables.new']);

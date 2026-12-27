@@ -153,6 +153,23 @@ export function salesCommands(): VoiceCommand[] {
       },
       run: (ctx, s) => ctx.call('sales.form.discount', s['p']),
     },
+    // On the open devis form: whether VAT is added to it.
+    {
+      id: 'sales.form.withVat', module: 'sales',
+      phrases: {
+        en: ['[make|send|do|put] (it|this|the) (quote|proposal|quotation) with (the) vat', '[add|include|apply] (the) vat (to|on|in) (it|this|the) (quote|proposal|quotation)'],
+        fr: ['[mets|mettre|fais|faire|passe|passer] (le|ce) (devis) avec (la) tva', '[ajoute|ajouter|ajoutez|applique|appliquer|inclus|inclure] la tva (au|à|sur|dans) (le|ce) (devis)'],
+      },
+      run: ctx => ctx.call('sales.proposal.vat', 'on'),
+    },
+    {
+      id: 'sales.form.withoutVat', module: 'sales',
+      phrases: {
+        en: ['[make|send|do|put] (it|this|the) (quote|proposal|quotation) without (the|any) vat', '[remove|drop|exclude] (the) vat (from|on|in) (it|this|the) (quote|proposal|quotation)'],
+        fr: ['[mets|mettre|fais|faire|passe|passer] (le|ce) (devis) sans (la) tva', '[enlève|enlever|retire|retirer|supprime|supprimer] la tva (du|de|sur) (le|ce) (devis)'],
+      },
+      run: ctx => ctx.call('sales.proposal.vat', 'off'),
+    },
     {
       id: 'sales.form.preview', module: 'sales',
       phrases: {

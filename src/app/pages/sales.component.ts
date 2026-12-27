@@ -395,7 +395,7 @@ export class SalesComponent {
   proposalToConfirm = signal<Proposal | null>(null);
   confirmMethod = signal<'Email' | 'WhatsApp' | 'Call'>('Email');
   confirmAttachmentName = signal<string>('');
-  confirmAttachmentData = signal<string>('');
+  confirmAttachment = signal<File | null>(null);
   confirmNote = signal<string>('');
 
   currentProposalPartner = computed(() => {
@@ -484,7 +484,8 @@ export class SalesComponent {
     closingProbability: 50,
     expectedClosingDate: '',
     competitors: '',
-    stage: 'New Lead' as SalesStage
+    stage: 'New Lead' as SalesStage,
+    withVat: true
   };
   selectedTemplateId = '';
 
@@ -739,7 +740,7 @@ export class SalesComponent {
     this.proposalToConfirm.set(prop);
     this.confirmMethod.set('Email');
     this.confirmAttachmentName.set('');
-    this.confirmAttachmentData.set('');
+    this.confirmAttachment.set(null);
     this.confirmNote.set('');
     this.showConfirmProposalModal.set(true);
   }
@@ -749,25 +750,31 @@ export class SalesComponent {
     if (input.files && input.files[0]) {
       const file = input.files[0];
       this.confirmAttachmentName.set(file.name);
-      const reader = new FileReader();
-      reader.onload = () => {
-        this.confirmAttachmentData.set(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      this.confirmAttachment.set(file);
     }
   }
 
   submitConfirmProposal() {
     const prop = this.proposalToConfirm();
     if (prop) {
-      this.proposalsService.updateProposal(prop.id, {
+      // The server replaces the whole devis, so everything it already holds goes back with the confirmation.
+      const confirmed: Partial<Proposal> = {
+        ...prop,
         status: 'Confirmed',
         confirmationMethod: this.confirmMethod(),
-        confirmationAttachmentName: this.confirmAttachmentName(),
-        confirmationAttachmentData: this.confirmAttachmentData(),
         confirmationNote: this.confirmNote(),
-        confirmedAt: new Date().toISOString().split('T')[0]
-      });
+        confirmedAt: new Date().toISOString()
+      };
+      const proof = this.confirmAttachment();
+      if (proof) {
+        // The proof is kept with the devis's files; without it the devis is not marked as confirmed.
+        this.api.uploadFile(proof, 'PROPOSAL', prop.id).subscribe({
+          next: file => this.proposalsService.updateProposal(prop.id, { ...confirmed, confirmationAttachmentFileId: file.id }),
+          error: () => this.notify.show(this.translation.t('nx.tsl.pc.uploadFailed'), { type: 'error' })
+        });
+      } else {
+        this.proposalsService.updateProposal(prop.id, confirmed);
+      }
 
       const deal = this.dealsService.allDeals().find(d => d.proposalId === prop.id);
       if (deal) {
@@ -821,7 +828,8 @@ export class SalesComponent {
       closingProbability: 50,
       expectedClosingDate: new Date().toISOString().split('T')[0],
       competitors: '',
-      stage: 'New Lead' as SalesStage
+      stage: 'New Lead' as SalesStage,
+      withVat: true
     };
     this.selectedTemplateId = '';
     this.proposalModalOpen.set(true);
@@ -839,7 +847,8 @@ export class SalesComponent {
       closingProbability: prop.closingProbability ?? 50,
       expectedClosingDate: prop.expectedClosingDate || '',
       competitors: prop.competitors ? prop.competitors.join(', ') : '',
-      stage: prop.stage || 'New Lead'
+      stage: prop.stage || 'New Lead',
+      withVat: prop.withVat !== false
     };
     this.selectedTemplateId = prop.templateId || '';
     this.proposalModalOpen.set(true);
@@ -871,9 +880,9 @@ export class SalesComponent {
     return this.newProposal.lines.reduce((acc, line) => acc + (line.qty * line.unitPrice), 0);
   }
 
-  /** What the devis PDF and the proposal card call the total: the lines plus their VAT. */
+  /** What the devis PDF and the proposal card call the total: the lines plus their VAT, or the lines alone without VAT. */
   getNewProposalTotalTtc() {
-    return devisTotals(this.newProposal.lines, Number(this.newProposal.opportunityValue) || 0).ttc;
+    return devisTotals(this.newProposal.lines, Number(this.newProposal.opportunityValue) || 0, this.newProposal.withVat).ttc;
   }
 
   saveProposal(andAssignTask = false) {
@@ -895,11 +904,13 @@ export class SalesComponent {
       closingProbability: this.newProposal.closingProbability,
       expectedClosingDate: this.newProposal.expectedClosingDate,
       competitors: competitorsArray,
-      stage: this.newProposal.stage
+      stage: this.newProposal.stage,
+      withVat: this.newProposal.withVat
     };
 
     if (propId) {
-      this.proposalsService.updateProposal(propId, payload);
+      // The server replaces the whole devis and requires its status: what the form does not edit goes back as it was.
+      this.proposalsService.updateProposal(propId, { ...this.proposalsService.getProposalById(propId), ...payload });
       this.proposalModalOpen.set(false);
       this.editingProposalId.set(null);
       if (andAssignTask) {
@@ -1572,6 +1583,12 @@ export class SalesComponent {
     return isNaN(when.getTime()) ? who : `${who} · ${when.toLocaleDateString(this.translation.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' })}`;
   }
 
+  /** The day a devis was confirmed, in the reader's language. */
+  confirmedOn(at: string): string {
+    const when = new Date(at);
+    return isNaN(when.getTime()) ? at : when.toLocaleDateString(this.translation.currentLang(), { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
   // Voice commands of this page (voice/commands/sales.commands.ts) act through these.
   private find<T>(list: T[], label: (x: T) => string, spoken: unknown): T {
     const wanted = normalize(String(spoken));
@@ -1609,6 +1626,10 @@ export class SalesComponent {
     'sales.form.discount': pct => {
       if (!this.dealModalOpen()) throw new VoiceError('nx.tsl.voice.noForm');
       this.newDeal.discount = Math.min(100, Math.max(0, Number(pct) || 0));
+    },
+    'sales.proposal.vat': withVat => {
+      if (!this.proposalModalOpen()) throw new VoiceError('nx.tsl.voice.noQuoteForm');
+      this.newProposal.withVat = withVat === 'on';
     },
     // The filled-in form on screen is the preview: saving stays the user's click.
     'sales.form.preview': () => { if (!this.dealModalOpen() && !this.proposalModalOpen()) throw new VoiceError('nx.tsl.voice.noForm'); },

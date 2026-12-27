@@ -182,6 +182,39 @@ export function payrollCommands(): VoiceCommand[] {
       },
       run: async (ctx, s) => { await ctx.go(ROUTE); await ctx.call('hr.profile.open', s['name'], 'history'); },
     },
+    // ── The employee record's family and qualifications ──
+    {
+      id: 'hr.family.open', module: MODULE, authority: HR_READ,
+      phrases: {
+        en: ['[show|open|display] (me) (the) [family|family tab|relatives] of {name}'],
+        fr: ['[affiche|afficher|ouvre|ouvrir|montre|montrer] (moi) (la|l) (onglet) [famille|situation familiale] de {name}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE); await ctx.call('hr.profile.open', s['name'], 'family'); },
+    },
+    {
+      id: 'hr.family.new', module: MODULE, authority: HR_WRITE,
+      phrases: {
+        en: ['[add|create] (a|new) (new) [relative|family member] [for|to] {name}'],
+        fr: ['[ajoute|ajouter|ajoutez|crée|créer] (un) (nouveau) [proche|membre de la famille] [à|pour] {name}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE); await ctx.call('hr.profile.open', s['name'], 'family', 'new'); },
+    },
+    {
+      id: 'hr.qualifications.open', module: MODULE, authority: HR_READ,
+      phrases: {
+        en: ['[show|open|display] (me) (the) [qualifications|diplomas] of {name}'],
+        fr: ['[affiche|afficher|ouvre|ouvrir|montre|montrer] (moi) (les) [qualifications|diplômes] de {name}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE); await ctx.call('hr.profile.open', s['name'], 'qualifications'); },
+    },
+    {
+      id: 'hr.qualifications.new', module: MODULE, authority: HR_WRITE,
+      phrases: {
+        en: ['[add|create] (a|new) (new) [qualification|diploma|certification] [for|to] {name}'],
+        fr: ['[ajoute|ajouter|ajoutez|crée|créer] (une|un) (nouvelle|nouveau) [qualification|diplôme|certification] [à|pour] {name}'],
+      },
+      run: async (ctx, s) => { await ctx.go(ROUTE); await ctx.call('hr.profile.open', s['name'], 'qualifications', 'new'); },
+    },
     // ── HR step 3: leave, balances, sick leave, documents ──
     {
       id: 'hr.leave.open', module: MODULE, authority: HR_READ,

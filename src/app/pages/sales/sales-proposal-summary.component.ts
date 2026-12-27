@@ -17,7 +17,7 @@ import { devisTotals } from '../../shared/devis-totals';
       @for (line of prop.lines; track $index) {
         <div class="flex justify-between gap-3 text-secondary"><span class="min-w-0 truncate"><span class="num">{{ line.qty }}</span>x {{ line.product }}</span><span class="num flex-none">{{ s.formatCurrency(line.total) }}</span></div>
       }
-      <div class="flex justify-between gap-3 border-t border-line pt-1.5 font-semibold"><span>{{ (card() ? 'nx.tsl.pr.total' : 'nx.tsl.totalAmount') | translate }}</span><span class="num">{{ s.formatCurrency(totalTtc()) }}</span></div>
+      <div class="flex justify-between gap-3 border-t border-line pt-1.5 font-semibold"><span class="flex flex-wrap items-center gap-1.5">{{ (card() ? 'nx.tsl.pr.total' : 'nx.tsl.totalAmount') | translate }} @if (prop.withVat === false) { <span class="chip chip-white">{{ 'nx.tsl.pr.noVat' | translate }}</span> }</span><span class="num">{{ s.formatCurrency(totalTtc()) }}</span></div>
     </div>
 
     <div>
@@ -44,7 +44,7 @@ import { devisTotals } from '../../shared/devis-totals';
           <div class="flex items-center gap-1.5 font-semibold">
             <app-icon [name]="prop.confirmationMethod === 'Email' ? 'mail' : prop.confirmationMethod === 'WhatsApp' ? 'chat' : 'call'" [size]="16" />
             <span>{{ (prop.confirmationMethod === 'Email' ? 'nx.tsl.pr.proofEmail' : prop.confirmationMethod === 'WhatsApp' ? 'nx.tsl.pr.proofWhatsapp' : 'nx.tsl.pr.proofCall') | translate }}</span>
-            @if (prop.confirmedAt) { <span class="num ms-auto font-normal text-secondary">{{ prop.confirmedAt }}</span> }
+            @if (prop.confirmedAt) { <span class="num ms-auto font-normal text-secondary">{{ s.confirmedOn(prop.confirmedAt) }}</span> }
           </div>
           @if (prop.confirmationAttachmentName) {
             <div class="flex items-center gap-1.5 rounded-[9px] bg-white p-2">
@@ -63,7 +63,7 @@ export class SalesProposalSummaryComponent {
   proposal = input.required<Proposal>();
   /** Card layout: "Total proposal amount", "Sales stage", and the competitors row even when empty. */
   card = input(false);
-  /** Total TTC, the figure the devis PDF ends on; the lines above it are pre-VAT, as on the PDF. */
-  totalTtc = computed(() => devisTotals(this.proposal().lines, Number(this.proposal().opportunityValue) || 0).ttc);
+  /** Total TTC (the amount before tax when the devis is without VAT), the figure the devis PDF ends on; the lines above it are pre-VAT, as on the PDF. */
+  totalTtc = computed(() => devisTotals(this.proposal().lines, Number(this.proposal().opportunityValue) || 0, this.proposal().withVat !== false).ttc);
   get s(): SalesComponent { return this.host(); }
 }

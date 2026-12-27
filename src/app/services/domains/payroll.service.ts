@@ -76,6 +76,9 @@ export interface Employee {
   irVoluntaryPension?: number | null;
   /** bento-api V64 (HR step 2): grade, org unit, work mode, housing, RIB… */
   profile?: EmployeeProfile | null;
+  /** bento-api V77: worked out from the family records; typed values are then kept but not used. */
+  dependentsFromFamily?: boolean;
+  maritalFromFamily?: boolean;
 }
 
 export type MaritalStatus = 'SINGLE' | 'MARRIED' | 'DIVORCED' | 'WIDOWED';

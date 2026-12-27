@@ -42,6 +42,13 @@ describe('sales voice commands', () => {
     expect(ids('ouvre le bon de commande BC 4027', 'fr')).toEqual(['sales.po.open']);
   });
 
+  it('switches the open devis to with or without VAT', () => {
+    for (const said of ['make this quote without VAT', 'remove the VAT', 'send it without VAT', 'remove the VAT from the quote']) expect(ids(said), said).toEqual(['sales.form.withoutVat']);
+    for (const said of ['make this quote with VAT', 'add the VAT', 'add VAT to this quote', 'include VAT']) expect(ids(said), said).toEqual(['sales.form.withVat']);
+    for (const said of ['mets le devis sans TVA', 'enlève la TVA', 'retire la TVA du devis', 'passe ce devis sans TVA']) expect(ids(said, 'fr'), said).toEqual(['sales.form.withoutVat']);
+    for (const said of ['mets le devis avec TVA', 'ajoute la TVA', 'ajoute la TVA au devis', 'passe ce devis avec la TVA']) expect(ids(said, 'fr'), said).toEqual(['sales.form.withVat']);
+  });
+
   it('leaves the navigation phrases to their own commands', () => {
     expect(ids('open deals')[0]).toMatch(/^nav\./);
     expect(ids('show proposals')[0]).toMatch(/^nav\./);

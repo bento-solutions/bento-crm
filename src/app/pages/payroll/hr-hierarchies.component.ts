@@ -20,6 +20,7 @@ import { EmptyStateComponent } from '../../kit/empty-state.component';
 import { IconComponent } from '../../kit/icon.component';
 import { KpiCardComponent } from '../../kit/kpi-card.component';
 import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { EmployeeRecordApi, Qualification } from '../../services/domains/employee-record.service';
 import { TreeUnit, barPercent, flatTree, orgTree, possibleParents, promotionDate } from './hr-core';
 import { toFraction, toPercent } from './payroll-core';
 import { todayIso } from './time-core';
@@ -410,7 +411,7 @@ const today = () => todayIso();
       <app-dialog [open]="true" [title]="'nx.hr.promo.new' | translate" [width]="620" [closeLabel]="'nx.pr.cancel' | translate" (closed)="promoForm.set(null)">
         <fieldset class="card m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-4 min-[640px]:grid-cols-2" [disabled]="busy()">
           <label class="block"><span class="field-label">{{ 'nx.pr.col.name' | translate }} *</span>
-            <select class="field" name="p-emp" [(ngModel)]="f.employeeId" (ngModelChange)="f.toGradeId = null; preview.set(null)">
+            <select class="field" name="p-emp" [(ngModel)]="f.employeeId" (ngModelChange)="f.toGradeId = null; preview.set(null); loadQualifications($event)">
               <option [ngValue]="null">—</option>
               @for (e of promotable(); track e.id) { <option [ngValue]="e.id">{{ e.firstName }} {{ e.lastName }} · {{ e.profile?.gradeCode }}</option> }
             </select></label>
@@ -426,6 +427,15 @@ const today = () => todayIso();
           <label class="block"><span class="field-label">{{ 'nx.hr.promo.note' | translate }}</span>
             <input class="field" name="p-note" maxlength="500" [(ngModel)]="f.note" /></label>
         </fieldset>
+        <!-- For information: the grid decides, not the diplomas. -->
+        @if (f.employeeId && qualifications(); as list) {
+          <div class="card mt-2 p-4 text-[13px]">
+            <div class="font-semibold">{{ 'nx.hr.tab.qualifications' | translate }}</div>
+            @for (q of list; track q.id) {
+              <div class="mt-1"><span class="font-medium">{{ q.title }}</span><span class="ms-1.5 text-secondary">{{ qualificationLine(q) }}</span></div>
+            } @empty { <p class="mt-1 text-secondary">{{ 'nx.ql.emptyTitle' | translate }}</p> }
+          </div>
+        }
         @if (preview(); as p) {
           <div class="card mt-2 grid gap-2 p-4 text-[13px]">
             <div class="flex flex-wrap items-baseline gap-2">
@@ -477,6 +487,18 @@ export class HrHierarchiesComponent implements OnInit {
   gradeForm = signal<GradeForm | null>(null);
   ruleForm = signal<RuleForm | null>(null);
   promoForm = signal<PromoForm | null>(null);
+  /** The qualifications of the employee being promoted, read-only; null until they are known. */
+  private records = inject(EmployeeRecordApi);
+  qualifications = signal<Qualification[] | null>(null);
+  loadQualifications(employeeId: string | null): void {
+    this.qualifications.set(null);
+    if (!employeeId) return;
+    this.records.qualifications(employeeId).subscribe({
+      next: list => { if (this.promoForm()?.employeeId === employeeId) this.qualifications.set(list ?? []); },
+      error: () => undefined,
+    });
+  }
+  qualificationLine(q: Qualification): string { return [q.level, q.school, q.specialty, q.obtainedYear, q.mention].filter(x => !!x).join(' · '); }
   preview = signal<CareerEvent | null>(null);
 
   tree = computed(() => orgTree(this.units()));
@@ -620,6 +642,7 @@ export class HrHierarchiesComponent implements OnInit {
   openPromotion(employeeId: string | null = null): void {
     this.preview.set(null);
     this.promoForm.set({ employeeId, toGradeId: null, decidedOn: today(), overrideReason: '', note: '' });
+    this.loadQualifications(employeeId);
     this.section.set('promotions');
   }
 

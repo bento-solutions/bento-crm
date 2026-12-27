@@ -41,8 +41,9 @@ export function devisLineTotal(line: DevisLineLike): number {
 /**
  * HT, VAT and TTC of a devis. Blank lines (no product, no description, no price) are skipped, and a
  * devis with no lines counts as one line of `fallbackHt` at the default rate, as the PDF prints it.
+ * A devis sent without VAT (`withVat` false) taxes no line, whatever its rate: the total is the HT.
  */
-export function devisTotals(lines: readonly DevisLineLike[] | null | undefined, fallbackHt = 0): DevisTotals {
+export function devisTotals(lines: readonly DevisLineLike[] | null | undefined, fallbackHt = 0, withVat = true): DevisTotals {
   const kept = (lines ?? []).filter(l => l && (l.product || l.description || num(l.unitPrice, 0) !== 0));
   const priced = kept.length ? kept : [{ qty: 1, unitPrice: fallbackHt }];
   const baseByRate = new Map<number, number>();
@@ -53,6 +54,7 @@ export function devisTotals(lines: readonly DevisLineLike[] | null | undefined, 
     const rate = vatRate(line);
     baseByRate.set(rate, (baseByRate.get(rate) ?? 0) + c);
   }
+  if (!withVat) return { ht: htCents / 100, vat: 0, ttc: htCents / 100 };
   let vatCents = 0;
   for (const [rate, base] of baseByRate) vatCents += Math.round(base * rate);
   return { ht: htCents / 100, vat: vatCents / 100, ttc: (htCents + vatCents) / 100 };
