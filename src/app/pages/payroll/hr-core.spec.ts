@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Bracket, OrgUnit } from '../../services/domains/hr.service';
-import { barPercent, bracketOn, bracketPosition, bracketStatus, depthBelow, flatTree, orgTree, possibleParents, promotionDate, raised, ribValid } from './hr-core';
+import { barPercent, bracketOn, bracketPosition, bracketStatus, CHART_GAP, CHART_INDENT, CHART_MAX, CHART_MIN, chartLayout, depthBelow, flatTree, orgTree, possibleParents, promotionDate, raised, ribValid } from './hr-core';
 
 const unit = (id: string, parentId: string | null, level: number, name = id, position = 0): OrgUnit => ({
   id, parentId, level, name, position, costCenterId: null, costCenterCode: null, costCenterName: null, postsToCode: null,
@@ -55,5 +55,47 @@ describe('HR step 2 helpers', () => {
     expect(ribValid('')).toBe(true);
     expect(ribValid('12345')).toBe(false);
     expect(ribValid('01178000001234567890123A')).toBe(false);
+  });
+});
+
+describe('org chart layout', () => {
+  // DG > 5 directions, the first with 3 departments and the others with 1: 13 units, 3 levels, 7 units side by side.
+  const big = orgTree([unit('dg', null, 1), ...[0, 1, 2, 3, 4].map(i => unit(`d${i}`, 'dg', 2)),
+    ...['a', 'b', 'c'].map(x => unit(`d0${x}`, 'd0', 3)), ...[1, 2, 3, 4].map(i => unit(`d${i}a`, `d${i}`, 3))]);
+
+  it('puts every level side by side when there is room', () => {
+    expect(chartLayout(big, 1600)).toEqual({ stackFrom: 2, width: CHART_MAX, list: false });
+  });
+
+  it('narrows the units before it changes the layout', () => {
+    const l = chartLayout(big, 7 * (CHART_MIN + CHART_GAP));
+    expect(l).toEqual({ stackFrom: 2, width: CHART_MIN, list: false });
+  });
+
+  it('lists the lowest level in columns when it gets narrower', () => {
+    const l = chartLayout(big, 7 * (CHART_MIN + CHART_GAP) - 1);
+    expect(l.stackFrom).toBe(1);
+    expect(l.list).toBe(false);
+    expect(5 * (l.width + CHART_GAP)).toBeLessThanOrEqual(7 * (CHART_MIN + CHART_GAP) - 1);
+  });
+
+  it('ends as one list on a phone', () => {
+    expect(chartLayout(big, 310)).toEqual({ stackFrom: -1, width: 310, list: true });
+  });
+
+  it('always fits, with readable units, at any width', () => {
+    for (let w = 280; w <= 1800; w += 7) {
+      const l = chartLayout(big, w);
+      const columns = l.list ? 1 : l.stackFrom === 2 ? 7 : 5;
+      expect(columns * (l.width + (l.list ? 0 : CHART_GAP))).toBeLessThanOrEqual(w);
+      if (!l.list) expect(l.width - (2 - l.stackFrom) * CHART_INDENT).toBeGreaterThanOrEqual(CHART_MIN);
+    }
+  });
+
+  it('handles several top units and a single unit', () => {
+    const tops = orgTree([unit('a', null, 1), unit('b', null, 1), unit('c', null, 1)]);
+    expect(chartLayout(tops, 900)).toEqual({ stackFrom: 0, width: CHART_MAX, list: false });
+    expect(chartLayout(tops, 300).list).toBe(true);
+    expect(chartLayout(orgTree([unit('a', null, 1)]), 300)).toEqual({ stackFrom: 0, width: CHART_MAX, list: false });
   });
 });

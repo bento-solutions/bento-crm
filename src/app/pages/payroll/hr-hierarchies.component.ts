@@ -1,5 +1,4 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
-import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Observable, forkJoin } from 'rxjs';
 import { TranslatePipe } from '../../pipes/translate.pipe';
@@ -22,6 +21,7 @@ import { KpiCardComponent } from '../../kit/kpi-card.component';
 import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
 import { EmployeeRecordApi, Qualification } from '../../services/domains/employee-record.service';
 import { TreeUnit, barPercent, flatTree, orgTree, possibleParents, promotionDate } from './hr-core';
+import { OrgChartComponent } from './org-chart.component';
 import { toFraction, toPercent } from './payroll-core';
 import { todayIso } from './time-core';
 
@@ -42,22 +42,12 @@ const today = () => todayIso();
  */
 @Component({
   selector: 'app-hr-hierarchies',
-  host: { class: 'grid gap-2' },
-  imports: [FormsModule, NgTemplateOutlet, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, SegmentedComponent],
+  // minmax(0, 1fr): a wide section never widens the page.
+  host: { class: 'grid min-w-0 grid-cols-1 gap-2' },
+  imports: [FormsModule, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, OrgChartComponent, SegmentedComponent],
   styles: [`
-    .org, .org ul { display: flex; justify-content: center; margin: 0; padding: 0; list-style: none; position: relative; }
-    .org ul { padding-top: 18px; }
-    .org li { position: relative; padding: 18px 6px 0; display: flex; flex-direction: column; align-items: center; }
-    .org li::before, .org li::after { content: ''; position: absolute; top: 0; inset-inline-end: 50%; width: 50%; height: 18px; border-top: 1px solid var(--color-line); }
-    .org li::after { inset-inline-end: auto; inset-inline-start: 50%; border-inline-start: 1px solid var(--color-line); }
-    .org li:only-child::before, .org li:only-child::after { display: none; }
-    .org li:only-child { padding-top: 0; }
-    .org li:first-child::before, .org li:last-child::after { border: 0 none; }
-    .org li:last-child::before { border-inline-end: 1px solid var(--color-line); border-start-end-radius: 6px; }
-    .org li:first-child::after { border-start-start-radius: 6px; }
-    .org ul::before { content: ''; position: absolute; top: 0; inset-inline-start: 50%; height: 18px; border-inline-start: 1px solid var(--color-line); }
-    .org > li { padding-top: 0; }
-    .org > li::before, .org > li::after { display: none; }
+    /* Holds the tables' screen-reader labels (absolutely placed): outside it they would widen the page on a phone. */
+    .hscroll { position: relative; }
     .bar { position: relative; height: 8px; border-radius: 4px; background: var(--color-tile); }
     .bar > i { position: absolute; top: -3px; width: 3px; height: 14px; border-radius: 2px; background: var(--color-black); margin-inline-start: -1.5px; }
     .bar > b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--color-faint); inset-inline-start: 50%; }
@@ -72,7 +62,7 @@ const today = () => todayIso();
 
     <section class="card px-3 pb-4 pt-4">
       <div class="flex flex-wrap items-center gap-2 px-2">
-        <app-segmented class="min-w-0 flex-1 min-[900px]:max-w-[640px]" [onWhite]="true" [options]="sectionOptions()" [value]="section()" (valueChange)="setSection($any($event))" />
+        <app-segmented class="min-w-0 basis-full min-[900px]:max-w-[640px] min-[900px]:flex-1" [onWhite]="true" [options]="sectionOptions()" [value]="section()" (valueChange)="setSection($any($event))" />
         @switch (section()) {
           @case ('org') {
             <app-segmented class="w-44" [onWhite]="true" [options]="viewOptions()" [value]="orgView()" (valueChange)="orgView.set($any($event))" />
@@ -100,11 +90,7 @@ const today = () => todayIso();
             @if (!units().length) {
               @if (!loading()) { <app-empty-state icon="account_tree" [title]="'nx.hr.unit.emptyTitle' | translate" [text]="'nx.hr.unit.emptyText' | translate" /> }
             } @else if (orgView() === 'chart') {
-              <div class="hscroll px-2 pb-2">
-                <ul class="org min-w-max">
-                  @for (u of tree(); track u.id) { <ng-container [ngTemplateOutlet]="node" [ngTemplateOutletContext]="{ $implicit: u }" /> }
-                </ul>
-              </div>
+              <app-org-chart class="mx-2 mb-2" [roots]="tree()" [editable]="canWrite()" (pick)="openUnit($event)" />
             } @else {
               <div class="hscroll">
                 <table class="ptable">
@@ -279,23 +265,6 @@ const today = () => todayIso();
     </section>
 
     <!-- One unit of the diagram, its units under it. -->
-    <ng-template #node let-u>
-      <li>
-        <button type="button" class="card w-48 border border-line px-3 py-2 text-start shadow-none" [class.cursor-default]="!canWrite()" (click)="canWrite() && openUnit(u)">
-          <div class="text-[11px] uppercase tracking-wide text-faint">{{ ('nx.hr.level.' + u.level) | translate }}</div>
-          <div class="truncate text-[13px] font-semibold">{{ u.name }}</div>
-          <div class="truncate text-[12px] text-secondary">{{ u.managerName || ('nx.hr.unit.noManager' | translate) }}</div>
-          <div class="mt-1 flex items-center gap-1 text-[11px]">
-            <span class="chip chip-neutral num">{{ u.costCenterCode || u.postsToCode || '—' }}</span>
-            <span class="ms-auto text-secondary">{{ 'nx.hr.unit.people' | translate: { n: u.headcount } }}</span>
-          </div>
-        </button>
-        @if (u.children.length) {
-          <ul>@for (c of u.children; track c.id) { <ng-container [ngTemplateOutlet]="node" [ngTemplateOutletContext]="{ $implicit: c }" /> }</ul>
-        }
-      </li>
-    </ng-template>
-
     <!-- ── Unit dialog ── -->
     @if (unitForm(); as f) {
       <app-dialog [open]="true" [title]="(f.id ? 'nx.hr.unit.edit' : 'nx.hr.unit.new') | translate" [width]="560" [closeLabel]="'nx.pr.cancel' | translate" (closed)="unitForm.set(null)">
