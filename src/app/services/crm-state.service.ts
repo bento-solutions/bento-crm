@@ -4323,8 +4323,8 @@ export class CrmStateService {
     const newPartner = this.addPartner({
       name: lead.name,
       type: 'Prospect',
-      email: lead.contacts?.[0]?.email || '',
-      phone: lead.contacts?.[0]?.phone || '',
+      email: lead.contacts?.[0]?.email || lead.email || '',
+      phone: lead.contacts?.[0]?.phone || lead.phone || '',
       city: lead.company?.city || 'Casablanca',
       comments: lead.notes || '',
       score: lead.score,

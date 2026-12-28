@@ -6,11 +6,13 @@ export interface LeadFactBlock { title: string; rows: { label: string; value: st
 export function buildLeadFacts(lead: Lead, unassigned: string, created: string, modified: string): LeadFactBlock[] {
   const c = lead.contacts?.[0], co = lead.company, camp = lead.campaigns?.[0];
   const address = [co?.address, co?.city, co?.country].filter(Boolean).join(', ');
+  // A lead reloaded from the server carries these on itself and has no contact entry.
+  const email = c?.email || lead.email || '', phone = c?.phone || lead.phone || '';
   return [
     { title: 'nx.p.d.basic', rows: [
       { label: 'nx.p.l.name', value: lead.name }, { label: 'nx.p.col.company', value: lead.companyName },
       { label: 'nx.p.l.salesperson', value: lead.assignedSalesperson || unassigned }, { label: 'nx.p.d.salesTeam', value: lead.salesTeam ?? '' },
-      { label: 'nx.col.email', value: c?.email ?? '', href: c?.email ? 'mailto:' + c.email : undefined }, { label: 'nx.p.phone', value: c?.phone ?? '' },
+      { label: 'nx.col.email', value: email, href: email ? 'mailto:' + email : undefined }, { label: 'nx.p.phone', value: phone },
       ...(c?.website ? [{ label: 'nx.p.d.website', value: c.website, href: c.website }] : []), ...(c?.linkedin ? [{ label: 'nx.p.d.linkedin', value: c.linkedin, href: c.linkedin }] : []),
     ] },
     { title: 'nx.p.d.attribution', rows: [{ label: 'nx.p.l.brand', value: lead.brandName ?? '', dot: lead.brandColor }, { label: 'nx.p.l.businessType', value: lead.businessTypeName ?? '' }] },
