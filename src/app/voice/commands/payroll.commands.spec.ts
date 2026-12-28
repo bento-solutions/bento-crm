@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { allCommands } from './index';
 import { VOICE_LANGS, VoiceGrammar } from '../voice-parser';
-import { latestRun, modeNotice, periodFor } from '../../pages/payroll/payroll-period';
+import { excelName, latestRun, modeNotice, periodFor } from '../../pages/payroll/payroll-period';
 
 const commands = allCommands();
 const grammar = new VoiceGrammar(commands);
@@ -52,6 +52,12 @@ describe('payroll voice commands', () => {
     expect(ids('simule un salaire', 'fr')).toEqual(['payroll.simulation.open']);
     expect(ids('show the payroll breakdown')).toEqual(['payroll.breakdown.open']);
     expect(ids('affiche la ventilation de la paie', 'fr')).toEqual(['payroll.breakdown.open']);
+    expect(ids('export the payroll to Excel')).toEqual(['payroll.run.export']);
+    expect(ids('exporte la paie en Excel', 'fr')).toEqual(['payroll.run.export']);
+    expect(ids('export the employees to Excel')).toEqual(['payroll.employees.export']);
+    expect(ids('download the list of employees')).toEqual(['payroll.employees.export']);
+    expect(ids('exporte la liste des employés', 'fr')).toEqual(['payroll.employees.export']);
+    expect(ids('exporte tous les salariés en Excel', 'fr')).toEqual(['payroll.employees.export']);
     expect(ids('show the org chart')).toEqual(['hr.orgchart.open']);
     expect(ids("affiche l'organigramme", 'fr')).toEqual(['hr.orgchart.open']);
     expect(ids('show the salary grades')).toEqual(['hr.grades.open']);
@@ -105,6 +111,13 @@ describe('payroll voice commands', () => {
     const runs = ['2026-01', '2026-11', '2026-03'].map(period => ({ period }));
     expect(latestRun(runs)?.period).toBe('2026-11');
     expect(latestRun([])).toBeUndefined();
+  });
+
+  it('names the Excel file by the organization, the content and the period', () => {
+    expect(excelName('Atlas Trading S.A.', 'payroll', '2026-12')).toBe('Atlas-Trading-S.A-payroll-2026-12.xlsx');
+    expect(excelName('A/B: "Négoce"', 'paie', '2026-12')).toBe('A-B-Négoce-paie-2026-12.xlsx');
+    expect(excelName('شركة أطلس', 'أجور', '2026-12')).toBe('شركة-أطلس-أجور-2026-12.xlsx');
+    expect(excelName('', 'payroll', '2026-12')).toBe('payroll-2026-12.xlsx');
   });
 
   it('says why a command of the other payroll mode cannot run', () => {

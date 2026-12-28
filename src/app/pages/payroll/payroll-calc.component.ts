@@ -19,7 +19,8 @@ import { PayrollSettingsComponent, SettingsTab } from './payroll-settings.compon
 import { PayrollVariablesComponent } from './payroll-variables.component';
 import { PayrollBreakdownComponent } from './payroll-breakdown.component';
 import { PayrollSimulationComponent } from './payroll-simulation.component';
-import { latestRun } from './payroll-period';
+import { ContributionsExportComponent } from './contributions-export.component';
+import { excelName, latestRun } from './payroll-period';
 
 interface ItemRow { uid: number; employeeId: string | null; kind: PayrollItemKind; label: string; value: number | null }
 
@@ -39,7 +40,7 @@ function currentPeriod(): string {
   selector: 'app-payroll-calc',
   host: { class: 'grid gap-2' },
   imports: [FormsModule, RouterLink, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent,
-    PayrollSettingsComponent, PayrollVariablesComponent, PayrollBreakdownComponent, PayrollSimulationComponent],
+    PayrollSettingsComponent, PayrollVariablesComponent, PayrollBreakdownComponent, PayrollSimulationComponent, ContributionsExportComponent],
   template: `
     <section class="card flex flex-wrap items-end gap-2 px-5 py-4">
       <label class="w-full min-w-0 min-[640px]:w-36"><span class="field-label">{{ 'ledger.vat.year' | translate }}</span>
@@ -110,6 +111,8 @@ function currentPeriod(): string {
           }
           <button type="button" class="btn btn-white btn-sm" [disabled]="!run.payslips.length" (click)="breakdownFor.set(run)"><app-icon name="table_view" [size]="16" />{{ 'nx.pc.breakdown' | translate }}</button>
           <button type="button" class="btn btn-white btn-sm" [disabled]="busy() || !run.payslips.length" (click)="zip(run)"><app-icon name="folder_zip" [size]="16" />{{ 'nx.pe.zip' | translate }}</button>
+          <button type="button" class="btn btn-white btn-sm" [disabled]="busy() || !run.payslips.length" (click)="xlsx(run)"><app-icon name="download" [size]="16" />{{ 'partnerBalances.exportExcel' | translate }}</button>
+          <button type="button" class="btn btn-white btn-sm" [disabled]="!run.payslips.length" (click)="contributionsFor.set(run.period)"><app-icon name="download" [size]="16" />{{ 'nx.ct.action' | translate }}</button>
           @if (canWrite()) {
             @if (run.status === 'DRAFT') {
               <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="variablesFor.set(run)"><app-icon name="playlist_add" [size]="16" />{{ 'nx.pc.variables' | translate }}</button>
@@ -265,6 +268,8 @@ function currentPeriod(): string {
     @if (variablesFor(); as run) {
       <app-payroll-variables [run]="run" (closed)="variablesFor.set(null)" (saved)="variablesFor.set(null); show($event)" (updated)="show($event)" />
     }
+    @if (contributionsFor(); as p) { <app-contributions-export [ask]="{ period: p, contributions: [], family: false }" (closed)="contributionsFor.set(null)" /> }
+
     @if (breakdownFor(); as run) {
       <app-payroll-breakdown [runId]="run.id" [period]="periodLabel(run.period)" (closed)="breakdownFor.set(null)" />
     }
@@ -294,6 +299,8 @@ export class PayrollCalcComponent implements OnInit {
   settingsTab = signal<SettingsTab | null>(null);
   variablesFor = signal<CalcRun | null>(null);
   breakdownFor = signal<CalcRun | null>(null);
+  /** The month whose contributions are being exported. */
+  contributionsFor = signal<string | null>(null);
   simulationOpen = signal(false);
   private today = signal<PayrollParameterSheet | null>(null);
 
@@ -416,6 +423,27 @@ export class PayrollCalcComponent implements OnInit {
   zip(run: CalcRun): void {
     this.busy.set(true);
     this.api.payslipsZip(run.id).subscribe({ next: b => { this.busy.set(false); saveBlob(b, `bulletins-de-paie-${run.period}.zip`); }, error: e => this.fail(e) });
+  }
+
+  xlsx(run: Pick<CalcRun, 'id' | 'period'>): void {
+    this.busy.set(true);
+    this.api.calcXlsx(run.id, this.i18n.currentLang()).subscribe({
+      next: b => { this.busy.set(false); saveBlob(b, excelName(this.state.organization().name ?? '', this.i18n.t('nx.xl.file.payroll'), run.period)); },
+      error: e => this.fail(e),
+    });
+  }
+
+  /** Voice: the month open, else the latest of the year. */
+  exportXlsx(): void {
+    const open = this.selected();
+    if (open) { this.xlsx(open); return; }
+    this.api.calcs(this.year()).subscribe({
+      next: list => {
+        const run = latestRun(list ?? []);
+        if (run) this.xlsx(run); else this.toast.show(this.i18n.t('nx.xl.noMonth'), { type: 'info' });
+      },
+      error: e => this.fail(e),
+    });
   }
 
   openParameters(): void { this.openSettings('parameters'); }

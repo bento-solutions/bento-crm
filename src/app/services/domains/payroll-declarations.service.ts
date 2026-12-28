@@ -4,11 +4,11 @@ import { BaseApiService } from '../../core/services/base-api.service';
 
 /**
  * HR plan step 5 (bento-api V68): the payroll declarations. CNSS (the monthly BDS file for DAMANCOM, from the
- * préétabli), IR (the monthly summary that goes with the payment) and the annual DTS (ex 9421, the Simpl-IR XML).
+ * préétabli), IR (the monthly summary that goes with the payment), the payment of the CIMR (V78) and the annual DTS (ex 9421, the Simpl-IR XML).
  * The company's identifiers are read from Settings → Invoice template; only the DGI commune is set here.
  */
 
-export type DeclarationKind = 'CNSS_BDS' | 'IR_MONTHLY' | 'DTS_ANNUAL';
+export type DeclarationKind = 'CNSS_BDS' | 'IR_MONTHLY' | 'DTS_ANNUAL' | 'CIMR';
 export type DeclarationStatus = 'TO_PREPARE' | 'FILED' | 'PAID';
 export type PaymentMethod = 'ES' | 'CH' | 'SIR';
 
@@ -34,7 +34,8 @@ export interface DeclarationState {
   kind: DeclarationKind;
   period: string;
   status: DeclarationStatus;
-  dueDate: string;
+  /** None for the CIMR: Bento knows no due date for it. */
+  dueDate?: string | null;
   overdue: boolean;
   payrollValidated: boolean;
   amount: number | null;
@@ -50,7 +51,7 @@ export interface DeclarationState {
   fileGeneratedAt: string | null;
 }
 
-export interface DeclarationMonth { period: string; cnss: DeclarationState; ir: DeclarationState }
+export interface DeclarationMonth { period: string; cnss: DeclarationState; ir: DeclarationState; cimr: DeclarationState }
 export interface DeclarationOverview { year: number; employer: Employer; months: DeclarationMonth[]; dts: DeclarationState }
 
 export interface Preetabli { fileName: string | null; affiliate: string; transferId: string; insured: number; importedAt: string; affiliateMatches: boolean }
@@ -103,6 +104,20 @@ export interface IrDeclaration {
   ir: number;
   rows: IrRow[];
 }
+
+export interface CimrRow {
+  employeeId: string;
+  name: string;
+  cimrNumber?: string | null;
+  base?: number | null;
+  employeeRate?: number | null;
+  employee: number;
+  employerRate?: number | null;
+  employer: number;
+  total: number;
+}
+/** The month's CIMR contributions: the affiliated employees only. */
+export interface CimrDeclaration { state: DeclarationState; employee: number; employer: number; total: number; rows: CimrRow[] }
 
 export interface DtsRow {
   employeeId: string;
@@ -161,6 +176,10 @@ export const EXEMPT_NATURES = Array.from({ length: 25 }, (_, i) => `NAT_ELEM_EXO
 @Injectable({ providedIn: 'root' })
 export class PayrollDeclarationsApi extends BaseApiService {
   overview(year: number): Observable<DeclarationOverview> { return this.get('/payroll-declarations', { year }); }
+  /** Due and paid per employee, month and contribution. period: YYYY-MM or YYYY. */
+  contributionsXlsx(period: string, contributions: readonly string[], family: boolean, lang: string): Observable<Blob> {
+    return this.getBlob(`/payroll-declarations/contributions.xlsx?period=${period}&contributions=${contributions.join(',')}&family=${family}&lang=${lang}`);
+  }
   employer(): Observable<Employer> { return this.get('/payroll-declarations/employer'); }
   saveCommune(communeCode: string | null): Observable<Employer> { return this.put('/payroll-declarations/employer/commune', { communeCode }); }
   communes(q: string): Observable<Commune[]> { return this.get('/payroll-declarations/communes', { q }); }
@@ -180,13 +199,15 @@ export class PayrollDeclarationsApi extends BaseApiService {
   ir(period: string): Observable<IrDeclaration> { return this.get(`/payroll-declarations/ir/${period}`); }
   irPdf(period: string): Observable<Blob> { return this.getBlob(`/payroll-declarations/ir/${period}/pdf`); }
 
+  cimr(period: string): Observable<CimrDeclaration> { return this.get(`/payroll-declarations/cimr/${period}`); }
+
   dts(year: number): Observable<DtsDeclaration> { return this.get(`/payroll-declarations/dts/${year}`); }
   dtsFile(year: number): Observable<Blob> { return this.getBlob(`/payroll-declarations/dts/${year}/file`); }
   setNature(lineCode: string, natureCode: string): Observable<void> {
     return this.put(`/payroll-declarations/exempt-natures/${encodeURIComponent(lineCode)}`, { natureCode });
   }
 
-  setStatus(kind: 'cnss' | 'ir' | 'dts', period: string, body: StatusRequest): Observable<DeclarationState> {
+  setStatus(kind: 'cnss' | 'ir' | 'cimr' | 'dts', period: string, body: StatusRequest): Observable<DeclarationState> {
     return this.put(`/payroll-declarations/${kind}/${period}/status`, body);
   }
 }

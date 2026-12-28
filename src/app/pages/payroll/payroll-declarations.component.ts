@@ -6,7 +6,7 @@ import { TranslationService } from '../../services/translation.service';
 import { ToastService } from '../../services/toast.service';
 import { CrmStateService } from '../../services/crm-state.service';
 import {
-  CNSS_SITUATIONS, CnssDeclaration, CnssLine, Commune, DeclarationOverview, DeclarationState, DtsDeclaration, EXEMPT_NATURES, ExemptNature,
+  CimrDeclaration, CNSS_SITUATIONS, CnssDeclaration, CnssLine, Commune, DeclarationOverview, DeclarationState, DtsDeclaration, EXEMPT_NATURES, ExemptNature,
   IrDeclaration, PaymentMethod, PayrollDeclarationsApi, StatusRequest,
 } from '../../services/domains/payroll-declarations.service';
 import { formatMoney, shortDate } from '../../shared/bank.util';
@@ -18,11 +18,13 @@ import { EmptyStateComponent } from '../../kit/empty-state.component';
 import { IconComponent } from '../../kit/icon.component';
 import { KpiCardComponent } from '../../kit/kpi-card.component';
 import { SegOption, SegmentedComponent } from '../../kit/segmented.component';
+import { ContributionsAsk, readContributions } from './contributions-core';
+import { ContributionsExportComponent } from './contributions-export.component';
 import { daysForSituation, lateCount, natureLabel, nextDue, openCount as countOpen, problemLines, stateKey, stateTone, suggestNature } from './declarations-core';
 
-export type DeclarationSection = 'calendar' | 'cnss' | 'ir' | 'dts';
-const SECTIONS: DeclarationSection[] = ['calendar', 'cnss', 'ir', 'dts'];
-type Kind = 'cnss' | 'ir' | 'dts';
+export type DeclarationSection = 'calendar' | 'cnss' | 'ir' | 'cimr' | 'dts';
+const SECTIONS: DeclarationSection[] = ['calendar', 'cnss', 'ir', 'cimr', 'dts'];
+type Kind = 'cnss' | 'ir' | 'cimr' | 'dts';
 
 interface StatusForm {
   kind: Kind;
@@ -51,13 +53,13 @@ function today(): string {
 
 /**
  * Payroll → Declarations (HR plan step 5), for HR and accounting: the year's calendar, the monthly CNSS file (BDS for
- * DAMANCOM, from the préétabli), the monthly IR summary and its payment, and the annual DTS (ex 9421) for Simpl-IR.
+ * DAMANCOM, from the préétabli), the monthly IR summary and its payment, the CIMR payment, and the annual DTS (ex 9421) for Simpl-IR.
  * Everything comes from validated payroll months. PAYROLL_READ to read, PAYROLL_WRITE to prepare, download and file.
  */
 @Component({
   selector: 'app-payroll-declarations',
   host: { class: 'grid gap-2' },
-  imports: [FormsModule, RouterLink, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, SegmentedComponent],
+  imports: [FormsModule, RouterLink, TranslatePipe, DialogComponent, EmptyStateComponent, IconComponent, KpiCardComponent, SegmentedComponent, ContributionsExportComponent],
   template: `
     <div class="grid grid-cols-2 gap-2 min-[900px]:grid-cols-4">
       <app-kpi-card [value]="'' + openCount()" [label]="'nx.dc.kpi.open' | translate" [loading]="loading()" [clickable]="true" (pick)="setSection('calendar')" />
@@ -87,8 +89,9 @@ function today(): string {
 
     <section class="card px-3 pb-4 pt-4">
       <div class="flex flex-wrap items-center gap-2 px-2">
-        <app-segmented class="min-w-0 flex-1 min-[900px]:max-w-[520px]" [onWhite]="true" [options]="sectionOptions()" [value]="section()" (valueChange)="setSection($any($event))" />
-        <div class="ms-auto flex items-center gap-1">
+        <app-segmented class="min-w-0 flex-1 min-[900px]:max-w-[600px]" [onWhite]="true" [options]="sectionOptions()" [value]="section()" (valueChange)="setSection($any($event))" />
+        <div class="ms-auto flex flex-wrap items-center gap-1">
+          <button type="button" class="btn btn-white btn-sm me-1" (click)="openContributions()"><app-icon name="download" [size]="16" />{{ 'nx.ct.action' | translate }}</button>
           @if (section() === 'calendar' || section() === 'dts') {
             <button type="button" class="btn btn-white btn-icon btn-sm w-8" (click)="moveYear(-1)" [attr.aria-label]="'nx.dc.prevYear' | translate"><app-icon name="chevron_left" [size]="18" /></button>
             <span class="num w-14 text-center text-[14px] font-semibold">{{ year() }}</span>
@@ -101,7 +104,7 @@ function today(): string {
 
       <div class="mt-3">
         @switch (section()) {
-          <!-- ── The year: each month's CNSS and IR ── -->
+          <!-- ── The year: each month's CNSS, IR and CIMR ── -->
           @case ('calendar') {
             @if (overview(); as o) {
               <div class="hscroll">
@@ -110,6 +113,7 @@ function today(): string {
                     <th>{{ 'nx.dc.col.month' | translate }}</th>
                     <th>CNSS</th><th class="text-end">{{ 'nx.dc.col.amount' | translate }}</th><th>{{ 'nx.dc.col.due' | translate }}</th>
                     <th>IR</th><th class="text-end">{{ 'nx.dc.col.amount' | translate }}</th><th>{{ 'nx.dc.col.due' | translate }}</th>
+                    <th>CIMR</th><th class="text-end">{{ 'nx.dc.col.amount' | translate }}</th>
                   </tr></thead>
                   <tbody>
                     @for (m of o.months; track m.period) {
@@ -121,6 +125,8 @@ function today(): string {
                         <td><button type="button" class="chip" [class]="'chip chip-' + tone(m.ir)" (click)="open('ir', m.period)">{{ ('nx.dc.state.' + key(m.ir)) | translate }}</button></td>
                         <td class="t-num">{{ m.ir.amount == null ? '—' : money(m.ir.amount) }}</td>
                         <td class="num whitespace-nowrap text-[13px] text-secondary">{{ date(m.ir.dueDate) }}</td>
+                        <td><button type="button" [class]="'chip chip-' + tone(m.cimr)" (click)="open('cimr', m.period)">{{ ('nx.dc.state.' + key(m.cimr)) | translate }}</button></td>
+                        <td class="t-num">{{ m.cimr.amount ? money(m.cimr.amount) : '—' }}</td>
                       </tr>
                     }
                   </tbody>
@@ -260,6 +266,52 @@ function today(): string {
             }
           }
 
+          <!-- ── CIMR: what the month owes and its payment ── -->
+          @case ('cimr') {
+            @if (cimr(); as r) {
+              <div class="flex flex-wrap items-center gap-2 px-2 pb-2">
+                <span class="text-[14px] font-semibold">{{ 'nx.dc.cimr.title' | translate: { month: monthName(r.state.period) } }}</span>
+                <span [class]="'chip chip-' + tone(r.state)">{{ ('nx.dc.state.' + key(r.state)) | translate }}</span>
+                @if (canWrite() && r.state.payrollValidated) {
+                  <div class="ms-auto flex flex-wrap gap-2">
+                    @if (r.state.status === 'PAID') { <button type="button" class="btn btn-white btn-sm" [disabled]="busy()" (click)="reopen('cimr', r.state)">{{ 'nx.dc.cimr.undo' | translate }}</button> }
+                    @else if (r.rows.length) { <button type="button" class="btn btn-black btn-sm" [disabled]="busy()" (click)="openStatus('cimr', r.state, 'PAID')">{{ 'nx.dc.markPaid' | translate }}</button> }
+                  </div>
+                }
+              </div>
+              @if (!r.state.payrollValidated) {
+                <app-empty-state icon="pending_actions" [title]="'nx.dc.noPayrollTitle' | translate" [text]="'nx.dc.noPayrollText' | translate" />
+              } @else if (!r.rows.length) {
+                <app-empty-state icon="group_off" [title]="'nx.dc.cimr.emptyTitle' | translate" [text]="'nx.dc.cimr.emptyText' | translate" />
+              } @else {
+                <div class="grid grid-cols-2 gap-2 px-2 pb-3 min-[900px]:grid-cols-4">
+                  <div class="rounded-lg bg-tile px-3 py-2"><div class="text-[12px] text-secondary">{{ 'nx.dc.cimr.affiliated' | translate }}</div><div class="num text-[16px] font-semibold">{{ r.rows.length }}</div></div>
+                  <div class="rounded-lg bg-tile px-3 py-2"><div class="text-[12px] text-secondary">{{ 'nx.dc.cimr.employee' | translate }}</div><div class="num text-[16px] font-semibold">{{ money(r.employee) }}</div></div>
+                  <div class="rounded-lg bg-tile px-3 py-2"><div class="text-[12px] text-secondary">{{ 'nx.dc.cimr.employer' | translate }}</div><div class="num text-[16px] font-semibold">{{ money(r.employer) }}</div></div>
+                  <div class="rounded-lg bg-tile px-3 py-2"><div class="text-[12px] text-secondary">{{ 'nx.dc.cimr.total' | translate }}</div><div class="num text-[16px] font-semibold">{{ money(r.total) }}</div></div>
+                </div>
+                @if (r.state.paidOn) {
+                  <p class="px-2 pb-2 text-[13px]">{{ 'nx.dc.cimr.paidLine' | translate: { date: date(r.state.paidOn), reference: r.state.paymentReference || '—', amount: money(sum(r.state)) } }}</p>
+                }
+                <div class="hscroll">
+                  <table class="ptable">
+                    <thead><tr>
+                      <th>{{ 'nx.pr.col.name' | translate }}</th><th>{{ 'nx.dc.cimr.number' | translate }}</th><th class="text-end">{{ 'nx.dc.cimr.base' | translate }}</th>
+                      <th class="text-end">{{ 'nx.dc.cimr.employee' | translate }}</th><th class="text-end">{{ 'nx.dc.cimr.employer' | translate }}</th><th class="text-end">{{ 'nx.dc.cimr.total' | translate }}</th>
+                    </tr></thead>
+                    <tbody>
+                      @for (x of r.rows; track x.employeeId) {
+                        <tr><td class="font-medium">{{ x.name }}</td><td class="num">{{ x.cimrNumber || '—' }}</td><td class="t-num">{{ money(x.base) }}</td>
+                          <td class="t-num">{{ money(x.employee) }}</td><td class="t-num">{{ money(x.employer) }}</td><td class="t-num">{{ money(x.total) }}</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                <p class="mt-3 px-2 text-[12px] text-secondary">{{ 'nx.dc.cimr.hint' | translate }}</p>
+              }
+            }
+          }
+
           <!-- ── DTS (ex 9421): the year ── -->
           @case ('dts') {
             @if (dts(); as d) {
@@ -359,7 +411,11 @@ function today(): string {
           @if (f.status === 'FILED') {
             <label class="grid gap-1">{{ 'nx.dc.form.filedOn' | translate }}<input type="date" class="field num h-9" name="f-filed" [max]="todayIso" [(ngModel)]="f.filedOn" /></label>
           } @else {
-            <label class="grid gap-1">{{ 'nx.dc.form.paidOn' | translate }}<input type="date" class="field num h-9" name="f-paid" [max]="todayIso" [(ngModel)]="f.paidOn" /></label>
+            <label class="grid gap-1">{{ 'nx.dc.form.paidOn' | translate }}<input type="date" class="field num h-9" [class.bg-surface]="f.kind === 'cimr'" name="f-paid" [max]="todayIso" [(ngModel)]="f.paidOn" /></label>
+            @if (f.kind === 'cimr') {
+              <label class="grid gap-1">{{ 'nx.dc.cimr.amount' | translate }}<input type="number" min="0" step="0.01" class="field num h-9 bg-surface" name="f-am" [(ngModel)]="f.principal" /></label>
+              <label class="grid gap-1">{{ 'nx.dc.form.reference' | translate }}<input class="field h-9 bg-surface" name="f-cref" maxlength="60" [(ngModel)]="f.paymentReference" /></label>
+            } @else {
             <label class="grid gap-1">{{ 'nx.dc.form.method' | translate }}
               <select class="field h-9" name="f-method" [(ngModel)]="f.paymentMethod">
                 <option value="">—</option>
@@ -374,6 +430,7 @@ function today(): string {
               <label class="grid gap-1">{{ 'nx.dc.form.penalty' | translate }}<input type="number" min="0" step="0.01" class="field num h-9" name="f-pe" [(ngModel)]="f.penalty" /></label>
               <label class="grid gap-1">{{ 'nx.dc.form.surcharge' | translate }}<input type="number" min="0" step="0.01" class="field num h-9" name="f-su" [(ngModel)]="f.surcharge" /></label>
             </div>
+            }
           }
           <div class="flex justify-end gap-2">
             <button type="button" class="btn btn-white" (click)="form.set(null)">{{ 'nx.pr.cancel' | translate }}</button>
@@ -382,6 +439,8 @@ function today(): string {
         </div>
       </app-dialog>
     }
+
+    @if (contributions(); as c) { <app-contributions-export [ask]="c" (closed)="contributions.set(null)" /> }
 
     <!-- The DGI commune of the head office (Annexe 2 of the Simpl-IR cahier). -->
     @if (communeOpen()) {
@@ -413,9 +472,12 @@ export class PayrollDeclarationsComponent implements OnInit {
   overview = signal<DeclarationOverview | null>(null);
   cnss = signal<CnssDeclaration | null>(null);
   ir = signal<IrDeclaration | null>(null);
+  cimr = signal<CimrDeclaration | null>(null);
   dts = signal<DtsDeclaration | null>(null);
   form = signal<StatusForm | null>(null);
   communeOpen = signal(false);
+  /** The contributions export being asked for. */
+  contributions = signal<(ContributionsAsk & { go?: boolean }) | null>(null);
   communeQuery = signal('');
   communes = signal<Commune[]>([]);
 
@@ -425,7 +487,7 @@ export class PayrollDeclarationsComponent implements OnInit {
   readonly todayIso = today();
 
   sectionOptions = computed<SegOption[]>(() => SECTIONS.map(s => ({ value: s, label: this.i18n.t('nx.dc.section.' + s) })));
-  private states = computed<DeclarationState[]>(() => (this.overview()?.months ?? []).flatMap(m => [m.cnss, m.ir]));
+  private states = computed<DeclarationState[]>(() => (this.overview()?.months ?? []).flatMap(m => [m.cnss, m.ir, m.cimr]));
   openCount = computed(() => countOpen(this.states()));
   late = computed(() => lateCount(this.states()));
   next = computed(() => nextDue(this.states()));
@@ -440,11 +502,12 @@ export class PayrollDeclarationsComponent implements OnInit {
     this.section.set(s);
     if (s === 'cnss') this.loadCnss();
     if (s === 'ir') this.loadIr();
+    if (s === 'cimr') this.loadCimr();
     if (s === 'dts') this.loadDts();
   }
 
-  /** Opens a month's CNSS or IR (from the calendar or by voice). */
-  open(kind: 'cnss' | 'ir', period: string): void {
+  /** Opens a month's CNSS, IR or CIMR (from the calendar or by voice). */
+  open(kind: 'cnss' | 'ir' | 'cimr', period: string): void {
     if (/^\d{4}-\d{2}$/.test(period)) this.period.set(period);
     this.setSection(kind);
   }
@@ -454,6 +517,7 @@ export class PayrollDeclarationsComponent implements OnInit {
     this.period.set(p);
     if (this.section() === 'cnss') this.loadCnss();
     if (this.section() === 'ir') this.loadIr();
+    if (this.section() === 'cimr') this.loadCimr();
   }
 
   moveYear(n: number): void {
@@ -480,9 +544,32 @@ export class PayrollDeclarationsComponent implements OnInit {
     this.api.ir(this.period()).subscribe({ next: r => this.ir.set(r), error: e => this.fail(e) });
   }
 
+  /** pay: open the payment form once loaded, when there is something to pay. */
+  private loadCimr(pay = false): void {
+    this.cimr.set(null);
+    this.api.cimr(this.period()).subscribe({
+      next: r => {
+        this.cimr.set(r);
+        if (!pay) return;
+        if (this.canWrite() && stateKey(r.state) === 'toPay') this.openStatus('cimr', r.state, 'PAID');
+        else this.toast.show(this.i18n.t('nx.dc.cimr.nothingToPay', { month: this.monthName(r.state.period) }), { type: 'error' });
+      },
+      error: e => this.fail(e),
+    });
+  }
+
   private loadDts(): void {
     this.dts.set(null);
     this.api.dts(this.year()).subscribe({ next: d => this.dts.set(d), error: e => this.fail(e) });
+  }
+
+  /** The year in the calendar and the DTS, the month elsewhere. */
+  openContributions(): void {
+    const section = this.section();
+    this.contributions.set({
+      period: section === 'cnss' || section === 'ir' || section === 'cimr' ? this.period() : String(this.year()),
+      contributions: section === 'cnss' ? ['CNSS', 'AMO', 'FAMILY_ALLOWANCE', 'TRAINING_TAX'] : section === 'ir' ? ['IR'] : section === 'cimr' ? ['CIMR'] : [], family: false,
+    });
   }
 
   // ── CNSS ──
@@ -578,12 +665,13 @@ export class PayrollDeclarationsComponent implements OnInit {
   }
 
   formSubtitle(f: StatusForm): string {
-    const what = this.i18n.t('nx.dc.kind.' + (f.kind === 'cnss' ? 'CNSS_BDS' : f.kind === 'ir' ? 'IR_MONTHLY' : 'DTS_ANNUAL'));
+    const what = this.i18n.t('nx.dc.kind.' + (f.kind === 'cnss' ? 'CNSS_BDS' : f.kind === 'ir' ? 'IR_MONTHLY' : f.kind === 'cimr' ? 'CIMR' : 'DTS_ANNUAL'));
     return `${what} · ${f.kind === 'dts' ? f.period : this.monthName(f.period)}`;
   }
 
   formValid(f: StatusForm): boolean {
     if (f.status === 'FILED') return !!f.filedOn && f.filedOn <= this.todayIso;
+    if (f.kind === 'cimr' && !(Number(f.principal) > 0)) return false;
     return !!f.paidOn && f.paidOn <= this.todayIso && (f.kind !== 'ir' || !!f.paymentMethod);
   }
 
@@ -611,6 +699,7 @@ export class PayrollDeclarationsComponent implements OnInit {
     this.loadYear();
     if (kind === 'cnss') this.loadCnss();
     if (kind === 'ir') this.loadIr();
+    if (kind === 'cimr') this.loadCimr();
     if (kind === 'dts') this.loadDts();
   }
 
@@ -664,7 +753,17 @@ export class PayrollDeclarationsComponent implements OnInit {
     'declarations.calendar.open': () => this.setSection('calendar'),
     'declarations.cnss.open': (month: unknown) => this.open('cnss', this.periodOf(month)),
     'declarations.ir.open': (month: unknown) => this.open('ir', this.periodOf(month)),
+    'declarations.cimr.open': (month: unknown) => this.open('cimr', this.periodOf(month)),
+    'declarations.cimr.pay': (month: unknown) => {
+      this.period.set(this.periodOf(month));
+      this.section.set('cimr');
+      this.loadCimr(true);
+    },
     'declarations.dts.open': () => this.setSection('dts'),
+    'declarations.contributions.export': (said: unknown) => {
+      const ask = readContributions(String(said ?? ''));
+      this.contributions.set({ ...ask, go: !!ask.period });
+    },
     'declarations.cnss.download': (month: unknown) => {
       this.period.set(this.periodOf(month));
       this.section.set('cnss');

@@ -612,6 +612,16 @@ export class PayrollApi extends BaseApiService {
     return this.getBlob(`/payroll-calcs/${id}/payslips.zip`);
   }
 
+  /** The month in Excel; lang: the language of the headers. */
+  calcXlsx(id: string, lang: string): Observable<Blob> {
+    return this.getBlob(`/payroll-calcs/${id}/export.xlsx?lang=${encodeURIComponent(lang)}`);
+  }
+
+  /** These employees in Excel, in this order, with their family and qualifications. */
+  employeesXlsx(employeeIds: string[], lang: string): Observable<Blob> {
+    return this.postBlob('/employees/export.xlsx', { employeeIds, lang });
+  }
+
   // ── Payroll core (bento-api V63) ──
 
   /** Whether the user may change the payroll settings (PAYROLL_SETTINGS_WRITE). */

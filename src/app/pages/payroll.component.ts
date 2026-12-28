@@ -240,6 +240,7 @@ export class PayrollComponent implements OnInit {
     'payroll.elements.open': async () => (await this.calculatedTab()).openSettings('elements'),
     'payroll.simulation.open': async () => (await this.calculatedTab()).openSimulation(),
     'payroll.breakdown.open': async () => (await this.calculatedTab()).openBreakdown(),
+    'payroll.run.export': async () => (await this.calculatedTab()).exportXlsx(),
     'payroll.variables.new': async () => { const t = await this.calculatedTab(); if (t.canWrite()) t.openVariables(); },
   }));
 }

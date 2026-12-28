@@ -6,12 +6,14 @@ export type Tone = 'pos' | 'neg' | 'axis' | 'neutral';
 
 /**
  * How a declaration reads in the year's table: paid (or, for the annual one, filed) is done; past its due date and
- * not done is late; with no validated payroll there is nothing to declare yet.
+ * not done is late; with no validated payroll there is nothing to declare yet. The CIMR is only paid: to pay, or nothing
+ * to pay in a month without anyone affiliated.
  */
-export function stateKey(s: DeclarationState): 'done' | 'filed' | 'late' | 'toPrepare' | 'noPayroll' {
+export function stateKey(s: DeclarationState): 'done' | 'filed' | 'late' | 'toPrepare' | 'noPayroll' | 'toPay' | 'nothing' {
   const done = s.kind === 'DTS_ANNUAL' ? s.status !== 'TO_PREPARE' : s.status === 'PAID';
   if (done) return 'done';
   if (!s.payrollValidated) return 'noPayroll';
+  if (s.kind === 'CIMR') return Number(s.amount) > 0 ? 'toPay' : 'nothing';
   if (s.overdue) return 'late';
   if (s.status === 'FILED') return 'filed';
   return 'toPrepare';
@@ -26,19 +28,21 @@ export function stateTone(s: DeclarationState): Tone {
   }
 }
 
-/** Months of the year with something still to do (validated payroll, CNSS or IR not paid). */
+const isOpen = (s: DeclarationState): boolean => s.payrollValidated && !['done', 'nothing'].includes(stateKey(s));
+
+/** What is still to do in the year (validated payroll; CNSS, IR or CIMR not paid). */
 export function openCount(states: DeclarationState[]): number {
-  return states.filter(s => s.payrollValidated && stateKey(s) !== 'done').length;
+  return states.filter(isOpen).length;
 }
 
 export function lateCount(states: DeclarationState[]): number {
   return states.filter(s => stateKey(s) === 'late').length;
 }
 
-/** The next due date among declarations not done yet (null when none). */
+/** The next due date among declarations not done yet (null when none); the CIMR has none. */
 export function nextDue(states: DeclarationState[]): DeclarationState | null {
-  return states.filter(s => s.payrollValidated && stateKey(s) !== 'done')
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0] ?? null;
+  return states.filter(s => isOpen(s) && !!s.dueDate)
+    .sort((a, b) => a.dueDate!.localeCompare(b.dueDate!))[0] ?? null;
 }
 
 /** Lines that stop the BDS file. */

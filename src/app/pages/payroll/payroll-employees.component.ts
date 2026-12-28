@@ -29,6 +29,7 @@ import { EmployeeQualificationsComponent } from './employee-qualifications.compo
 import { Family } from '../../services/domains/employee-record.service';
 import { PaginatorComponent } from '../../kit/paginator.component';
 import { integer } from '../../kit/money';
+import { excelName } from './payroll-period';
 import { todayIso } from './time-core';
 
 export type EmployeeFilter = 'active' | 'left' | 'all';
@@ -83,8 +84,9 @@ const today = () => todayIso();
         <input type="search" class="field h-9 min-w-0 flex-1 min-[640px]:max-w-72" [placeholder]="'nx.pr.search' | translate"
           [attr.aria-label]="'nx.pr.search' | translate" [ngModel]="query()" (ngModelChange)="query.set($event); page.set(0)" />
         <app-segmented class="min-w-[260px]" [onWhite]="true" [options]="filterOptions()" [value]="filter()" (valueChange)="setFilter($any($event))" />
+        <button type="button" class="btn btn-white ms-auto" [disabled]="exporting() || !shown().length" (click)="exportXlsx()"><app-icon name="download" [size]="18" />{{ 'partnerBalances.exportExcel' | translate }}</button>
         @if (canWrite()) {
-          <button type="button" class="btn btn-black ms-auto" (click)="openForm()"><app-icon name="person_add" [size]="18" />{{ 'nx.pr.new' | translate }}</button>
+          <button type="button" class="btn btn-black" (click)="openForm()"><app-icon name="person_add" [size]="18" />{{ 'nx.pr.new' | translate }}</button>
         }
       </div>
       <div class="hscroll mt-2">
@@ -456,6 +458,7 @@ export class PayrollEmployeesComponent implements OnInit {
   busy = signal(false);
   form = signal<EmployeeForm | null>(null);
   filter = signal<EmployeeFilter>('active');
+  exporting = signal(false);
   query = signal('');
   protected page = signal(0);
   protected size = signal(10);
@@ -508,6 +511,19 @@ export class PayrollEmployeesComponent implements OnInit {
     forkJoin({ units: this.hr.units(), grades: this.hr.grades() }).subscribe({
       next: r => { this.units.set(r.units ?? []); this.grades.set(r.grades ?? []); },
       error: () => undefined,
+    });
+  }
+
+  /** The employees shown (filter and search, every page), in the order of the list. */
+  exportXlsx(): void {
+    if (!this.shown().length) { this.toast.show(this.i18n.t('nx.pr.noMatch'), { type: 'info' }); return; }
+    this.exporting.set(true);
+    this.api.employeesXlsx(this.shown().map(e => e.id), this.i18n.currentLang()).subscribe({
+      next: b => {
+        this.exporting.set(false);
+        saveBlob(b, excelName(this.state.organization().name ?? '', this.i18n.t('nx.xl.file.employees'), todayIso()));
+      },
+      error: e => { this.exporting.set(false); this.fail(e); },
     });
   }
 
@@ -732,6 +748,10 @@ export class PayrollEmployeesComponent implements OnInit {
       else { this.filter.set('all'); this.query.set(String(name ?? '')); this.page.set(0); }
     },
     'payroll.employees.filter': (f: unknown) => this.setFilter((['active', 'left', 'all'].includes(String(f)) ? f : 'active') as EmployeeFilter),
+    'payroll.employees.export': async () => {
+      for (let waited = 0; this.loading() && waited < 4000; waited += 50) await new Promise(r => setTimeout(r, 50));
+      this.exportXlsx();
+    },
     'payroll.total': () => this.toast.show(this.i18n.t('nx.pr.v.total', { n: this.stats().active, amount: this.money(this.stats().gross) }), { type: 'info' }),
   }));
 }

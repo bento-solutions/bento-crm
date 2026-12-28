@@ -6,6 +6,11 @@ export function modeNotice(needs: PayrollMode, mode: PayrollMode | null): string
   return needs === 'CALCULATED' ? 'nx.pe.voice.needsCalculated' : 'nx.pe.voice.needsManual';
 }
 
+/** "Atlas-Trading-payroll-2026-12.xlsx": the organization, what it holds and the period, without what a file name refuses. */
+export function excelName(...parts: string[]): string {
+  return parts.map(p => p.trim().replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^[-.]+|[-.]+$/g, '')).filter(Boolean).join('-') + '.xlsx';
+}
+
 /** The latest month of a list (the API lists them oldest first). */
 export function latestRun<T extends { period: string }>(runs: T[]): T | undefined {
   return runs.reduce<T | undefined>((last, r) => !last || r.period > last.period ? r : last, undefined);

@@ -32,6 +32,18 @@ describe('declarations-core', () => {
     expect(nextDue([s({ status: 'PAID' })])).toBeNull();
   });
 
+  it('reads the CIMR: paid or to pay, without a due date', () => {
+    const cimr = (over: Partial<DeclarationState>) => s({ kind: 'CIMR', dueDate: undefined, ...over });
+    expect(stateKey(cimr({}))).toBe('toPay');
+    expect(stateKey(cimr({ amount: 0 }))).toBe('nothing');
+    expect(stateKey(cimr({ status: 'PAID' }))).toBe('done');
+    expect(stateKey(cimr({ payrollValidated: false, amount: null }))).toBe('noPayroll');
+    expect(openCount([cimr({}), cimr({ amount: 0 }), cimr({ status: 'PAID' })])).toBe(1);
+    expect(lateCount([cimr({})])).toBe(0);
+    expect(nextDue([cimr({})])).toBeNull();
+    expect(nextDue([cimr({}), s({})])?.kind).toBe('CNSS_BDS');
+  });
+
   it('sets days to 0 for situations without pay', () => {
     expect(daysForSituation('SO', 12)).toBe(0);
     expect(daysForSituation('AT', 12)).toBe(12);

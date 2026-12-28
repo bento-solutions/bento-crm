@@ -12,6 +12,10 @@ const EN_SHOW = '[show|list|display] (me) (the|all the|all)';
 const FR_SHOW = '[affiche|afficher|affichez|montre|montrer|montrez|liste|lister] (moi) (les|tous les|toutes les)';
 const EN_STAFF = '[employees|staff|people]';
 const FR_STAFF = '[salariés|employés|collaborateurs]';
+const EN_EXPORT = '[export|download]';
+const FR_EXPORT = '[exporte|exporter|exportez|télécharge|télécharger]';
+const EN_EXCEL = '(to excel|as excel|in excel|to a spreadsheet)';
+const FR_EXCEL = '(en excel|vers excel|sous excel)';
 
 const MONTHS: [en: string, fr: string][] = [
   ['january', 'janvier'], ['february', 'février'], ['march', 'mars'], ['april', 'avril'], ['may', 'mai'], ['june', 'juin'],
@@ -53,6 +57,14 @@ export function payrollCommands(): VoiceCommand[] {
       phrases: { en, fr },
       run: async ctx => { await ctx.go(ROUTE); await ctx.call('payroll.employees.filter', value); },
     })),
+    {
+      id: 'payroll.employees.export', module: MODULE, authority: HR_READ,
+      phrases: {
+        en: [`${EN_EXPORT} (the|all|all the) ${EN_STAFF} (list) ${EN_EXCEL}`, `${EN_EXPORT} the list of ${EN_STAFF} ${EN_EXCEL}`],
+        fr: [`${FR_EXPORT} (les|tous les) ${FR_STAFF} ${FR_EXCEL}`, `${FR_EXPORT} la liste des ${FR_STAFF} ${FR_EXCEL}`],
+      },
+      run: async ctx => { await ctx.go(ROUTE); await ctx.call('payroll.employees.export'); },
+    },
     {
       id: 'payroll.total', module: MODULE, authority: PAY_READ,
       phrases: {
@@ -124,6 +136,14 @@ export function payrollCommands(): VoiceCommand[] {
         fr: ['[ouvre|ouvrir|affiche|afficher|montre|montrer] (moi) (la) [ventilation|répartition] de (la) paie'],
       },
       run: async ctx => { await ctx.go(ROUTE, { tab: 'runs' }); await ctx.call('payroll.breakdown.open'); },
+    },
+    {
+      id: 'payroll.run.export', module: MODULE, authority: PAY_READ,
+      phrases: {
+        en: [`${EN_EXPORT} (the|our|this) [payroll|monthly payroll|month s payroll] ${EN_EXCEL}`],
+        fr: [`${FR_EXPORT} (la|notre|cette) [paie|paie du mois|paie mensuelle] ${FR_EXCEL}`],
+      },
+      run: async ctx => { await ctx.go(ROUTE, { tab: 'runs' }); await ctx.call('payroll.run.export'); },
     },
     {
       id: 'payroll.variables.new', module: MODULE, authority: PAY_WRITE,

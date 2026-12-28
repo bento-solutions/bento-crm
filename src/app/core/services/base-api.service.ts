@@ -145,6 +145,13 @@ export class BaseApiService {
     );
   }
 
+  protected postBlob(endpoint: string, body: unknown): Observable<Blob> {
+    return this.http.post(this.buildUrl(endpoint), body, { responseType: 'blob' }).pipe(
+      timeout(HTTP_CONFIG.timeout),
+      catchError(error => this.handleError(error))
+    );
+  }
+
   protected buildUrl(endpoint: string): string {
     return `${this.baseUrl}${endpoint}`;
   }
