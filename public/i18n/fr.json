@@ -5544,7 +5544,7 @@
   "nx.claude.admin.title": "Accès et budget",
   "nx.claude.admin.notConfigured": "Le serveur n'a pas encore de clé de fournisseur d'IA : l'assistant reste éteint jusqu'à son ajout.",
   "nx.claude.admin.enable": "Utiliser l'assistant IA dans cette organisation",
-  "nx.claude.admin.enableHint": "Seules les personnes cochées ci-dessous peuvent l'utiliser. Modèle : {{model}}.",
+  "nx.claude.admin.enableHint": "Les administrateurs peuvent toujours l'utiliser, ainsi que les personnes cochées ci-dessous. Modèle : {{model}}.",
   "nx.claude.admin.users": "Qui peut l'utiliser",
   "nx.claude.admin.budget": "Budget mensuel (dollars US)",
   "nx.claude.admin.spent": "Dépensé ce mois-ci",

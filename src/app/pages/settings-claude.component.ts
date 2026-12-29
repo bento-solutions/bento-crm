@@ -54,8 +54,8 @@ import { TalkKeyService, mouseCode, reservedKey, talkKeyName } from '../voice/ta
                 <ul class="grid gap-1 min-[640px]:grid-cols-2">
                   @for (u of users(); track u.id) {
                     <li>
-                      <label class="tile-white flex cursor-pointer items-center gap-3 px-3 py-2">
-                        <input type="checkbox" class="accent-black size-4" [checked]="chosen().has(u.id)" (change)="toggleUser(u.id)" />
+                      <label class="tile-white flex items-center gap-3 px-3 py-2" [class.cursor-pointer]="!alwaysAllowed(u.id)">
+                        <input type="checkbox" class="accent-black size-4" [checked]="chosen().has(u.id) || alwaysAllowed(u.id)" [disabled]="alwaysAllowed(u.id)" (change)="toggleUser(u.id)" />
                         <span class="min-w-0 flex-1 truncate text-[13px]">{{ u.displayName }}</span>
                         @if (spentBy(u.id); as cost) { <span class="num text-[12px] text-secondary">{{ cost }}</span> }
                       </label>
@@ -179,6 +179,9 @@ export class SettingsClaudeComponent implements OnInit {
       return next;
     });
   }
+
+  /** Admins may always use the assistant: their tick is shown, not chosen. */
+  protected alwaysAllowed(id: string): boolean { return !!this.admin()?.adminIds?.includes(id); }
 
   protected spentBy(id: string): string | null {
     const u = this.admin()?.usageByUser?.[id];
@@ -341,6 +344,7 @@ interface AdminSettings {
   enabled: boolean;
   monthlyBudgetUsd: number;
   userIds: string[];
+  adminIds?: string[];
   spentThisMonthUsd: number;
   usageByUser: Record<string, { costUsd: number }>;
 }

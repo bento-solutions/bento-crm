@@ -5544,7 +5544,7 @@
   "nx.claude.admin.title": "Access and budget",
   "nx.claude.admin.notConfigured": "The server has no AI provider key yet: the assistant stays off until one is added.",
   "nx.claude.admin.enable": "Use the AI assistant in this organization",
-  "nx.claude.admin.enableHint": "Only the people ticked below can use it. Model: {{model}}.",
+  "nx.claude.admin.enableHint": "Admins can always use it, and so can the people ticked below. Model: {{model}}.",
   "nx.claude.admin.users": "Who can use it",
   "nx.claude.admin.budget": "Monthly budget (US dollars)",
   "nx.claude.admin.spent": "Spent this month",

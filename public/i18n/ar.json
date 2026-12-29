@@ -5544,7 +5544,7 @@
   "nx.claude.admin.title": "الوصول والميزانية",
   "nx.claude.admin.notConfigured": "لا يملك الخادم بعد مفتاح مزوّد الذكاء الاصطناعي: يبقى المساعد متوقفًا حتى إضافته.",
   "nx.claude.admin.enable": "استخدام المساعد الذكي في هذه المؤسسة",
-  "nx.claude.admin.enableHint": "يمكن استخدامه فقط للأشخاص المحددين أدناه. النموذج: {{model}}.",
+  "nx.claude.admin.enableHint": "يمكن للمسؤولين استخدامه دائمًا، وكذلك الأشخاص المحددين أدناه. النموذج: {{model}}.",
   "nx.claude.admin.users": "من يمكنه استخدامه",
   "nx.claude.admin.budget": "الميزانية الشهرية (بالدولار الأمريكي)",
   "nx.claude.admin.spent": "المُنفَق هذا الشهر",
