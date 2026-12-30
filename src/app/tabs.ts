@@ -67,6 +67,7 @@ export const MAIN_TABS: MainTab[] = [
     pills: [
       { key: 'tasks', label: 'nx.msc.nav.tasks', route: '/tasks' },
       { key: 'missions', label: 'nx.msc.nav.missions', route: '/missions', authority: 'PARTNERS_READ' },
+      { key: 'calendar', label: 'nx.cal.title', route: '/calendar', authority: 'CALENDAR_READ' },
       { key: 'checklists', label: 'nx.msc.nav.document_checklists', route: '/checklists', authority: 'PARTNERS_READ' },
       { key: 'automation', label: 'nx.msc.nav.automation', route: '/automation' },
     ],

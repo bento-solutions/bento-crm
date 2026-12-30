@@ -41,6 +41,8 @@ const SCOPES: ScopeOption[] = [
   { scope: 'partners:write', group: 'crm', needs: ['PARTNERS_CREATE', 'PARTNERS_WRITE'] },
   { scope: 'tasks:read', group: 'crm', needs: ['TASKS_READ'] },
   { scope: 'tasks:write', group: 'crm', needs: ['TASKS_CREATE', 'TASKS_WRITE'] },
+  { scope: 'calendar:read', group: 'crm', needs: ['CALENDAR_READ'], text: 'nx.tok.s.calendarRead' },
+  { scope: 'calendar:write', group: 'crm', needs: ['CALENDAR_WRITE'], text: 'nx.tok.s.calendarWrite' },
   { scope: 'files:read', group: 'crm', needs: ['FILES_READ'] },
   { scope: 'files:write', group: 'crm', needs: ['FILES_WRITE'] },
   { scope: 'invoices:read', group: 'finance', needs: ['INVOICES_READ'] },

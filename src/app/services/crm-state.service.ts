@@ -214,6 +214,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'API_TOKENS_MANAGE',
     'LEDGER_READ', 'LEDGER_WRITE', 'LEDGER_CLOSE', 'PAYROLL_SETTINGS_WRITE',
     'HR_READ', 'HR_WRITE', 'PAYROLL_READ', 'PAYROLL_WRITE', 'SELF_SERVICE', 'ACCESS_MANAGE',
+    'CALENDAR_READ', 'CALENDAR_WRITE',
     'ADMIN_ACCESS'
   ]),
   manager: new Set([
@@ -234,6 +235,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
     'API_TOKENS_MANAGE',
+    'CALENDAR_READ', 'CALENDAR_WRITE',
     'LEDGER_READ', 'LEDGER_WRITE', 'SELF_SERVICE'
   ]),
   salesperson: new Set([
@@ -246,6 +248,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'FILES_READ', 'FILES_WRITE',
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'SELF_SERVICE',
+    'CALENDAR_READ', 'CALENDAR_WRITE',
     'API_TOKENS_MANAGE'
   ]),
   support: new Set([
@@ -256,6 +259,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'FILES_READ', 'FILES_WRITE',
     'ANALYTICS_READ',
     'WHATSAPP_READ', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT', 'SELF_SERVICE',
+    'CALENDAR_READ', 'CALENDAR_WRITE',
     'API_TOKENS_MANAGE'
   ]),
   viewer: new Set([
@@ -263,6 +267,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'TICKETS_READ', 'TASKS_READ', 'GROUPS_READ',
     'FILES_READ',
     'ANALYTICS_READ',
+    'CALENDAR_READ',
     'WHATSAPP_READ', 'SELF_SERVICE'
   ])
 };

@@ -26,6 +26,7 @@ export const PILL_NAMES: Record<string, Names> = {
   'crm.c360': ['customer 360', 'client 360'],
   'work.tasks': ['tasks|activity|to do list', 'tâches|activité'],
   'work.missions': ['missions', 'missions'],
+  'work.calendar': ['calendar|agenda', 'calendrier|agenda'],
   'work.checklists': ['checklists|document checklists', 'checklists|listes de contrôle|checklists de documents'],
   'work.automation': ['automation|automations|workflows', 'automatisation|automatisations'],
   'receivables.partners': ['customers|clients|customer list|partners', 'clients|liste des clients|partenaires'],
