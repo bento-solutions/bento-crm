@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CalendarEvent, CalendarFeedItem } from '../../services/domains/calendar.service';
 import {
-  CalItem, compareItems, fromEvent, fromFeed, isoDay, itemsByDay, layoutDay, parseDay, parseGuests, shiftAnchor, startOfWeek, timeOf, toInstant, viewDays,
+  CalItem, barSegments, bookedMinutes, compareItems, eventStats, fromEvent, fromFeed, hourRange, isBar, isoDay, itemsByDay, itemsByHour, matchesQuery, parseDay, parseGuests,
+  peopleOf, shiftAnchor, startOfWeek, timeOf, toInstant, viewDays, weekNumber,
 } from './calendar-core';
 
 const at = (day: string, time: string): string => toInstant(day, time);
@@ -74,30 +75,75 @@ describe('calendar items', () => {
   });
 });
 
-describe('day layout', () => {
-  it('places an event by its time of day', () => {
-    const [b] = layoutDay([timed('a', '2026-12-30', '06:00', '12:00')], '2026-12-30');
-    expect([b.top, b.height, b.lane, b.lanes]).toEqual([25, 25, 0, 1]);
+describe('compact layout', () => {
+  const leave = (id: string, start: string, end: string): CalItem => fromFeed({ source: 'LEAVE', id, start, end, person: 'Sara Idrissi' }, 'Sara on leave');
+  const week = viewDays('week', parseDay('2026-12-30'), false).map(isoDay);
+
+  it('leaves the weekend out of a week on request, and numbers weeks the ISO way', () => {
+    expect(week).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']);
+    expect(weekNumber(parseDay('2026-12-28'))).toBe(53);
+    expect(weekNumber(parseDay('2027-01-03'))).toBe(53);
+    expect(weekNumber(parseDay('2027-01-04'))).toBe(1);
+    expect(weekNumber(parseDay('2026-01-01'))).toBe(1);
   });
 
-  it('puts overlapping events side by side and reuses a lane once it is free', () => {
-    const blocks = layoutDay([
-      timed('a', '2026-12-30', '09:00', '11:00'), timed('b', '2026-12-30', '10:00', '12:00'), timed('c', '2026-12-30', '11:00', '12:00'),
-      timed('d', '2026-12-30', '14:00', '15:00'),
-    ], '2026-12-30');
-    const of = (k: string) => blocks.find(b => b.item.key === k)!;
-    expect([of('a').lane, of('b').lane, of('c').lane]).toEqual([0, 1, 0]);
-    expect([of('a').lanes, of('b').lanes, of('c').lanes]).toEqual([2, 2, 2]);
-    expect([of('d').lane, of('d').lanes]).toEqual([0, 1]);
+  it('draws leave of several days as one bar, cut at the row it leaves', () => {
+    const { bars } = barSegments([leave('a', '2026-12-29', '2026-12-31'), leave('b', '2026-12-24', '2027-01-08'), leave('one', '2026-12-30', '2026-12-30')], week);
+    const of = (k: string) => bars.find(b => b.item.key === 'LEAVE-' + k)!;
+    expect(bars.length).toBe(2);
+    expect([of('b').col, of('b').span, of('b').before, of('b').after, of('b').lane]).toEqual([0, 5, true, true, 0]);
+    expect([of('a').col, of('a').span, of('a').before, of('a').after, of('a').lane]).toEqual([1, 3, false, false, 1]);
   });
 
-  it('keeps a short event tall enough to click, cuts one that runs past midnight, and leaves all-day items out', () => {
-    const short = layoutDay([timed('s', '2026-12-30', '09:00', '09:05')], '2026-12-30')[0];
-    expect(short.height).toBeCloseTo((30 / 1440) * 100, 5);
+  it('reuses a lane once it is free, and counts the bars it has no lane for', () => {
+    const { bars, hidden } = barSegments([leave('a', '2026-12-28', '2026-12-29'), leave('b', '2026-12-30', '2026-12-31'), leave('c', '2026-12-28', '2026-12-30'), leave('d', '2026-12-29', '2026-12-30')], week, 2);
+    expect(bars.map(b => [b.item.key, b.lane])).toEqual([['LEAVE-c', 0], ['LEAVE-a', 1], ['LEAVE-b', 1]]);
+    expect([hidden.get('2026-12-29'), hidden.get('2026-12-30'), hidden.get('2026-12-28')]).toEqual([1, 1, undefined]);
+  });
+
+  it('keeps a bar that starts on a hidden weekend from the first day shown, and drops one that only touches the weekend', () => {
+    const next = viewDays('week', parseDay('2027-01-06'), false).map(isoDay);
+    const { bars } = barSegments([leave('w', '2027-01-02', '2027-01-05'), leave('x', '2027-01-09', '2027-01-10')], next);
+    expect(bars.map(b => [b.item.key, b.col, b.span, b.before])).toEqual([['LEAVE-w', 0, 2, true]]);
+  });
+
+  it('treats a night event as a timed one and a two-day seminar as a bar', () => {
+    expect(isBar(fromEvent(event({ start: at('2026-12-30', '22:00'), end: at('2026-12-31', '02:00') })))).toBe(false);
+    expect(isBar(fromEvent(event({ start: at('2026-12-29', '09:00'), end: at('2026-12-31', '17:00') })))).toBe(true);
+    expect(isBar(fromEvent(event({ allDay: true, startDate: '2026-12-30', endDate: '2026-12-30' })))).toBe(false);
+  });
+
+  it('lists the working day, widened to an early or late start, or all 24 hours', () => {
+    expect(hourRange([], false)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    const range = hourRange([timed('a', '2026-12-30', '06:30', '07:00'), timed('b', '2026-12-30', '20:00', '21:00')], false);
+    expect([range[0], range[range.length - 1]]).toEqual([6, 20]);
+    expect(hourRange([], true).length).toBe(24);
+  });
+
+  it('puts each event in the hour it starts in, on its first day only', () => {
+    const by = itemsByHour([timed('b', '2026-12-30', '14:30', '15:00'), timed('a', '2026-12-30', '14:00', '15:00'), timed('c', '2026-12-31', '14:00', '15:00'), leave('l', '2026-12-30', '2026-12-30')], '2026-12-30');
+    expect([...by.keys()]).toEqual([14]);
+    expect(by.get(14)!.map(i => i.key)).toEqual(['a', 'b']);
+  });
+
+  it('adds up the hours of a day, cutting an event at midnight', () => {
     const night = fromEvent(event({ id: 'n', start: at('2026-12-30', '22:00'), end: at('2026-12-31', '02:00') }));
-    expect(layoutDay([night], '2026-12-30')[0].height).toBeCloseTo((120 / 1440) * 100, 5);
-    expect(layoutDay([night], '2026-12-31')[0].top).toBe(0);
-    expect(layoutDay([fromEvent(event({ allDay: true, startDate: '2026-12-30', endDate: '2026-12-30' }))], '2026-12-30')).toEqual([]);
+    const items = [timed('a', '2026-12-30', '09:00', '11:30'), night, leave('l', '2026-12-30', '2026-12-30')];
+    expect(bookedMinutes(items, '2026-12-30')).toBe(270);
+    expect(bookedMinutes(items, '2026-12-31')).toBe(120);
+  });
+
+  it('counts the events that are over and those to come, with their hours', () => {
+    const s = eventStats([timed('a', '2026-12-30', '09:00', '10:00'), timed('b', '2026-12-30', '15:00', '17:00'), leave('l', '2026-12-30', '2026-12-30')], new Date(at('2026-12-30', '12:00')));
+    expect([s.all, s.past, s.upcoming]).toEqual([{ count: 2, minutes: 180 }, { count: 1, minutes: 60 }, { count: 1, minutes: 120 }]);
+  });
+
+  it('finds an item by its title, partner, place or people', () => {
+    const e = fromEvent(event({ title: 'Visite', location: 'Casablanca', relatedName: 'Atlas SARL', guests: [{ email: 'omar@atlas.ma', name: 'Omar' }] }));
+    expect(['visite', 'CASA', 'atlas', 'omar', ''].map(q => matchesQuery(e, q))).toEqual([true, true, true, true, true]);
+    expect(matchesQuery(e, 'rabat')).toBe(false);
+    expect(peopleOf(e)).toEqual(['Omar']);
+    expect(peopleOf(leave('l', '2026-12-30', '2026-12-30'))).toEqual(['Sara Idrissi']);
   });
 });
 

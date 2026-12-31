@@ -64,12 +64,20 @@ export function startOfWeek(d: Date): Date {
   return addDays(d, -((d.getDay() + 6) % 7));
 }
 
-/** The days a view shows around a date: six full weeks for a month, Monday to Sunday for a week, the day itself. */
-export function viewDays(view: CalView, anchor: Date): Date[] {
+/** The days a view shows around a date: six full weeks for a month, Monday to Sunday (or to Friday, without the weekend) for a week, the day itself. */
+export function viewDays(view: CalView, anchor: Date, weekends = true): Date[] {
   if (view === 'day') return [addDays(anchor, 0)];
-  if (view === 'week') { const first = startOfWeek(anchor); return Array.from({ length: 7 }, (_, i) => addDays(first, i)); }
+  if (view === 'week') { const first = startOfWeek(anchor); return Array.from({ length: weekends ? 7 : 5 }, (_, i) => addDays(first, i)); }
   const first = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1));
   return Array.from({ length: 42 }, (_, i) => addDays(first, i));
+}
+
+/** ISO week number: weeks start on Monday and week 1 holds the year's first Thursday. */
+export function weekNumber(d: Date): number {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7) + 3);
+  const jan4 = new Date(Date.UTC(t.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((t.getTime() - jan4.getTime()) / 86400000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
 }
 
 /** The date a view moves to with "next" (1) or "previous" (-1). A month keeps to its first day, so 31 January goes to February. */
@@ -114,48 +122,122 @@ export function itemsByDay(items: CalItem[], days: Date[]): Map<string, CalItem[
   return out;
 }
 
-/** A timed item placed in a day column: where it starts and how tall it is (percent of the day), and its lane among overlapping items. */
-export interface DayBlock {
-  item: CalItem;
-  top: number;
-  height: number;
-  lane: number;
-  lanes: number;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Drawn as one bar across its days: an all-day item of several days, or a timed one of a day or longer. */
+export function isBar(i: CalItem): boolean {
+  if (i.startDay === i.endDay) return false;
+  return i.allDay || (!!i.start && !!i.end && i.end.getTime() - i.start.getTime() >= DAY_MS);
 }
 
-const DAY_MINUTES = 24 * 60;
-/** Short events stay tall enough to read and click. */
-const MIN_MINUTES = 30;
+/** A bar's stretch in one row of days: its first column, how many it covers, its lane, and whether it goes on before or after the row. */
+export interface BarSegment {
+  item: CalItem;
+  col: number;
+  span: number;
+  lane: number;
+  before: boolean;
+  after: boolean;
+}
 
-/** Lays out a day's timed items side by side where they overlap. */
-export function layoutDay(items: CalItem[], day: string): DayBlock[] {
-  const dayStart = parseDay(day).getTime();
-  const timed = items.filter(i => !i.allDay && i.start && i.end).map(item => {
-    const from = Math.max(0, Math.round((item.start!.getTime() - dayStart) / 60000));
-    const to = Math.min(DAY_MINUTES, Math.max(from + MIN_MINUTES, Math.round((item.end!.getTime() - dayStart) / 60000)));
-    return { item, from: Math.min(from, DAY_MINUTES - MIN_MINUTES), to };
-  }).sort((a, b) => a.from - b.from || b.to - a.to);
-
-  const blocks: DayBlock[] = [];
-  let group: { block: DayBlock; to: number }[] = [];
-  let groupEnd = -1;
-  const close = (): void => {
-    const lanes = Math.max(0, ...group.map(g => g.block.lane)) + 1;
-    for (const g of group) g.block.lanes = lanes;
-    group = [];
-  };
-  for (const t of timed) {
-    if (group.length && t.from >= groupEnd) close();
-    const taken = new Set(group.filter(g => g.to > t.from).map(g => g.block.lane));
+/**
+ * Lays the bars of a row of days (a week, or a week without its weekend) in lanes, longest first.
+ * Bars beyond `maxLanes` are left out and counted per day in `hidden`, for the day's "+n".
+ */
+export function barSegments(items: CalItem[], days: string[], maxLanes = Infinity): { bars: BarSegment[]; hidden: Map<string, number> } {
+  const bars: BarSegment[] = [];
+  const hidden = new Map<string, number>();
+  if (!days.length) return { bars, hidden };
+  const placed = items.filter(isBar).map(item => {
+    const col = days.findIndex(d => d >= item.startDay);
+    let last = -1;
+    days.forEach((d, i) => { if (d <= item.endDay) last = i; });
+    return { item, col, last };
+  }).filter(p => p.col >= 0 && p.last >= p.col)
+    .sort((a, b) => a.col - b.col || b.last - a.last || compareItems(a.item, b.item));
+  const laneEnd: number[] = [];
+  for (const p of placed) {
     let lane = 0;
-    while (taken.has(lane)) lane++;
-    const block: DayBlock = { item: t.item, top: (t.from / DAY_MINUTES) * 100, height: ((t.to - t.from) / DAY_MINUTES) * 100, lane, lanes: 1 };
-    blocks.push(block);
-    group.push({ block, to: t.to });
-    groupEnd = Math.max(groupEnd, t.to);
+    while (lane < laneEnd.length && laneEnd[lane] >= p.col) lane++;
+    if (lane >= maxLanes) {
+      for (let i = p.col; i <= p.last; i++) hidden.set(days[i], (hidden.get(days[i]) ?? 0) + 1);
+      continue;
+    }
+    laneEnd[lane] = p.last;
+    bars.push({ item: p.item, col: p.col, span: p.last - p.col + 1, lane, before: p.item.startDay < days[0], after: p.item.endDay > days[days.length - 1] });
   }
-  if (group.length) close();
-  return blocks;
+  return { bars, hidden };
+}
+
+/** The working day the hour rows show unless an event starts outside it. */
+export const DAY_FROM = 8;
+export const DAY_TO = 17;
+
+/** The hours listed for the days on screen: the working day, widened to the earliest and latest start, or all 24. */
+export function hourRange(items: CalItem[], all: boolean): number[] {
+  let from = all ? 0 : DAY_FROM;
+  let to = all ? 23 : DAY_TO;
+  for (const i of items) {
+    if (i.allDay || !i.start || isBar(i)) continue;
+    from = Math.min(from, i.start.getHours());
+    to = Math.max(to, i.start.getHours());
+  }
+  return Array.from({ length: to - from + 1 }, (_, n) => from + n);
+}
+
+/** The timed items that start on a day, by the hour they start in. */
+export function itemsByHour(items: CalItem[], day: string): Map<number, CalItem[]> {
+  const out = new Map<number, CalItem[]>();
+  for (const i of items) {
+    if (i.allDay || !i.start || isBar(i) || i.startDay !== day) continue;
+    const h = i.start.getHours();
+    out.set(h, [...(out.get(h) ?? []), i]);
+  }
+  for (const list of out.values()) list.sort(compareItems);
+  return out;
+}
+
+/** Minutes of a day taken by timed events (each cut to the day; overlapping events both count). */
+export function bookedMinutes(items: CalItem[], day: string): number {
+  const from = parseDay(day).getTime();
+  const to = addDays(parseDay(day), 1).getTime();
+  let ms = 0;
+  for (const i of items) {
+    if (i.source !== 'events' || i.allDay || !i.start || !i.end) continue;
+    ms += Math.max(0, Math.min(to, i.end.getTime()) - Math.max(from, i.start.getTime()));
+  }
+  return Math.round(ms / 60000);
+}
+
+export interface EventCount { count: number; minutes: number; }
+
+/** The events among some items: all of them, those already over, and those still to come, with their hours (timed events only). */
+export function eventStats(items: CalItem[], now: Date): { all: EventCount; past: EventCount; upcoming: EventCount } {
+  const all = { count: 0, minutes: 0 };
+  const past = { count: 0, minutes: 0 };
+  const upcoming = { count: 0, minutes: 0 };
+  const today = isoDay(now);
+  for (const i of items) {
+    if (i.source !== 'events') continue;
+    const minutes = !i.allDay && i.start && i.end ? Math.max(0, Math.round((i.end.getTime() - i.start.getTime()) / 60000)) : 0;
+    const over = i.allDay || !i.end ? i.endDay < today : i.end.getTime() <= now.getTime();
+    for (const c of [all, over ? past : upcoming]) { c.count++; c.minutes += minutes; }
+  }
+  return { all, past, upcoming };
+}
+
+/** The people an item names: who a task is assigned to, who is on leave, an event's guests. */
+export function peopleOf(i: CalItem): string[] {
+  if (i.feed) return i.feed.person ? [i.feed.person] : [];
+  return (i.event?.guests ?? []).map(g => (g.name || g.email || '').trim()).filter(Boolean);
+}
+
+/** Whether an item answers a search: its title, partner, place or people, whatever the case. */
+export function matchesQuery(i: CalItem, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [i.title, i.feed?.partnerName, i.feed?.title, i.event?.location, i.event?.relatedName, ...peopleOf(i)];
+  return hay.some(v => !!v && v.toLowerCase().includes(q));
 }
 
 /** A form's day and time as the instant the API expects (browser time zone, with its offset). */

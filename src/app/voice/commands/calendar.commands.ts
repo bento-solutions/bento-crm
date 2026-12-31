@@ -1,6 +1,6 @@
 import { VoiceCommand, VoiceContext } from '../voice-parser';
 
-// ── Calendar (/calendar): moving through it, its views, a new event, the sources it shows, and Google Calendar ──
+// ── Calendar (/calendar): moving through it, its views, a new event, the sources it shows, its display, its search and Google Calendar ──
 const READ = 'CALENDAR_READ';
 const WRITE = 'CALENDAR_WRITE';
 const ROUTE = '/calendar';
@@ -28,6 +28,12 @@ const SOURCES: [key: string, en: string, fr: string][] = [
   ['tax', 'tax deadlines|taxes', 'échéances fiscales|impôts'],
   ['leave', 'leave|absences|time off', 'congés|absences'],
   ['invoices', 'invoices|bills|invoice due dates', 'factures|échéances de factures'],
+];
+
+/** What "Display" switches, as showing or hiding each is said. */
+const DISPLAY: [flag: string, en: string, fr: string][] = [
+  ['weekends', 'weekend|weekends', 'week-end|week-ends|weekend|weekends'],
+  ['hideDone', 'finished items|completed items|done items', 'éléments terminés|éléments finis'],
 ];
 
 const on = async (ctx: VoiceContext, handler: string, ...args: unknown[]): Promise<void> => {
@@ -82,6 +88,48 @@ export function calendarCommands(): VoiceCommand[] {
         [`[masque|masquer|masquez|cache|cacher|cachez|enlève|enlever|retire|retirer] (les) [${fr}] ${FR_IN}`],
         'calendar.source', key, false),
     ]),
+    ...DISPLAY.flatMap(([flag, en, fr]) => [
+      cmd(`calendar.display.show.${flag}`, READ,
+        [`[show|display|include] (me) (the) [${en}] ${EN_IN}`],
+        [`[affiche|afficher|affichez|montre|montrer|montrez|inclus|inclure] (le|les) [${fr}] ${FR_IN}`],
+        'calendar.display', flag, true),
+      cmd(`calendar.display.hide.${flag}`, READ,
+        [`[hide|remove|exclude] (the) [${en}] [from|in|on] the [calendar|agenda]`],
+        [`[masque|masquer|masquez|cache|cacher|cachez|enlève|enlever|retire|retirer] (le|les) [${fr}] ${FR_IN}`],
+        'calendar.display', flag, false),
+    ]),
+    cmd('calendar.hours.all', READ,
+      [`[show|display] (me) [all|every] (the) [hours|hour] ${EN_IN}`],
+      [`[affiche|afficher|affichez|montre|montrer|montrez] toutes les heures ${FR_IN}`],
+      'calendar.display', 'allHours', true),
+    cmd('calendar.hours.working', READ,
+      [`[show|display] (me) (only) (the) [working|office|business] hours ${EN_IN}`],
+      [`[affiche|afficher|affichez|montre|montrer|montrez] (seulement|uniquement) les heures [de travail|de bureau|ouvrées] ${FR_IN}`],
+      'calendar.display', 'allHours', false),
+    {
+      id: 'calendar.search', module: 'calendar', authority: READ,
+      phrases: {
+        en: ['[search|look in] the [calendar|agenda] for {text}', 'find {text} [in|on] the [calendar|agenda]'],
+        fr: ["[cherche|chercher|cherchez|recherche|rechercher|recherchez|trouve|trouver] {text} [dans le calendrier|dans l'agenda]"],
+      },
+      run: (ctx, s) => on(ctx, 'calendar.search', s['text']),
+    },
+    cmd('calendar.search.clear', READ,
+      ['[clear|reset|remove] the [calendar|agenda] search'],
+      ["[efface|effacer|effacez|vide|vider] la recherche [du calendrier|de l'agenda]"],
+      'calendar.search', ''),
+    {
+      id: 'calendar.person', module: 'calendar', authority: READ,
+      phrases: {
+        en: ['filter the [calendar|agenda] [by|on|to] {name}'],
+        fr: ["[filtre|filtrer|filtrez] [le calendrier|l'agenda] [par|sur] {name}"],
+      },
+      run: (ctx, s) => on(ctx, 'calendar.person', s['name']),
+    },
+    cmd('calendar.person.all', READ,
+      [`[show|display] (me) [everyone|everybody|all people] ${EN_IN}`],
+      [`[affiche|afficher|affichez|montre|montrer|montrez] tout le monde ${FR_IN}`],
+      'calendar.person', ''),
     cmd('calendar.google.open', READ,
       ['[open|show] (the) google calendar [connection|settings|status]', '[connect|reconnect|disconnect] (the) google calendar'],
       ['[ouvre|ouvrir|affiche|afficher] [la connexion|les paramètres|le statut] [google agenda|google calendar]', '[connecte|connecter|reconnecte|reconnecter|déconnecte|déconnecter] google [agenda|calendar]'],

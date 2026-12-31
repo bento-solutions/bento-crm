@@ -43,6 +43,21 @@ describe('calendar voice commands', () => {
     expect(ids('synchronise le calendrier avec google', 'fr')).toEqual(['calendar.sync']);
   });
 
+  it('switches the display, searches and filters by person', () => {
+    expect(ids('show the weekend in the calendar')).toEqual(['calendar.display.show.weekends']);
+    expect(ids('hide the finished items from the calendar')).toEqual(['calendar.display.hide.hideDone']);
+    expect(ids('show all hours in the calendar')).toEqual(['calendar.hours.all']);
+    expect(ids('show only the working hours in the calendar')).toEqual(['calendar.hours.working']);
+    expect(ids('search the calendar for Atlas')).toEqual(['calendar.search']);
+    expect(ids('clear the calendar search')).toEqual(['calendar.search.clear']);
+    expect(ids('filter the calendar by Sara')).toEqual(['calendar.person']);
+    expect(ids('show everyone in the calendar')).toEqual(['calendar.person.all']);
+    expect(ids('masque le week-end du calendrier', 'fr')).toEqual(['calendar.display.hide.weekends']);
+    expect(ids('affiche toutes les heures du calendrier', 'fr')).toEqual(['calendar.hours.all']);
+    expect(ids('cherche Atlas dans le calendrier', 'fr')).toEqual(['calendar.search']);
+    expect(ids("filtre l'agenda par Sara", 'fr')).toEqual(['calendar.person']);
+  });
+
   it('leaves the schedule of the overview, the tax calendar and the page itself to their own commands', () => {
     expect(ids('next month on the schedule')).toEqual(['overview.calendar.next']);
     expect(ids('open the tax calendar').some(id => own.has(id))).toBe(false);
