@@ -172,11 +172,12 @@ const ICON: Record<ImportSection, string> = {
                     <p>{{ ('nx.dimp.intro.' + section()) | translate }}
                       <button type="button" class="border-0 bg-transparent p-0 font-medium text-black underline" [disabled]="!info()" (click)="helpOpen.set(true)">{{ 'nx.dimp.learnMore' | translate }}</button>
                     </p>
-                    <p class="flex flex-wrap gap-x-5 gap-y-1">
+                    <!-- The Excel file first: it opens the same on every PC, whatever its list separator. -->
+                    <p class="flex flex-wrap items-center gap-x-5 gap-y-2">
+                      <button type="button" class="btn btn-surface btn-sm" [disabled]="!info()" (click)="sample('xlsx')">
+                        <app-icon name="table_view" [size]="18" />{{ 'nx.dimp.sampleXlsx' | translate }}</button>
                       <button type="button" class="inline-flex items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-black underline" [disabled]="!info()" (click)="sample('csv')">
                         <app-icon name="description" [size]="18" />{{ 'nx.dimp.sampleCsv' | translate }}</button>
-                      <button type="button" class="inline-flex items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-black underline" [disabled]="!info()" (click)="sample('xlsx')">
-                        <app-icon name="table_view" [size]="18" />{{ 'nx.dimp.sampleXlsx' | translate }}</button>
                     </p>
                   </div>
                 </div>

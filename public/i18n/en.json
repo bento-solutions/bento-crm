@@ -7826,7 +7826,7 @@
   "nx.dimp.intro.products": "Import your products and services, with their reference, selling price and cost price.",
   "nx.dimp.learnMore": "Learn more",
   "nx.dimp.sampleCsv": "Sample CSV file",
-  "nx.dimp.sampleXlsx": "Sample XLSX file",
+  "nx.dimp.sampleXlsx": "Sample Excel file (.xlsx)",
   "nx.dimp.notAllowed": "Your role does not allow you to create these records, so you cannot import them.",
   "nx.dimp.choose": "Choose the file to import",
   "nx.dimp.chooseButton": "Choose a file",

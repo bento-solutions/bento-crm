@@ -5043,7 +5043,7 @@ T = [
  ("nx.dimp.intro.products", "Import your products and services, with their reference, selling price and cost price.", "Importez vos produits et services, avec leur référence, prix de vente et prix de revient.", "استورد منتجاتك وخدماتك مع مرجعها وسعر البيع وسعر التكلفة."),
  ("nx.dimp.learnMore", "Learn more", "En savoir plus", "اعرف المزيد"),
  ("nx.dimp.sampleCsv", "Sample CSV file", "Fichier CSV d'exemple", "ملف CSV نموذجي"),
- ("nx.dimp.sampleXlsx", "Sample XLSX file", "Fichier XLSX d'exemple", "ملف XLSX نموذجي"),
+ ("nx.dimp.sampleXlsx", "Sample Excel file (.xlsx)", "Fichier Excel d'exemple (.xlsx)", "ملف Excel نموذجي (xlsx)"),
  ("nx.dimp.notAllowed", "Your role does not allow you to create these records, so you cannot import them.", "Votre rôle ne vous permet pas de créer ces fiches : vous ne pouvez donc pas les importer.", "دورك لا يسمح لك بإنشاء هذه السجلات، لذا لا يمكنك استيرادها."),
  ("nx.dimp.choose", "Choose the file to import", "Choisir le fichier à importer", "اختر الملف المراد استيراده"),
  ("nx.dimp.chooseButton", "Choose a file", "Choisir un fichier", "اختيار ملف"),

@@ -7826,7 +7826,7 @@
   "nx.dimp.intro.products": "استورد منتجاتك وخدماتك مع مرجعها وسعر البيع وسعر التكلفة.",
   "nx.dimp.learnMore": "اعرف المزيد",
   "nx.dimp.sampleCsv": "ملف CSV نموذجي",
-  "nx.dimp.sampleXlsx": "ملف XLSX نموذجي",
+  "nx.dimp.sampleXlsx": "ملف Excel نموذجي (xlsx)",
   "nx.dimp.notAllowed": "دورك لا يسمح لك بإنشاء هذه السجلات، لذا لا يمكنك استيرادها.",
   "nx.dimp.choose": "اختر الملف المراد استيراده",
   "nx.dimp.chooseButton": "اختيار ملف",
