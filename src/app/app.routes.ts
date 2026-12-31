@@ -50,6 +50,7 @@ export const routes: Routes = [
   { path: 'tax-calendar', canActivate: [authGuard, authorityGuard('INVOICES_READ', 'PAYMENTS_READ')], loadComponent: () => import('./pages/tax-calendar.component').then(m => m.TaxCalendarComponent) },
   { path: 'checklists', canActivate: [authGuard, authorityGuard('PARTNERS_READ')], loadComponent: () => import('./pages/checklists.component').then(m => m.ChecklistsComponent) },
   { path: 'calendar', canActivate: [authGuard, authorityGuard('CALENDAR_READ')], loadComponent: () => import('./pages/calendar/calendar.component').then(m => m.CalendarComponent) },
+  { path: 'import', canActivate: [authGuard, authorityGuard('DATA_IMPORT')], loadComponent: () => import('./pages/data-import/data-import.component').then(m => m.DataImportComponent) },
   { path: 'missions', canActivate: [authGuard, authorityGuard('PARTNERS_READ')], loadComponent: () => import('./pages/missions.component').then(m => m.MissionsComponent) },
   { path: 'finance/delivery-notes', canActivate: [authGuard, authorityGuard('INVOICES_READ')], loadComponent: () => import('./pages/delivery-notes/delivery-notes.component').then(m => m.DeliveryNotesComponent) },
   { path: 'finance/expense-reports', canActivate: [authGuard, authorityGuard('PAYMENTS_READ')], loadComponent: () => import('./pages/expense-reports/expense-reports.component').then(m => m.ExpenseReportsComponent) },

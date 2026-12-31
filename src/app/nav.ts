@@ -56,6 +56,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: 'Calendar', icon: 'calendar_month', route: '/calendar', hint: 'Events, due dates and Google Calendar', authority: 'CALENDAR_READ' },
       { label: 'Document checklists', icon: 'checklist', route: '/checklists', hint: 'Documents to collect from clients', authority: 'PARTNERS_READ' },
       { label: 'Automation', icon: 'smart_toy', route: '/automation', hint: 'Rules that run on their own' },
+      { label: 'Data import', icon: 'upload_file', route: '/import', hint: 'Bring contacts, companies, tasks, events and products in from a file', authority: 'DATA_IMPORT' },
     ]
   },
   {

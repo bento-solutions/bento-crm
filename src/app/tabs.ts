@@ -70,6 +70,7 @@ export const MAIN_TABS: MainTab[] = [
       { key: 'calendar', label: 'nx.cal.title', route: '/calendar', authority: 'CALENDAR_READ' },
       { key: 'checklists', label: 'nx.msc.nav.document_checklists', route: '/checklists', authority: 'PARTNERS_READ' },
       { key: 'automation', label: 'nx.msc.nav.automation', route: '/automation' },
+      { key: 'import', label: 'nx.dimp.title', route: '/import', authority: 'DATA_IMPORT' },
     ],
   },
   {

@@ -29,6 +29,7 @@ export const PILL_NAMES: Record<string, Names> = {
   'work.calendar': ['calendar|agenda', 'calendrier|agenda'],
   'work.checklists': ['checklists|document checklists', 'checklists|listes de contrôle|checklists de documents'],
   'work.automation': ['automation|automations|workflows', 'automatisation|automatisations'],
+  'work.import': ['data import|data imports', 'import de données|imports de données'],
   'receivables.partners': ['customers|clients|customer list|partners', 'clients|liste des clients|partenaires'],
   'receivables.invoices': ['invoices|customer invoices|invoicing', 'factures|factures clients|facturation'],
   'receivables.delivery': ['delivery notes|delivery slips', 'bons de livraison'],

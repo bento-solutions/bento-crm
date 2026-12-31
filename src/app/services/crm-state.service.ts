@@ -215,6 +215,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'LEDGER_READ', 'LEDGER_WRITE', 'LEDGER_CLOSE', 'PAYROLL_SETTINGS_WRITE',
     'HR_READ', 'HR_WRITE', 'PAYROLL_READ', 'PAYROLL_WRITE', 'SELF_SERVICE', 'ACCESS_MANAGE',
     'CALENDAR_READ', 'CALENDAR_WRITE',
+    'DATA_IMPORT',
     'ADMIN_ACCESS'
   ]),
   manager: new Set([
@@ -236,6 +237,7 @@ export const AUTHORITIES_BY_ROLE: Record<RoleId, ReadonlySet<string>> = {
     'WHATSAPP_READ', 'WHATSAPP_READ_ALL', 'WHATSAPP_SEND', 'WHATSAPP_DRAFT',
     'API_TOKENS_MANAGE',
     'CALENDAR_READ', 'CALENDAR_WRITE',
+    'DATA_IMPORT',
     'LEDGER_READ', 'LEDGER_WRITE', 'SELF_SERVICE'
   ]),
   salesperson: new Set([
